@@ -37,6 +37,9 @@ int flat_uibash_terminal_active(FlatUibashCore *core, uint32_t *out_term_id);
 /* Write at most one ready chunk to the active terminal lease. Does not wait. */
 int flat_uibash_terminal_write(FlatUibashCore *core, uint32_t term_id,
                                const void *bytes, size_t length, size_t *out_written);
+/* Return the dimensions cached by the active terminal lease. */
+int flat_uibash_terminal_get_size(FlatUibashCore *core, uint32_t term_id,
+                                  unsigned *out_rows, unsigned *out_columns);
 
 int flat_uibash_terminal_poll(FlatUibashCore *core, uint32_t term_id,
                               int timeout_ms, unsigned char *buffer,

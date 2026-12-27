@@ -173,6 +173,23 @@ int flat_uibash_terminal_release_core(FlatUibashCore *core) {
     return rc;
 }
 
+int flat_uibash_terminal_get_size(FlatUibashCore *core, uint32_t term_id,
+                                  unsigned *out_rows, unsigned *out_columns) {
+    int rc = -1;
+    if (!core || !term_id || !out_rows || !out_columns) return -1;
+    *out_rows = 0;
+    *out_columns = 0;
+    if (flat_mutex_lock(&uibash_terminal_mutex) != 0) return -1;
+    if (uibash_terminal_lease.active && uibash_terminal_lease.core == core &&
+        uibash_terminal_lease.term_id == term_id) {
+        *out_rows = uibash_terminal_lease.rows;
+        *out_columns = uibash_terminal_lease.columns;
+        rc = (*out_rows && *out_columns) ? 1 : 0;
+    }
+    (void)flat_mutex_unlock(&uibash_terminal_mutex);
+    return rc;
+}
+
 int flat_uibash_terminal_write(FlatUibashCore *core, uint32_t term_id,
                                const void *bytes, size_t length, size_t *out_written) {
     struct pollfd descriptor;
@@ -315,6 +332,13 @@ int flat_uibash_terminal_release_core(FlatUibashCore *core) {
 }
 int flat_uibash_terminal_active(FlatUibashCore *core, uint32_t *out_term_id) {
     (void)core; if (out_term_id) *out_term_id = 0; return out_term_id ? 0 : -1;
+}
+int flat_uibash_terminal_get_size(FlatUibashCore *core, uint32_t term_id,
+                                  unsigned *out_rows, unsigned *out_columns) {
+    (void)core; (void)term_id;
+    if (out_rows) *out_rows = 0;
+    if (out_columns) *out_columns = 0;
+    return -1;
 }
 int flat_uibash_terminal_write(FlatUibashCore *core, uint32_t term_id,
                                const void *bytes, size_t length, size_t *out_written) {

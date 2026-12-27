@@ -6,6 +6,7 @@
 #include "flat_uibash_terminal.h"
 #include "flat_uibash_event.h"
 #include "flat_uibash_input.h"
+#include "flat_uibash_output.h"
 #include "flat_number.h"
 #include "flat_task_native.h"
 #include <stdlib.h>
@@ -439,4 +440,213 @@ int flat_native_uibash_is_eof(FlatNativeCtx *ctx) {
     if (rc < 0) return uibash_fail(ctx, "uibash.isEof.session");
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_bool(ctx->out, rc != 0);
+}
+
+static int uibash_parse_text(FlatNativeCtx *ctx, const char *expr,
+                             char *out, size_t out_size) {
+    FlatValue value;
+    int rc;
+    memset(&value, 0, sizeof value);
+    if (!ctx || !expr || !out || out_size == 0 ||
+        flat_native_parse_rhs(ctx, expr, &value) != 0) return -1;
+    if (value.tag != VAL_STR_INLINE && value.tag != VAL_STR_REF) {
+        flat_native_parse_rhs_release(ctx, &value);
+        return -1;
+    }
+    rc = flat_value_get_cstr(&value, ctx->pool, out, out_size);
+    flat_native_parse_rhs_release(ctx, &value);
+    return rc;
+}
+
+static int uibash_parse_bool(FlatNativeCtx *ctx, const char *expr, int *out_value) {
+    FlatValue value;
+    if (!ctx || !expr || !out_value) return -1;
+    memset(&value, 0, sizeof value);
+    if (flat_native_parse_rhs(ctx, expr, &value) != 0) return -1;
+    if (value.tag != VAL_BOOL) {
+        flat_native_parse_rhs_release(ctx, &value);
+        return -1;
+    }
+    *out_value = value.u.boolean != 0;
+    flat_native_parse_rhs_release(ctx, &value);
+    return 0;
+}
+
+static int uibash_output_append_checked(FlatNativeCtx *ctx, FlatRuntime *runtime,
+                                        FlatUibashCore *core, uint32_t term_id,
+                                        const void *bytes, size_t length) {
+    uint32_t active_term = 0;
+    int active, rc;
+    flat_runtime_scheduler_lock(runtime);
+    active = flat_uibash_terminal_active(core, &active_term);
+    if (active != 1 || active_term != term_id ||
+        !flat_uibash_term_exists(core, term_id)) {
+        flat_runtime_scheduler_unlock(runtime);
+        return uibash_fail(ctx, "uibash.output.terminal-not-active");
+    }
+    rc = flat_uibash_output_append(core, term_id, bytes, length);
+    flat_runtime_scheduler_unlock(runtime);
+    if (rc == -2) return uibash_fail(ctx, "uibash.output.buffer-limit");
+    if (rc != 0) return uibash_fail(ctx, "uibash.output.append");
+    return 0;
+}
+
+static int uibash_validate_position(FlatUibashCore *core, uint32_t term_id,
+                                    uint32_t x, uint32_t y) {
+    unsigned rows = 0, columns = 0;
+    int rc = flat_uibash_terminal_get_size(core, term_id, &rows, &columns);
+    if (rc != 1) return -1;
+    return (x >= 1 && x <= columns && y >= 1 && y <= rows) ? 0 : -1;
+}
+
+int flat_native_uibash_write(FlatNativeCtx *ctx) {
+    FlatRuntime *runtime;
+    FlatUibashCore *core;
+    char raw[FGIR_MAX_LINE], *parts[3], text[FGIR_MAX_LINE];
+    uint32_t term_id;
+    int count;
+    if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
+    if (!ctx->inner) return uibash_fail(ctx, "uibash.write.args");
+    snprintf(raw, sizeof raw, "%s", ctx->inner);
+    if (uibash_split_args(raw, parts, 3, &count) != 0 || count != 2 ||
+        uibash_parse_term_id(ctx, parts[0], &term_id) != 0 ||
+        uibash_parse_text(ctx, parts[1], text, sizeof text) != 0)
+        return uibash_fail(ctx, "uibash.write.args");
+    if (uibash_output_append_checked(ctx, runtime, core, term_id, text, strlen(text)) != 0)
+        return -1;
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_uibash_write_at(FlatNativeCtx *ctx) {
+    FlatRuntime *runtime;
+    FlatUibashCore *core;
+    char raw[FGIR_MAX_LINE], *parts[5], text[FGIR_MAX_LINE], output[FGIR_MAX_LINE + 32];
+    uint32_t term_id, x, y;
+    int count, prefix_length;
+    size_t text_length;
+    if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
+    if (!ctx->inner) return uibash_fail(ctx, "uibash.writeAt.args");
+    snprintf(raw, sizeof raw, "%s", ctx->inner);
+    if (uibash_split_args(raw, parts, 5, &count) != 0 || count != 4 ||
+        uibash_parse_term_id(ctx, parts[0], &term_id) != 0 ||
+        uibash_parse_term_id(ctx, parts[1], &x) != 0 ||
+        uibash_parse_term_id(ctx, parts[2], &y) != 0 ||
+        uibash_parse_text(ctx, parts[3], text, sizeof text) != 0)
+        return uibash_fail(ctx, "uibash.writeAt.args");
+    if (uibash_validate_position(core, term_id, x, y) != 0)
+        return uibash_fail(ctx, "uibash.writeAt.position");
+    prefix_length = snprintf(output, sizeof output, "\033[%u;%uH", (unsigned)y, (unsigned)x);
+    text_length = strlen(text);
+    if (prefix_length < 0 || (size_t)prefix_length + text_length >= sizeof output)
+        return uibash_fail(ctx, "uibash.writeAt.length");
+    memcpy(output + prefix_length, text, text_length);
+    if (uibash_output_append_checked(ctx, runtime, core, term_id, output,
+                                     (size_t)prefix_length + text_length) != 0)
+        return -1;
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_uibash_move_cursor(FlatNativeCtx *ctx) {
+    FlatRuntime *runtime;
+    FlatUibashCore *core;
+    char raw[FGIR_MAX_LINE], *parts[4], sequence[32];
+    uint32_t term_id, x, y;
+    int count, length;
+    if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
+    if (!ctx->inner) return uibash_fail(ctx, "uibash.moveCursor.args");
+    snprintf(raw, sizeof raw, "%s", ctx->inner);
+    if (uibash_split_args(raw, parts, 4, &count) != 0 || count != 3 ||
+        uibash_parse_term_id(ctx, parts[0], &term_id) != 0 ||
+        uibash_parse_term_id(ctx, parts[1], &x) != 0 ||
+        uibash_parse_term_id(ctx, parts[2], &y) != 0)
+        return uibash_fail(ctx, "uibash.moveCursor.args");
+    if (uibash_validate_position(core, term_id, x, y) != 0)
+        return uibash_fail(ctx, "uibash.moveCursor.position");
+    length = snprintf(sequence, sizeof sequence, "\033[%u;%uH", (unsigned)y, (unsigned)x);
+    if (length < 0 || (size_t)length >= sizeof sequence ||
+        uibash_output_append_checked(ctx, runtime, core, term_id, sequence, (size_t)length) != 0)
+        return uibash_fail(ctx, "uibash.moveCursor.output");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_uibash_clear_line(FlatNativeCtx *ctx) {
+    FlatRuntime *runtime;
+    FlatUibashCore *core;
+    char raw[FGIR_MAX_LINE], *parts[2], sequence[40];
+    uint32_t term_id, y;
+    unsigned rows = 0, columns = 0;
+    int count, length, size_rc;
+    if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
+    if (!ctx->inner) return uibash_fail(ctx, "uibash.clearLine.args");
+    snprintf(raw, sizeof raw, "%s", ctx->inner);
+    if (uibash_split_args(raw, parts, 2, &count) != 0 || count != 2 ||
+        uibash_parse_term_id(ctx, parts[0], &term_id) != 0 ||
+        uibash_parse_term_id(ctx, parts[1], &y) != 0)
+        return uibash_fail(ctx, "uibash.clearLine.args");
+    size_rc = flat_uibash_terminal_get_size(core, term_id, &rows, &columns);
+    if (size_rc != 1 || y > rows || columns == 0)
+        return uibash_fail(ctx, "uibash.clearLine.position");
+    length = snprintf(sequence, sizeof sequence, "\033[%u;1H\033[2K", (unsigned)y);
+    if (length < 0 || (size_t)length >= sizeof sequence ||
+        uibash_output_append_checked(ctx, runtime, core, term_id, sequence, (size_t)length) != 0)
+        return uibash_fail(ctx, "uibash.clearLine.output");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_uibash_clear_screen(FlatNativeCtx *ctx) {
+    FlatRuntime *runtime;
+    FlatUibashCore *core;
+    uint32_t term_id;
+    static const char sequence[] = "\033[2J\033[H";
+    if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
+    if (!ctx->inner || uibash_parse_term_id(ctx, ctx->inner, &term_id) != 0)
+        return uibash_fail(ctx, "uibash.clearScreen.args");
+    if (uibash_output_append_checked(ctx, runtime, core, term_id, sequence,
+                                     sizeof sequence - 1u) != 0) return -1;
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_uibash_cursor(FlatNativeCtx *ctx) {
+    FlatRuntime *runtime;
+    FlatUibashCore *core;
+    char raw[FGIR_MAX_LINE], *parts[3];
+    uint32_t term_id;
+    int count, visible;
+    const char *sequence;
+    size_t length;
+    if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
+    if (!ctx->inner) return uibash_fail(ctx, "uibash.cursor.args");
+    snprintf(raw, sizeof raw, "%s", ctx->inner);
+    if (uibash_split_args(raw, parts, 3, &count) != 0 || count != 2 ||
+        uibash_parse_term_id(ctx, parts[0], &term_id) != 0 ||
+        uibash_parse_bool(ctx, parts[1], &visible) != 0)
+        return uibash_fail(ctx, "uibash.cursor.args");
+    sequence = visible ? "\033[?25h" : "\033[?25l";
+    length = 6;
+    if (uibash_output_append_checked(ctx, runtime, core, term_id, sequence, length) != 0)
+        return -1;
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+int flat_native_uibash_flush(FlatNativeCtx *ctx) {
+    FlatRuntime *runtime;
+    FlatUibashCore *core;
+    uint32_t term_id;
+    size_t written = 0;
+    int rc;
+    if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
+    if (!ctx->inner || uibash_parse_term_id(ctx, ctx->inner, &term_id) != 0)
+        return uibash_fail(ctx, "uibash.flush.args");
+    flat_runtime_scheduler_lock(runtime);
+    rc = flat_uibash_output_flush(core, term_id, &written);
+    flat_runtime_scheduler_unlock(runtime);
+    if (rc != 0) return uibash_fail(ctx, "uibash.flush.failed");
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_number(ctx->out, (double)written);
 }

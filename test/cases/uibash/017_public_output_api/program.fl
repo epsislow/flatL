@@ -1,0 +1,20 @@
+use native uibash
+
+#main
+  term = uibash.createTerm()
+  entered = uibash.enter(term)
+  entered == true
+
+  uibash.write(term, 'A') == true
+  uibash.writeAt(term, 3, 2, 'B') == true
+  uibash.moveCursor(term, 4, 3) == true
+  uibash.clearLine(term, 3) == true
+  uibash.clearScreen(term) == true
+  uibash.cursor(term, false) == true
+  uibash.cursor(term, true) == true
+
+  written = uibash.flush(term)
+  written == 43
+  uibash.exit(term) == true
+  uibash.destroyTerm(term) == true
+  OK

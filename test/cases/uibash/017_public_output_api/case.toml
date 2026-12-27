@@ -1,0 +1,8 @@
+suite = "uibash"
+mods = "uibash"
+id = 17
+desc = "UIBASH public output API writes positioned text and ANSI controls through a PTY"
+kind = "command"
+show_output = true
+cmd = "cd {root} && case \"$(uname -s)\" in Linux*|Darwin*|FreeBSD*) ;; *) exit 0 ;; esac && cc -std=c11 -Wall -Wextra -Werror test/cases/uibash/017_public_output_api/run_with_pty.c -o {tmp}/uibash_output_pty && bin/flc -o {tmp}/uibash_public_output_api.fb test/cases/uibash/017_public_output_api/program.fl && ({tmp}/uibash_output_pty bin/flvm -r {tmp}/uibash_public_output_api.fb >{tmp}/uibash_output_pty.log 2>&1; rc=$?; if [ $rc -ne 0 ]; then cat {tmp}/uibash_output_pty.log; fi; exit $rc)"
+expect_exit = 0

@@ -2,7 +2,7 @@
 
 ## Status
 
-**UIB1-v15 output batching foundation implemented; terminal input lifecycle and runtime-owned polling are in place, while redraw scheduling and drawing APIs remain pending.**
+**UIB1-v16 public text output, 1-based cursor positioning, ANSI controls, and explicit nonblocking flush are implemented; redraw scheduling and the renderer remain pending.**
 
 This roadmap records the architecture and decisions agreed so far. Implementation must proceed in small, independently testable archive iterations. Do not treat proposed APIs or unresolved items as approved contracts unless marked below.
 
@@ -489,3 +489,14 @@ Scope/limitations:
   empty queue after flush, and the 1 MiB bound/overflow behavior.
 - This is internal C infrastructure only: no public `uibash.write()` API,
   ANSI drawing helpers, automatic output pump, or redraw scheduler is added.
+
+
+## UIB1-v16 — public output and ANSI positioning
+
+The public output surface now includes `uibash.write(termId, text)`,
+`uibash.writeAt(termId, x, y, text)`, `uibash.moveCursor(termId, x, y)`,
+`uibash.clearLine(termId, y)`, `uibash.clearScreen(termId)`,
+`uibash.cursor(termId, visible)`, and `uibash.flush(termId)`. Coordinates are
+1-based with `x` as column and `y` as row. `writeAt` appends its cursor
+positioning sequence and text as one queue operation. `flush` is nonblocking;
+any remaining bytes stay queued. PTY test #17 checks the exact ANSI byte stream.

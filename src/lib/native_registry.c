@@ -691,6 +691,13 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("uibash", "off", "uibash.off(subscriptionId) -> BOOL"),
     META_SIG("uibash", "getSize", "uibash.getSize(termId) -> [rows, columns] | null"),
     META_SIG("uibash", "isEof", "uibash.isEof(termId) -> BOOL"),
+    META_SIG("uibash", "write", "uibash.write(termId, text) -> BOOL (append text)"),
+    META_SIG("uibash", "writeAt", "uibash.writeAt(termId, x, y, text) -> BOOL (1-based column,row)"),
+    META_SIG("uibash", "moveCursor", "uibash.moveCursor(termId, x, y) -> BOOL (1-based column,row)"),
+    META_SIG("uibash", "clearLine", "uibash.clearLine(termId, y) -> BOOL (1-based row)"),
+    META_SIG("uibash", "clearScreen", "uibash.clearScreen(termId) -> BOOL"),
+    META_SIG("uibash", "cursor", "uibash.cursor(termId, visible) -> BOOL"),
+    META_SIG("uibash", "flush", "uibash.flush(termId) -> bytesWritten (nonblocking)"),
 };
 
 int flat_native_is_core_module(const char *mod) {

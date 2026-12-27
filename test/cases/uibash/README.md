@@ -197,3 +197,26 @@ queued for a later flush; appending multiple fragments before a
 flush produces one ordered byte stream. The queue is internal C infrastructure
 in this checkpoint; it does not yet expose public FlatL drawing functions or
 schedule redraws automatically.
+
+## Public terminal output API (UIB1-v16)
+
+The public output API appends text and ANSI control sequences to the session's
+bounded output queue. `uibash.write(termId, text)` appends at the current cursor;
+`uibash.writeAt(termId, x, y, text)` atomically appends a cursor-positioning
+sequence followed by the text. Coordinates are 1-based: `x` is the column and
+`y` is the row, with `(1, 1)` at the upper-left corner. Positions are checked
+against the dimensions cached by the active terminal lease.
+
+- `uibash.moveCursor(termId, x, y)` appends a cursor-positioning sequence.
+- `uibash.clearLine(termId, y)` positions at column 1 and erases the row.
+- `uibash.clearScreen(termId)` clears the screen and homes the cursor.
+- `uibash.cursor(termId, visible)` controls cursor visibility.
+- `uibash.flush(termId)` performs a nonblocking flush and returns the number
+  of bytes accepted by the terminal. Unwritten bytes remain queued; callers
+  may call `flush` again. The existing per-session 1 MiB queue and 16 KiB
+  per-call flush budget still apply.
+
+All writes append complete operation sequences under the runtime scheduler
+lock, so a `writeAt` cursor move and its text cannot be interleaved by another
+native output operation. `017_public_output_api` verifies the exact byte stream
+through a PTY, including coordinate ordering and ANSI control sequences.
