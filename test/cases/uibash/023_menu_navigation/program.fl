@@ -27,7 +27,7 @@ use native math
 
     key != null
       more = uibash.inputFinish(termId)
-      more == false
+      more != false
         return
       next
 
@@ -67,6 +67,7 @@ use native math
       next
 
     key != 'enter'
+      channel.unlock(state)
       call #:
         selected != 0
           uibash.write(termId, 'Chosen: Alpha\n')
@@ -79,7 +80,6 @@ use native math
           return
         return
 
-      channel.unlock(state)
       uibash.stop(termId)
       return
 
