@@ -143,7 +143,7 @@ CFLAGS += -DFLAT_WITH_UIBASH=0
 UIBASH_SRC =
 else ifeq ($(uibash),1)
 CFLAGS += -DFLAT_WITH_UIBASH=1
-UIBASH_SRC = src/lib/uibash_core.c src/lib/uibash_terminal.c src/lib/uibash_input.c src/lib/uibash_event.c src/lib/uibash_output.c src/lib/mod_uibash.c
+UIBASH_SRC = src/lib/uibash_core.c src/lib/uibash_terminal.c src/lib/uibash_input.c src/lib/uibash_event.c src/lib/uibash_output.c src/lib/uibash_redraw.c src/lib/mod_uibash.c
 else
 $(error uibash must be 0 or 1)
 endif
@@ -1607,6 +1607,13 @@ test-uibash-output:
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	@mkdir -p "$(dir $(TEST_BIN))"
 	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/uibash/016_output_buffer/output_buffer_test.c src/lib/uibash_core.c src/lib/uibash_terminal.c src/lib/uibash_output.c $(LDFLAGS) -pthread
+
+# UIBASH per-session dirty/coalesced redraw scheduler primitives.
+.PHONY: test-uibash-redraw
+test-uibash-redraw:
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	@mkdir -p "$(dir $(TEST_BIN))"
+	$(CC) $(CFLAGS) -o $(TEST_BIN) test/cases/uibash/018_redraw_scheduler/redraw_scheduler_test.c src/lib/uibash_core.c src/lib/uibash_redraw.c $(LDFLAGS)
 
 # UIBASH input-ready edge notification integration with the existing UDE broker.
 .PHONY: test-uibash-ude-input

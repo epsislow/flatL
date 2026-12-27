@@ -2,7 +2,7 @@
 
 ## Status
 
-**UIB1-v16 public text output, 1-based cursor positioning, ANSI controls, and explicit nonblocking flush are implemented; redraw scheduling and the renderer remain pending.**
+**UIB1-v17 per-session dirty/coalesced redraw scheduling primitives are implemented; public interval configuration, runtime/render-manager integration, and the renderer remain pending.**
 
 This roadmap records the architecture and decisions agreed so far. Implementation must proceed in small, independently testable archive iterations. Do not treat proposed APIs or unresolved items as approved contracts unless marked below.
 
@@ -46,10 +46,12 @@ Verify exact signatures and lifecycle semantics against the current `task_ude` i
 ### 2.4 Render manager
 
 - The render manager invokes the registered draw operations, including the application's `draw` handler when one is registered.
-- Widget invalidations are coalesced: multiple changes before the next render produce one redraw.
-- Redraw is rate-limited by a configurable interval; the initial target/default is to be selected during implementation and validated on native and xterm.js hosts.
+- Widget/application invalidations are coalesced: multiple changes before the next eligible render produce one redraw.
+- The redraw interval is configured by the user for the terminal session. The render manager must use that configured interval; it must not substitute an independent hard-coded refresh cadence.
+- The first dirty frame is eligible immediately. After a completed frame, another frame is eligible only when the configured interval has elapsed; repeated invalidations during that interval coalesce.
+- An invalidation arriving while a draw is in progress remains pending for the next eligible frame.
 - Input delivery must not be throttled by the redraw interval.
-- Output should be batched rather than issuing unnecessary terminal writes for every small drawing operation.
+- Output should be batched during the redraw and flushed as part of that redraw, not by an independent periodic output timer.
 
 ### 2.5 Widget registry and lifecycle
 
@@ -233,7 +235,7 @@ Implement and test `wxOrderSet` and `wxOrderSwitch` after the basic registry exi
 ## 7. Explicitly deferred / unresolved
 
 - Mouse and touch input (V2).
-- Exact default redraw interval and whether zero disables throttling.
+- Public syntax/name for supplying or changing the user's redraw interval, its default (if any), and whether zero disables throttling. Do not invent these values or semantics; the internal scheduler accepts an explicitly configured positive interval for now.
 - UTF-8 key decoding and modified-key CSI normalization.
 - Whether the 50 ms ESC timeout and 256-key FIFO capacity need configuration; current values are implementation defaults.
 - Input FIFO overflow currently drops newest keys and exposes a dropped counter; alternate backpressure policies remain unresolved.
@@ -500,3 +502,32 @@ The public output surface now includes `uibash.write(termId, text)`,
 1-based with `x` as column and `y` as row. `writeAt` appends its cursor
 positioning sequence and text as one queue operation. `flush` is nonblocking;
 any remaining bytes stay queued. PTY test #17 checks the exact ANSI byte stream.
+
+
+## UIB1-v17 — Per-session dirty/coalesced redraw scheduler foundation
+
+Implemented host-neutral redraw scheduling state per terminal session:
+
+- The configured redraw interval is stored per session. The scheduler primitive
+  accepts a positive interval supplied by the eventual user-facing configuration;
+  it does not select a default or expose a guessed public option name.
+- `flat_uibash_redraw_invalidate()` increments a dirty generation. Repeated
+  invalidations before a frame are coalesced into the latest generation.
+- `flat_uibash_redraw_begin()` claims a frame only when dirty and eligible.
+  The first dirty frame is immediately eligible; later frames are rate-limited
+  against the completion time of the previous frame and the configured interval.
+- `flat_uibash_redraw_finish()` consumes only the generation actually drawn.
+  An invalidation arriving during drawing remains dirty for the next eligible
+  frame. `flat_uibash_redraw_cancel()` abandons a failed draw without consuming
+  its dirty state.
+- Entering a terminal starts a fresh redraw epoch while preserving its
+  configured interval.
+- Input polling is unchanged and remains independent of redraw timing.
+
+This iteration adds scheduler primitives and deterministic Core tests only.
+It does not yet connect them to runtime drawing, widget draw handlers, or
+output flushing. Output flush must be integrated into the render cycle when the
+render manager is implemented; no independent periodic flush timer is allowed.
+Public interval configuration syntax/default and zero semantics remain open.
+Test `018_redraw_scheduler` covers coalescing, deadline boundaries, invalidation
+while drawing, cancellation/retry, and fresh-enter reset behavior.

@@ -78,6 +78,13 @@ int flat_uibash_term_enter(FlatUibashCore *core, uint32_t term_id) {
     term->escape_length = 0;
     term->escape_started_ms = 0;
     term->escape_state = 0;
+    /* Preserve the user-configured interval, but start a fresh redraw epoch. */
+    term->redraw_last_ms = 0;
+    term->redraw_generation = 0;
+    term->redraw_completed_generation = 0;
+    term->redraw_claimed_generation = 0;
+    term->redraw_has_drawn = 0;
+    term->redraw_in_progress = 0;
     return 0;
 }
 

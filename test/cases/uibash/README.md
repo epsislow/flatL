@@ -220,3 +220,16 @@ All writes append complete operation sequences under the runtime scheduler
 lock, so a `writeAt` cursor move and its text cannot be interleaved by another
 native output operation. `017_public_output_api` verifies the exact byte stream
 through a PTY, including coordinate ordering and ANSI control sequences.
+
+
+## Dirty/coalesced redraw scheduler foundation (UIB1-v17)
+
+`018_redraw_scheduler` verifies the per-session scheduler state independently
+of any renderer. The configured interval is stored per terminal session and
+is supplied by user configuration in a later public-API step; this iteration
+intentionally does not choose a default, add a public option name, or define
+zero-interval behavior. Multiple invalidations coalesce, the first dirty frame
+is immediately eligible, subsequent frames respect the configured interval,
+and invalidations that arrive during a draw remain pending for the next frame.
+A failed/abandoned draw does not consume the dirty state. Input polling remains
+independent of this scheduler.

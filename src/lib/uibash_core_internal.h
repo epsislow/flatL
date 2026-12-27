@@ -22,6 +22,14 @@ typedef struct FlatUibashTerm {
     unsigned char *output_buffer;
     size_t output_length;
     size_t output_capacity;
+    /* Redraw scheduling state. All access is serialized by the runtime lock. */
+    uint64_t redraw_interval_ms;
+    uint64_t redraw_last_ms;
+    uint64_t redraw_generation;
+    uint64_t redraw_completed_generation;
+    uint64_t redraw_claimed_generation;
+    int redraw_has_drawn;
+    int redraw_in_progress;
     unsigned char escape_buffer[16];
     size_t escape_length;
     uint64_t escape_started_ms;

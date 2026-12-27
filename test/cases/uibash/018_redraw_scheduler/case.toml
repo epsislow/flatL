@@ -1,0 +1,8 @@
+suite = "uibash"
+mods = "uibash"
+id = 18
+desc = "UIBASH redraw scheduler coalesces invalidations and honors the configured interval"
+kind = "command"
+show_output = true
+cmd = "cd {root} && cc -std=c11 -Wall -Wextra -Werror -DFLAT_WITH_UIBASH=1 -Iinclude test/cases/uibash/018_redraw_scheduler/redraw_scheduler_test.c src/lib/uibash_core.c src/lib/uibash_redraw.c -o {tmp}/uibash_redraw_scheduler && ({tmp}/uibash_redraw_scheduler >{tmp}/uibash_redraw_scheduler.log 2>&1; rc=$?; if [ $rc -ne 0 ]; then cat {tmp}/uibash_redraw_scheduler.log; fi; exit $rc)"
+expect_exit = 0
