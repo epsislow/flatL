@@ -1,0 +1,55 @@
+use native uibash
+
+#main
+  term = uibash.createTerm({redrawInterval: 1000})
+  quitRequested = 0
+  keySub = uibash.on(term, 'key', #onKey)
+  keySub > 0
+  uibash.enter(term) == true
+  uibash.write(term, 'Ready: press d to start draw, then q to quit\n') == true
+  uibash.flush(term) >= 1
+
+  loop('#waitForQuit')
+    quitRequested == 1
+      return
+    task.sleep(5)
+    next
+
+  uibash.off(keySub) == true
+  drawSub > 0
+    uibash.off(drawSub) == true
+  uibash.write(term, 'Goodbye\n') == true
+  uibash.flush(term) >= 1
+  uibash.exit(term) == true
+  uibash.destroyTerm(term) == true
+  OK
+
+#onKey(eventValue, termId)
+  loop('#drainKeys')
+    key = uibash.nextKey(termId)
+    key == null
+      more = uibash.inputFinish(termId)
+      more == true
+        next
+      return
+
+    key == 100
+      drawSub = uibash.on(termId, 'draw', #onDraw)
+      drawSub > 0
+      uibash.write(termId, 'Start draw\n') == true
+      next
+
+    key == 113
+      uibash.write(termId, 'Key-q\n') == true
+      uibash.flush(termId) >= 1
+      quitRequested = 1
+      next
+    next
+
+#onDraw(generation, termId)
+  generation > 0
+  uibash.write(termId, 'Draw-start\n') == true
+  uibash.flush(termId) >= 1
+  task.sleep(500)
+  uibash.write(termId, 'Draw-finish\n') == true
+  OK

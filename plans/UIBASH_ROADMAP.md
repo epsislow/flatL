@@ -632,3 +632,31 @@ or add a renderer; those remain subsequent work.
   API or change runtime behavior; the actual `wxChoice` widget remains in UIB3.
 - Validation command: `make flc flvm-minimal uibash=1 -j2 -B`, followed by
   `bin/run_tests uibash -v`.
+
+## UIB1-v24 — Input responsiveness during draw and terminal cleanup
+
+- Added `024_input_during_draw`, an end-to-end PTY application test. It starts
+  a draw callback that flushes `Draw-start` and then yields for 500 ms. The PTY
+  driver sends `q` only after observing the marker; the key handler must emit
+  `Key-q` before the draw callback resumes and emits `Draw-finish`.
+- The test also checks that the normal application `exit()` path restores the
+  original PTY `termios` settings.
+- This validates input/draw coexistence and normal terminal cleanup. It does
+  not claim to validate forced runtime CANCEL or signal-driven teardown; those
+  require a separate lifecycle test and explicit runtime cancellation trigger.
+- Validation command: `make flc flvm-minimal uibash=1 -j2 -B`; `make run_tests
+  -j2`; `bin/run_tests uibash -v`.
+
+
+## UIB1-v25 — Use the runtime output pump in application examples
+
+- Removed explicit `uibash.flush()` calls from the quit-key and menu-navigation
+  application examples. Their `uibash.write()` output is delivered by the
+  existing runtime redraw/output pump.
+- Explicit `uibash.flush()` remains available as a nonblocking manual operation,
+  but is not required for ordinary application output.
+- The dedicated public-output API test remains unchanged and continues to cover
+  the manual `flush()` API.
+- Validation status: source/test checkpoint only; run the UIBASH build and test
+  commands on the target Termux environment before treating this version as
+  validated.

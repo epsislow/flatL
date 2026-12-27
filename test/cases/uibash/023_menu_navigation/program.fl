@@ -18,7 +18,6 @@ use native uibash
 
   uibash.off(sub) == true
   uibash.write(term, 'Goodbye\n') == true
-  uibash.flush(term) >= 1
   uibash.exit(term) == true
   uibash.destroyTerm(term) == true
   OK

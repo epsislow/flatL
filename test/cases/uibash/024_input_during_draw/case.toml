@@ -1,0 +1,8 @@
+suite = "uibash"
+mods = "uibash"
+id = 24
+desc = "UIBASH key input remains responsive while a draw callback is suspended; PTY cleanup restores termios"
+kind = "command"
+show_output = true
+cmd = "cd {root} && case \"$(uname -s)\" in Linux*|Darwin*|FreeBSD*) ;; *) exit 0 ;; esac && bin/flc -o {tmp}/uibash_input_during_draw.fb test/cases/uibash/024_input_during_draw/program.fl && cc -std=c99 -D_XOPEN_SOURCE=600 -Wall -Wextra -Werror test/cases/uibash/024_input_during_draw/run_with_pty.c -o {tmp}/uibash_input_during_draw_pty && {tmp}/uibash_input_during_draw_pty bin/flvm -r {tmp}/uibash_input_during_draw.fb"
+expect_exit = 0

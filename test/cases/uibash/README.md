@@ -251,6 +251,9 @@ explicit zero interval selects that default. The public session API case covers
 - The redraw pump reuses the runtime's existing nonblocking scheduler pass and
   does not throttle terminal input. This checkpoint flushes buffered ANSI output
   only; app/widget draw callbacks and widget rendering are future work.
+- Application examples should normally rely on this automatic pump after
+  `uibash.write()`. Explicit `uibash.flush()` remains available for callers that
+  need a nonblocking manual flush, but it is not required for ordinary output.
 - `019_runtime_redraw_pump` uses a PTY to verify automatic output delivery and
   the zero/default 1000 ms cadence.
 
@@ -307,3 +310,12 @@ uses the existing event subscription cancellation semantics.
 These are application-level smoke tests, not widget APIs. They deliberately
 use the current public key/input and output APIs so they can serve as
 regression tests while the widget layer is developed in UIB2.
+
+## Interactive input and draw coexistence (UIB1-v24)
+
+`024_input_during_draw` uses a PTY to start a draw callback that explicitly
+flushes a start marker and then yields in `task.sleep()`. The PTY driver sends
+`q` only after observing that marker. The key handler must emit `Key-q` before
+the draw callback resumes and emits `Draw-finish`, proving that terminal input
+continues to be serviced while a draw task is suspended. The same test checks
+that normal `exit()` restores the original terminal settings.
