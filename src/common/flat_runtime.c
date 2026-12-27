@@ -9009,15 +9009,24 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
                 runtime_unlock(runtime);
                 if (scheduler_error) break;
 #if FLAT_WITH_UIBASH
-                if (!wait_external && max_quanta == 0 &&
+                if (max_quanta == 0 &&
                     runtime_uibash_has_pollable_session(runtime)) {
-                    /* An entered terminal with input subscribers, queued output,
-                     * or dirty render state is external runtime work. Re-enter
-                     * periodically so the nonblocking pump can make progress. */
+                    /* Pollable UIBASH work must keep the scheduler making
+                     * progress even while another external activity lease is
+                     * held. In particular, do not park indefinitely on the
+                     * ready queue: terminal input and redraw are polled here. */
                     runtime_idle_wait_ms(10u);
                     continue;
                 }
 #endif
+                /* A native sleep timer is scheduler-owned work, not an
+                 * external activity lease. Never wait indefinitely for the
+                 * ready queue while a timer must be revisited. */
+                if (sleep_delay_ms != UINT64_MAX) {
+                    runtime_idle_wait_ms(sleep_delay_ms > 10u ? 10u :
+                                         (sleep_delay_ms == 0 ? 1u : sleep_delay_ms));
+                    continue;
+                }
                 if (wait_external) {
                     int wait_rc = flat_ready_queue_wait_since(&runtime->ready_queue,
                                                               idle_wake_epoch);

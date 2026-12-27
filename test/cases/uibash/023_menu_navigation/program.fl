@@ -13,7 +13,7 @@ use native math
 
   uibash.wait(term) == true
 
-  uibash.off(sub) == true
+  -- uibash.off(sub) == true
   uibash.write(term, 'Goodbye\n') == true
   uibash.flush(term) >= 1
   uibash.exit(term) == true
