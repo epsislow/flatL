@@ -1,5 +1,5 @@
 suite = "uibash"
-mods = "uibash"
+mods = "uibash,channel,math"
 id = 23
 desc = "UIBASH menu navigates with arrow keys, selects with Enter and exits with q"
 kind = "command"
