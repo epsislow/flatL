@@ -1,0 +1,8 @@
+suite = "uibash"
+mods = "uibash"
+id = 21
+desc = "UIBASH draw callback runs as a FlatL task before the frame output is flushed"
+kind = "command"
+show_output = true
+cmd = "cd {root} && case \"$(uname -s)\" in Linux*|Darwin*|FreeBSD*) ;; *) exit 0 ;; esac && bin/flc -o {tmp}/uibash_draw_callback.fb test/cases/uibash/021_draw_callback/program.fl && cc -std=c99 -D_XOPEN_SOURCE=600 -Iinclude test/cases/uibash/021_draw_callback/run_with_pty.c -o {tmp}/uibash_draw_callback_pty && {tmp}/uibash_draw_callback_pty bin/flvm -r {tmp}/uibash_draw_callback.fb"
+expect_exit = 0

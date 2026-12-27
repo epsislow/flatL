@@ -5,6 +5,7 @@
 #include "flat_uibash_core.h"
 #include "flat_uibash_terminal.h"
 #include "flat_uibash_event.h"
+#include "flat_runtime_event.h"
 #include "flat_uibash_input.h"
 #include "flat_uibash_output.h"
 #include "flat_uibash_redraw.h"
@@ -115,14 +116,20 @@ int flat_native_uibash_on(FlatNativeCtx *ctx) {
         uibash_parse_term_id(ctx, parts[0], &term_id) != 0 ||
         uibash_parse_event(ctx, parts[1], event_name, sizeof event_name) != 0 ||
         (strcmp(event_name, "key") != 0 && strcmp(event_name, "resize") != 0 &&
-         strcmp(event_name, "eof") != 0) || strlen(parts[2]) >= sizeof handler) {
+         strcmp(event_name, "eof") != 0 && strcmp(event_name, "draw") != 0) || strlen(parts[2]) >= sizeof handler) {
         return uibash_fail(ctx, "uibash.on.args");
     }
     snprintf(handler, sizeof handler, "%s", parts[2]);
     if (handler[0] != '#' || !handler[1] || strpbrk(handler, " \t\r\n"))
         return uibash_fail(ctx, "uibash.on.handler");
-    /* The event payload is a readiness marker. The terminal ID is bound as
-     * the first user argument so one handler can drain this session's FIFO. */
+    /* The frame pump tracks one draw-handler completion watermark per session.
+     * Other UIBASH events may have multiple subscribers. */
+    if (strcmp(event_name, FLAT_UIBASH_EVENT_DRAW) == 0 &&
+        flat_runtime_event_count_subscriptions(runtime, term_id,
+            FLAT_UIBASH_EVENT_SOURCE_KIND, FLAT_UIBASH_EVENT_DRAW) != 0)
+        return uibash_fail(ctx, "uibash.on.draw-already-registered");
+    /* The event payload is a readiness marker (or draw generation). The
+     * terminal ID is bound as the first user argument. */
     if (flat_native_parse_rhs(ctx, parts[0], &values[0]) != 0)
         return uibash_fail(ctx, "uibash.on.term");
     parsed = 1;

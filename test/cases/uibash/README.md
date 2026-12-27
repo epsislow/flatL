@@ -263,3 +263,21 @@ callback handling. The runtime PTY redraw case also verifies that registered
 operations append bytes before the same frame's automatic output flush. These
 callbacks are internal C operations; FlatL application `draw` handler
 integration and widget rendering are not part of this milestone.
+
+
+## FlatL draw callback bridge (UIB1-v21)
+
+`uibash.on(termId, 'draw', #handler, ...)` registers one SERIAL draw handler
+for a terminal session. Its first parameter is the numeric redraw generation,
+followed by the terminal ID and supplied arguments. The runtime publishes the
+draw event only when a dirty frame becomes due, then waits asynchronously for
+the event delivery to settle before executing registered native draw
+operations and flushing the frame. The callback runs as an ordinary FlatL task;
+it does not execute under the runtime scheduler lock. Only one draw handler may
+be registered per terminal because a frame has one completion watermark.
+Input polling remains independent while the draw task is running.
+
+The draw callback should append output through `uibash.write()` /
+`uibash.writeAt()` and return normally. Any invalidation produced while the
+callback runs remains dirty and is eligible for a later frame. `uibash.off()`
+uses the existing event subscription cancellation semantics.

@@ -1,7 +1,7 @@
 suite = "uibash"
 mods = "uibash"
 id = 13
-desc = "UIBASH on/off registers a SERIAL key subscription bound to its terminal session"
+desc = "UIBASH on/off registers SERIAL key, resize, EOF, and draw subscriptions"
 kind = "exec"
 cmd = "cd {root} && bin/flc -o {tmp}/uibash_subscription_api.fb test/cases/uibash/013_subscription_api/program.fl && bin/flvm -r {tmp}/uibash_subscription_api.fb"
 expect_exit = 0

@@ -590,3 +590,18 @@ The internal scheduler setter applies the same zero-to-1000 ms rule, and newly
 created Core sessions default to 1000 ms. Input polling and delivery remain
 independent. This stage does not yet connect the scheduler to runtime drawing
 or add a renderer; those remain subsequent work.
+
+
+### UIB1-v21 — FlatL draw callback bridge
+
+- Added `uibash.on(termId, 'draw', #handler, ...)` as a single SERIAL draw
+  subscription per terminal. Handler arguments are `(generation, termId, ...)`.
+- The runtime publishes a draw event when a dirty redraw becomes due and keeps
+  the frame claimed until the normal Event Broker delivery settles. The handler
+  runs as a normal FlatL task, outside the scheduler lock.
+- Registered native draw operations and buffered terminal output are processed
+  only after the FlatL draw handler completes. Input polling remains independent.
+- A callback that invalidates during its execution leaves the newer generation
+  dirty for a subsequent frame.
+- Validation: `make flc flvm-minimal uibash=1 -j2 -B`;
+  `bin/run_tests uibash -v`.

@@ -1,0 +1,18 @@
+use native uibash
+
+#main
+  term = uibash.createTerm()
+  sub = uibash.on(term, 'draw', #onDraw)
+  sub > 0
+  uibash.enter(term) == true
+  uibash.write(term, 'A') == true
+  task.sleep(50)
+  uibash.off(sub) == true
+  uibash.exit(term) == true
+  uibash.destroyTerm(term) == true
+  OK
+
+#onDraw(generation, termId)
+  generation > 0
+  uibash.write(termId, 'B') == true
+  OK

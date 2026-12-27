@@ -8,6 +8,8 @@ use native uibash
   resizeSub > 0
   eofSub = uibash.on(term, 'eof', #onEof)
   eofSub > 0
+  drawSub = uibash.on(term, 'draw', #onDraw)
+  drawSub > 0
   size = uibash.getSize(term)
   size == null
   eof = uibash.isEof(term)
@@ -16,6 +18,7 @@ use native uibash
   stopped == true
   uibash.off(resizeSub) == true
   uibash.off(eofSub) == true
+  uibash.off(drawSub) == true
   destroyed = uibash.destroyTerm(term)
   destroyed == true
   second = uibash.createTerm()
@@ -30,4 +33,6 @@ use native uibash
 #onResize(eventValue, termId)
   OK
 #onEof(eventValue, termId)
+  OK
+#onDraw(generation, termId)
   OK

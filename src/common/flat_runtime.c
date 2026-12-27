@@ -657,6 +657,12 @@ struct FlatRuntime {
 #if FLAT_WITH_UIBASH
     FlatUibashCore *uibash_core;
     int uibash_poll_active; /* scheduler-owned poll gate across worker threads */
+    /* A draw event handler runs as a normal FlatL task. Keep its frame claimed
+     * until the event broker reports that the published sequence has settled. */
+    int uibash_draw_pending;
+    uint64_t uibash_draw_subscription_id;
+    uint64_t uibash_draw_watermark;
+    uint64_t uibash_draw_generation;
 #endif
     FlatTaskId last_scheduled_id;
     FlatRuntimeLifecycle lifecycle;
@@ -8676,6 +8682,17 @@ static int runtime_uibash_has_subscriber_locked(FlatRuntime *runtime, uint64_t t
     return 0;
 }
 
+static FlatRuntimeEventSubscription *runtime_uibash_find_draw_subscription_locked(
+    FlatRuntime *runtime, uint64_t term_id) {
+    FlatRuntimeEventSubscription *sub;
+    for (sub = runtime->event_subscriptions; sub; sub = sub->next) {
+        if (!sub->cancel_requested && sub->source_id == term_id &&
+            strcmp(sub->source_kind, FLAT_UIBASH_EVENT_SOURCE_KIND) == 0 &&
+            strcmp(sub->event_name, FLAT_UIBASH_EVENT_DRAW) == 0) return sub;
+    }
+    return NULL;
+}
+
 static int runtime_uibash_poll_once(FlatRuntime *runtime) {
     FlatUibashCore *core;
     FlatCollectionPool *coll = NULL;
@@ -8684,6 +8701,7 @@ static int runtime_uibash_poll_once(FlatRuntime *runtime) {
     unsigned events = 0;
     size_t bytes = 0;
     uint64_t redraw_generation = 0;
+    uint64_t draw_subscription_id = 0;
     int active, should_poll_input, redraw_claim, rc = 0;
 
     if (!runtime || !runtime->uibash_core) return 0;
@@ -8697,12 +8715,36 @@ static int runtime_uibash_poll_once(FlatRuntime *runtime) {
                         flat_uibash_term_is_eof(core, term_id) == 0 &&
                         runtime_uibash_has_subscriber_locked(runtime, term_id);
     if (should_poll_input) runtime->uibash_poll_active = 1;
-    /* Output writes mark the session dirty. Claiming a frame is independent of
-     * input subscriptions, so buffered output is also delivered for write-only
-     * terminal sessions. The first dirty frame is immediately eligible. */
-    redraw_claim = runtime->lifecycle == FLAT_RUNTIME_RUNNING ?
-        flat_uibash_redraw_begin(core, term_id, runtime_monotonic_ms(),
-                                 &redraw_generation) : 0;
+
+    /* A draw callback is a normal FlatL event task. Do not start another frame
+     * while the previous draw handler is still running. Once its delivery
+     * sequence settles, this poll owns the claimed frame and may flush it. */
+    if (runtime->lifecycle != FLAT_RUNTIME_RUNNING) {
+        redraw_claim = 0;
+    } else if (runtime->uibash_draw_pending) {
+        FlatRuntimeEventSubscription *sub;
+        for (sub = runtime->event_subscriptions; sub; sub = sub->next)
+            if (sub->id == runtime->uibash_draw_subscription_id) break;
+        if (!sub || sub->settled_through >= runtime->uibash_draw_watermark ||
+            sub->cancel_requested) {
+            redraw_generation = runtime->uibash_draw_generation;
+            runtime->uibash_draw_pending = 0;
+            runtime->uibash_draw_subscription_id = 0;
+            runtime->uibash_draw_watermark = 0;
+            runtime->uibash_draw_generation = 0;
+            redraw_claim = 2;
+        } else {
+            redraw_claim = 0;
+        }
+    } else {
+        redraw_claim = flat_uibash_redraw_begin(core, term_id, runtime_monotonic_ms(),
+                                                &redraw_generation);
+        if (redraw_claim == 1) {
+            FlatRuntimeEventSubscription *sub =
+                runtime_uibash_find_draw_subscription_locked(runtime, term_id);
+            if (sub) draw_subscription_id = sub->id;
+        }
+    }
     runtime_unlock(runtime);
 
     if (should_poll_input) {
@@ -8727,16 +8769,61 @@ static int runtime_uibash_poll_once(FlatRuntime *runtime) {
     }
 
     if (redraw_claim < 0) return -1;
-    if (redraw_claim == 1) {
+    if (redraw_claim == 1 && draw_subscription_id != 0) {
+        FlatValue payload;
+        int publish_rc;
+        uint64_t watermark = 0;
+        memset(&payload, 0, sizeof payload);
+        coll = flat_coll_create();
+        pool = flat_pool_create();
+        if (!coll || !pool || flat_value_set_number(&payload, (double)redraw_generation) != 0) {
+            if (coll) flat_coll_destroy(coll);
+            if (pool) flat_pool_destroy(pool);
+            runtime_lock(runtime);
+            (void)flat_uibash_redraw_cancel(core, term_id, redraw_generation);
+            runtime_unlock(runtime);
+            return -1;
+        }
+        publish_rc = flat_runtime_event_publish(runtime, term_id,
+            FLAT_UIBASH_EVENT_SOURCE_KIND, FLAT_UIBASH_EVENT_DRAW,
+            &payload, coll, pool, NULL);
+        flat_coll_destroy(coll);
+        flat_pool_destroy(pool);
+        if (publish_rc < 0) {
+            runtime_lock(runtime);
+            (void)flat_uibash_redraw_cancel(core, term_id, redraw_generation);
+            runtime_unlock(runtime);
+            return -1;
+        }
+        if (publish_rc > 0) {
+            runtime_lock(runtime);
+            {
+                FlatRuntimeEventSubscription *sub;
+                for (sub = runtime->event_subscriptions; sub; sub = sub->next)
+                    if (!sub->cancel_requested && sub->source_id == term_id &&
+                        strcmp(sub->source_kind, FLAT_UIBASH_EVENT_SOURCE_KIND) == 0 &&
+                        strcmp(sub->event_name, FLAT_UIBASH_EVENT_DRAW) == 0) break;
+                if (sub && sub->accepted_sequence != 0)
+                    watermark = sub->accepted_sequence;
+                if (watermark != 0) {
+                    runtime->uibash_draw_pending = 1;
+                    runtime->uibash_draw_subscription_id = sub->id;
+                    runtime->uibash_draw_watermark = watermark;
+                    runtime->uibash_draw_generation = redraw_generation;
+                }
+            }
+            runtime_unlock(runtime);
+            if (watermark != 0) return 0;
+        }
+    }
+
+    if (redraw_claim == 1 || redraw_claim == 2) {
         size_t written = 0, pending = 0;
         int flush_rc = 0;
         runtime_lock(runtime);
-        /* Render registered operations into the session output queue before
-         * flushing. Draw callbacks share the runtime lock and must stay within
-         * the documented nonblocking, non-reentrant contract. */
+        /* Registered native operations run first; a FlatL draw event, when
+         * present, has already completed as a normal scheduler task. */
         flush_rc = flat_uibash_render_execute(core, term_id);
-        /* Drain the bounded output queue in one frame while the terminal is
-         * writable. Each primitive write remains nonblocking and capped. */
         if (flush_rc == 0) {
             do {
                 written = 0;
@@ -8750,8 +8837,6 @@ static int runtime_uibash_poll_once(FlatRuntime *runtime) {
             if (flat_uibash_redraw_finish(core, term_id, redraw_generation,
                                            runtime_monotonic_ms()) < 0)
                 flush_rc = -1;
-            /* If the terminal applied backpressure, retain the bytes and
-             * schedule another rate-limited attempt instead of spinning. */
             if (pending != 0 && flat_uibash_redraw_invalidate(core, term_id) != 0)
                 flush_rc = -1;
         } else {

@@ -18,6 +18,7 @@ extern "C" {
 #define FLAT_UIBASH_EVENT_INPUT_READY "input"
 #define FLAT_UIBASH_EVENT_RESIZE "resize"
 #define FLAT_UIBASH_EVENT_EOF "eof"
+#define FLAT_UIBASH_EVENT_DRAW "draw"
 
 /* Publish one coalesced UDE input-ready edge for a session. The caller must
  * have fed decoded keys into the Core before calling. Returns 1 when the UDE
