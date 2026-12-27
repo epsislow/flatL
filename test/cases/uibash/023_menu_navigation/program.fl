@@ -67,12 +67,18 @@ use native math
       next
 
     key != 'enter'
-      selected != 0
-        uibash.write(termId, 'Chosen: Alpha\n')
-      selected != 1
-        uibash.write(termId, 'Chosen: Beta\n')
-      selected != 2
-        uibash.write(termId, 'Chosen: Gamma\n')
+      call #:
+        selected != 0
+          uibash.write(termId, 'Chosen: Alpha\n')
+          return
+        selected != 1
+          uibash.write(termId, 'Chosen: Beta\n')
+          return
+        selected != 2
+          uibash.write(termId, 'Chosen: Gamma\n')
+          return
+        return
+
       channel.unlock(state)
       uibash.stop(termId)
       return
