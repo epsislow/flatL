@@ -176,7 +176,8 @@ int flat_native_uibash_off(FlatNativeCtx *ctx) {
     uint64_t subscription_id;
     int rc;
     if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
-    if (!ctx->task_bridge || !ctx->task_bridge->stop_for || !ctx->inner)
+    if (!ctx->task_bridge || !ctx->task_bridge->cancel_for ||
+        !ctx->task_bridge->event_wait || !ctx->inner)
         return uibash_fail(ctx, "uibash.off.args");
     {
         FlatValue value;
@@ -192,9 +193,25 @@ int flat_native_uibash_off(FlatNativeCtx *ctx) {
             return uibash_fail(ctx, "uibash.off.id");
         subscription_id = (uint64_t)number;
     }
-    rc = ctx->task_bridge->stop_for(ctx->task_bridge->user, ctx->task_bridge->task_id,
-                                    subscription_id);
+
+    /* Stop accepting new events immediately, then cooperatively wait until any
+     * already-dispatched handler has returned. stop_for() requires an idle
+     * subscription and can fail in the normal race where wait() observes the
+     * terminal stop just before the final key handler has settled. */
+    rc = ctx->task_bridge->cancel_for(ctx->task_bridge->user,
+                                      ctx->task_bridge->task_id, subscription_id);
     if (rc != 0) return uibash_fail(ctx, "uibash.off.subscription");
+    rc = ctx->task_bridge->event_wait(ctx->task_bridge->user,
+                                      ctx->task_bridge->task_id, subscription_id,
+                                      FLAT_TASK_EVENT_WAIT_ALL, 0, 0, 0);
+    if (rc == 1) {
+        ctx->task_bridge->yield_requested = 1;
+        ctx->task_bridge->retry_requested = 1;
+        *ctx->io_status = FLAT_IO_OK;
+        return flat_value_set_bool(ctx->out, 0);
+    }
+    if (rc != 0) return uibash_fail(ctx, "uibash.off.handlers");
+
     flat_runtime_scheduler_lock(runtime);
     rc = flat_uibash_term_subscription_remove(core, subscription_id);
     flat_runtime_scheduler_unlock(runtime);

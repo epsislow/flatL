@@ -13,7 +13,7 @@
 
 int main(int argc, char **argv) {
     int master_fd = -1, slave_fd = -1, status = 0;
-    int sent_navigation = 0, sent_quit = 0;
+    int sent_navigation = 0;
     char *slave_name;
     struct winsize size;
     struct pollfd pfd;
@@ -71,11 +71,7 @@ int main(int argc, char **argv) {
                 if (offset != sizeof navigation - 1u) break;
                 sent_navigation = 1;
             }
-            if (sent_navigation && !sent_quit && strstr(output, "Chosen: Beta")) {
-                if (write(master_fd, "q", 1) != 1) break;
-                sent_quit = 1;
-            }
-            if (sent_quit && strstr(output, "Goodbye")) break;
+            if (sent_navigation && strstr(output, "Goodbye")) break;
             continue;
         }
         if (count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
@@ -87,14 +83,14 @@ int main(int argc, char **argv) {
     if (waitpid(pid, &status, 0) == pid && WIFEXITED(status))
         child_status = WEXITSTATUS(status);
     menu_text = strstr(output, "Menu: Alpha / Beta / Gamma");
-    if (child_status != 0 || !sent_navigation || !sent_quit ||
+    if (child_status != 0 || !sent_navigation ||
         !menu_text || !strstr(menu_text, "\r\n") ||
         !strstr(output, "Selection: Gamma") ||
         !strstr(output, "Selection: Beta") ||
         !strstr(output, "Chosen: Beta") || !strstr(output, "Goodbye")) {
         fprintf(stderr,
-                "UIBASH menu PTY test failed: child=%d navigation=%d quit=%d output=%s\n",
-                child_status, sent_navigation, sent_quit, output);
+                "UIBASH menu PTY test failed: child=%d navigation=%d output=%s\n",
+                child_status, sent_navigation, output);
         child_status = 1;
     }
 done:

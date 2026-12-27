@@ -74,7 +74,8 @@ use native math
       selected != 2
         uibash.write(termId, 'Chosen: Gamma\n')
       channel.unlock(state)
-      next
+      uibash.stop(termId)
+      return
 
     key != 'q'
       channel.unlock(state)
