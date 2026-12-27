@@ -605,3 +605,16 @@ or add a renderer; those remain subsequent work.
   dirty for a subsequent frame.
 - Validation: `make flc flvm-minimal uibash=1 -j2 -B`;
   `bin/run_tests uibash -v`.
+
+### UIB1-v22 — Draw cancellation safety and application smoke test
+
+- A draw frame remains claimed until its accepted Event Broker sequence is
+  settled. `cancel_requested` prevents future dispatches but does not mean an
+  already-running handler has completed; rendering and frame flushing must
+  not race that handler.
+- Added `022_quit_key`, an end-to-end PTY smoke test: display a prompt, receive
+  `q` through the public key subscription/FIFO, acknowledge the input edge,
+  display a goodbye message, and restore/exit the terminal.
+- Validation: `make flc flvm-minimal uibash=1 -j2 -B`; `make run_tests -j2`
+  (the source archive does not include generated `bin/run_tests`); then
+  `bin/run_tests uibash -v` — 22/22 passed.

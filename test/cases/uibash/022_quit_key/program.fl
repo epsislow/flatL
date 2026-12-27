@@ -1,0 +1,34 @@
+use native uibash
+
+#main
+  term = uibash.createTerm()
+  quitRequested = 0
+  sub = uibash.on(term, 'key', #onKey)
+  sub > 0
+  uibash.enter(term) == true
+  uibash.write(term, 'Press q to exit') == true
+
+  loop('#waitForQuit')
+    quitRequested == 1
+      return
+    task.sleep(5)
+    next
+
+  uibash.off(sub) == true
+  uibash.write(term, '\nGoodbye\n') == true
+  uibash.flush(term) >= 1
+  uibash.exit(term) == true
+  uibash.destroyTerm(term) == true
+  OK
+
+#onKey(eventValue, termId)
+  loop('#drainKeys')
+    key = uibash.nextKey(termId)
+    key == null
+      more = uibash.inputFinish(termId)
+      more == true
+        next
+      return
+    key == 113
+      quitRequested = 1
+    next

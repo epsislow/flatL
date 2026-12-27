@@ -8725,8 +8725,11 @@ static int runtime_uibash_poll_once(FlatRuntime *runtime) {
         FlatRuntimeEventSubscription *sub;
         for (sub = runtime->event_subscriptions; sub; sub = sub->next)
             if (sub->id == runtime->uibash_draw_subscription_id) break;
-        if (!sub || sub->settled_through >= runtime->uibash_draw_watermark ||
-            sub->cancel_requested) {
+        /* Cancellation prevents new dispatches, but an already-running draw
+         * task still owns the frame until its accepted event sequence settles.
+         * Never render/flush concurrently with that task merely because
+         * cancel_requested became true. */
+        if (!sub || sub->settled_through >= runtime->uibash_draw_watermark) {
             redraw_generation = runtime->uibash_draw_generation;
             runtime->uibash_draw_pending = 0;
             runtime->uibash_draw_subscription_id = 0;

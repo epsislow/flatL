@@ -1,0 +1,8 @@
+suite = "uibash"
+mods = "uibash"
+id = 22
+desc = "UIBASH application displays a prompt and exits cleanly after q is pressed"
+kind = "command"
+show_output = true
+cmd = "cd {root} && case \"$(uname -s)\" in Linux*|Darwin*|FreeBSD*) ;; *) exit 0 ;; esac && bin/flc -o {tmp}/uibash_quit_key.fb test/cases/uibash/022_quit_key/program.fl && cc -std=c99 -D_XOPEN_SOURCE=600 -Wall -Wextra -Werror test/cases/uibash/022_quit_key/run_with_pty.c -o {tmp}/uibash_quit_key_pty && {tmp}/uibash_quit_key_pty bin/flvm -r {tmp}/uibash_quit_key.fb"
+expect_exit = 0

@@ -281,3 +281,16 @@ The draw callback should append output through `uibash.write()` /
 `uibash.writeAt()` and return normally. Any invalidation produced while the
 callback runs remains dirty and is eligible for a later frame. `uibash.off()`
 uses the existing event subscription cancellation semantics.
+
+## Draw cancellation safety and interactive quit example (UIB1-v22)
+
+- A draw frame remains claimed until the Event Broker reports that the
+  accepted draw-event sequence has settled. Requesting cancellation prevents
+  future dispatch but does not permit the renderer to run concurrently with
+  an already-active draw handler.
+- `022_quit_key` is a small end-to-end application test: it enters a PTY,
+  displays `Press q to exit`, receives the `q` key through the normal UIBASH
+  input subscription/FIFO, acknowledges the input edge, prints `Goodbye`, and
+  exits/restores the terminal. The PTY driver sends `q` only after observing
+  the prompt, so the test exercises actual input delivery rather than calling
+  the handler directly.
