@@ -5264,6 +5264,27 @@ static int runtime_task_native_event_wait(void *user, uint64_t task_id,
                 (unsigned)sub->active_handlers, (unsigned)sub->queued,
                 (unsigned)sub->dispatching, (unsigned)sub->handler_dispatching,
                 (unsigned long long)task->waiting_event_watermark);
+    if (wait_kind == FLAT_TASK_EVENT_WAIT_ALL) {
+        FlatTaskRecord *handler;
+        for (handler = runtime->tasks; handler; handler = handler->next) {
+            if (!handler->event_handler_accounted ||
+                handler->event_subscription_id != subscription_id) continue;
+            fprintf(stderr,
+                    "[UIBDBG] handler task=%llu state=%d started=%d accounted=%d seq=%llu cleanup=%d cancel=%d waiting_on=%llu channel=%llu mutex=%llu timer=%d wake_at=%llu event_wait_sub=%llu event_wait_kind=%d event_wait_watermark=%llu\n",
+                    (unsigned long long)handler->id, (int)handler->state,
+                    handler->event_handler_started, handler->event_handler_accounted,
+                    (unsigned long long)handler->event_delivery_sequence,
+                    handler->cleanup_owned, handler->cancel_requested,
+                    (unsigned long long)handler->waiting_on,
+                    (unsigned long long)handler->waiting_channel_id,
+                    (unsigned long long)handler->waiting_mutex_id,
+                    handler->timer_waiting,
+                    (unsigned long long)handler->wake_at_ms,
+                    (unsigned long long)handler->waiting_event_subscription_id,
+                    handler->waiting_event_kind,
+                    (unsigned long long)handler->waiting_event_watermark);
+        }
+    }
     RUNTIME_TASK_SET_STATE(task, FLAT_TASK_WAITING);
     runtime_dispatch_dequeue_locked(runtime, task);
     rc = 1;
@@ -9076,6 +9097,13 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
 
         memset(&result, 0, sizeof result);
         rc = flat_vm_step(task->vm, quantum, &result);
+        if (task->event_handler_accounted) {
+            fprintf(stderr,
+                    "[UIBDBG] handler step task=%llu sub=%llu rc=%d vm_state=%d termination=%d\n",
+                    (unsigned long long)task->id,
+                    (unsigned long long)task->event_subscription_id,
+                    rc, (int)result.state, (int)result.termination);
+        }
 
         runtime_lock(runtime);
         task->result = result;
