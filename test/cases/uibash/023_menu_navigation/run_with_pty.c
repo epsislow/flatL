@@ -18,6 +18,7 @@ int main(int argc, char **argv) {
     struct winsize size;
     struct pollfd pfd;
     char output[16384];
+    char *menu_text;
     size_t output_len = 0;
     pid_t pid;
     int child_status = 1;
@@ -85,7 +86,9 @@ int main(int argc, char **argv) {
     master_fd = -1;
     if (waitpid(pid, &status, 0) == pid && WIFEXITED(status))
         child_status = WEXITSTATUS(status);
+    menu_text = strstr(output, "Menu: Alpha / Beta / Gamma");
     if (child_status != 0 || !sent_navigation || !sent_quit ||
+        !menu_text || !strstr(menu_text, "\r\n") ||
         !strstr(output, "Selection: Gamma") ||
         !strstr(output, "Selection: Beta") ||
         !strstr(output, "Chosen: Beta") || !strstr(output, "Goodbye")) {

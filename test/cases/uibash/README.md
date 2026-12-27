@@ -108,8 +108,10 @@ The public input bridge is intentionally split into three operations:
   the terminal reports those combinations.
 - `uibash.inputFinish(termId)` acknowledges the current `uibash/input` edge.
   It returns `true` when keys remain and the handler must continue draining;
-  it returns `false` when the FIFO is empty and the edge has been cleared. It
-  must be called by the event consumer, not as a general queue query.
+  it returns `false` when the FIFO is empty and the edge has been cleared.
+  This empty result is idempotent, so a delayed/duplicate callback does not
+  panic after an earlier handler has already cleared the edge. It should be
+  called by the event consumer, not as a general queue query.
 
 A consumer should subscribe to `(termId, 'uibash', 'input')` using the
 existing `task.spawnForMode(..., 'serial', ...)` API. SERIAL dispatch guarantees

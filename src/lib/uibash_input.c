@@ -215,7 +215,12 @@ int flat_uibash_input_notification_begin(FlatUibashCore *core, uint32_t term_id)
 
 int flat_uibash_input_notification_finish(FlatUibashCore *core, uint32_t term_id) {
     FlatUibashTerm *term = flat_uibash_find_term_internal(core, term_id);
-    if (!term || !term->input_notification_pending) return -1;
+    if (!term) return -1;
+    /* Be tolerant of a stale/duplicate readiness callback. The public
+     * consumer contract is queue-oriented: true means there is still input
+     * to drain; false means there is nothing left. A duplicate callback after
+     * the edge was already cleared must not turn a harmless empty queue into
+     * a native PANIC. */
     if (term->input_count != 0) return 1;
     term->input_notification_pending = 0;
     return 0;

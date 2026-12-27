@@ -99,7 +99,13 @@ int flat_uibash_terminal_acquire(FlatUibashCore *core, uint32_t term_id) {
     }
     raw = uibash_terminal_lease.original;
     raw.c_iflag &= (tcflag_t)~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
-    raw.c_oflag &= (tcflag_t)~OPOST;
+    /* Keep terminal output processing enabled. In particular, ONLCR must
+     * translate FlatL's '\n' output into the terminal's CRLF line break;
+     * disabling OPOST makes every subsequent line start at the old column. */
+    raw.c_oflag |= (tcflag_t)OPOST;
+#ifdef ONLCR
+    raw.c_oflag |= (tcflag_t)ONLCR;
+#endif
     raw.c_lflag &= (tcflag_t)~(ECHO | ECHONL | ICANON | ISIG | IEXTEN);
     raw.c_cflag &= (tcflag_t)~(CSIZE | PARENB);
     raw.c_cflag |= (tcflag_t)CS8;

@@ -69,8 +69,9 @@ int flat_uibash_input_next(FlatUibashCore *core, uint32_t term_id,
 size_t flat_uibash_input_take_dropped(FlatUibashCore *core, uint32_t term_id);
 /* UDE edge-notification state. Call under the owning runtime scheduler mutex.
  * begin: 1 when a notification must be published, 0 when empty/already pending.
- * finish: 1 when the consumer must continue draining, 0 when it atomically
- *         clears the pending edge because the FIFO is empty, -1 invalid state.
+ * finish: 1 when the FIFO still has keys to drain, 0 when it is empty and
+ *         the pending edge is cleared (idempotent for duplicate callbacks),
+ *         -1 for an invalid session.
  * abort: clear a pending edge after event publication fails.
  */
 int flat_uibash_input_notification_begin(FlatUibashCore *core, uint32_t term_id);

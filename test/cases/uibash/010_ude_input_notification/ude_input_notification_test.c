@@ -91,6 +91,9 @@ int main(void) {
                                 destination_pool, NULL, &event_value) != 1 ||
         flat_uibash_input_next(core, term_id, &key) != 1 || key.code != 'e' ||
         flat_uibash_event_input_consumer_finish(runtime, core, term_id) != 0 ||
+        /* A duplicate/stale callback after the edge is cleared is an empty
+         * queue, not a fatal state error. */
+        flat_uibash_event_input_consumer_finish(runtime, core, term_id) != 0 ||
         flat_runtime_event_next(runtime, subscription, destination_coll,
                                 destination_pool, NULL, &event_value) != 0) {
         rc = 13; goto done;
