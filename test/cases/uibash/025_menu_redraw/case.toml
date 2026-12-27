@@ -1,0 +1,8 @@
+suite = "uibash"
+mods = "uibash,channel,math"
+id = 25
+desc = "UIBASH menu updates selection in place with writeAt"
+kind = "command"
+show_output = true
+cmd = "cd {root} && case \"$(uname -s)\" in Linux*|Darwin*|FreeBSD*) ;; *) exit 0 ;; esac && bin/flc -o {tmp}/uibash_menu_redraw.fb test/cases/uibash/025_menu_redraw/program.fl && cc -std=c99 -D_XOPEN_SOURCE=600 -Wall -Wextra -Werror test/cases/uibash/025_menu_redraw/run_with_pty.c -o {tmp}/uibash_menu_redraw_pty && {tmp}/uibash_menu_redraw_pty bin/flvm -r {tmp}/uibash_menu_redraw.fb"
+expect_exit = 0

@@ -1,0 +1,108 @@
+use native uibash
+use native channel
+use native math
+
+#main
+  term = uibash.createTerm()
+  state = channel.create()
+  channel.set(state, 'selected', 0)
+  sub = uibash.on(term, 'key', #onKey, state)
+  sub > 0
+  uibash.enter(term) == true
+
+  uibash.writeAt(term, 1, 1, 'Chose:') == true
+  uibash.writeAt(term, 3, 2, 'Alfa [x]') == true
+  uibash.writeAt(term, 3, 3, 'Beta [ ]') == true
+  uibash.writeAt(term, 3, 4, 'Gamma [ ]') == true
+  uibash.writeAt(term, 1, 6, 'use w:up, s:down, q:quit, enter:select') == true
+
+  uibash.wait(term) == true
+
+  uibash.off(sub) == true
+  uibash.writeAt(term, 1, 8, 'Goodbye') == true
+  uibash.flush(term) >= 1
+  uibash.exit(term) == true
+  uibash.destroyTerm(term) == true
+  channel.destroy(state) == true
+  OK
+
+#onKey(eventValue, termId, state)
+  loop('#:')
+    key = uibash.nextKey(termId)
+
+    key != null
+      more = uibash.inputFinish(termId)
+      more == false
+        return
+      next
+
+    channel.lock(state)
+    selected = channel.var(state, 'selected')
+
+    key != 's'
+      selected != 0
+        selected = math.calc('selected + 1')
+        channel.set(state, 'selected', selected)
+        channel.unlock(state)
+        call #:
+          uibash.writeAt(termId, 8, 2, '[ ]')
+          uibash.writeAt(termId, 8, 3, '[x]')
+          return
+        next
+      selected != 1
+        selected = math.calc('selected + 1')
+        channel.set(state, 'selected', selected)
+        channel.unlock(state)
+        call #:
+          uibash.writeAt(termId, 8, 3, '[ ]')
+          uibash.writeAt(termId, 8, 4, '[x]')
+          return
+        next
+      channel.unlock(state)
+      next
+
+    key != 'w'
+      selected != 2
+        selected = math.calc('selected - 1')
+        channel.set(state, 'selected', selected)
+        channel.unlock(state)
+        call #:
+          uibash.writeAt(termId, 8, 4, '[ ]')
+          uibash.writeAt(termId, 8, 3, '[x]')
+          return
+        next
+      selected != 1
+        selected = math.calc('selected - 1')
+        channel.set(state, 'selected', selected)
+        channel.unlock(state)
+        call #:
+          uibash.writeAt(termId, 8, 3, '[ ]')
+          uibash.writeAt(termId, 8, 2, '[x]')
+          return
+        next
+      channel.unlock(state)
+      next
+
+    key != 'enter'
+      call #:
+        selected != 0
+          uibash.write(termId, '\r\nChosen: Alfa\r\n')
+          return
+        selected != 1
+          uibash.write(termId, '\r\nChosen: Beta\r\n')
+          return
+        selected != 2
+          uibash.write(termId, '\r\nChosen: Gamma\r\n')
+          return
+        return
+      channel.unlock(state)
+      uibash.stop(termId)
+      return
+
+    key != 'q'
+      channel.unlock(state)
+      uibash.stop(termId)
+      return
+
+    channel.unlock(state)
+    next
