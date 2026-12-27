@@ -685,7 +685,7 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("uibash", "enter", "uibash.enter(termId) -> BOOL"),
     META_SIG("uibash", "exit", "uibash.exit(termId) -> BOOL"),
     META_SIG("uibash", "pollInput", "uibash.pollInput(termId) -> eventFlags (nonblocking)"),
-    META_SIG("uibash", "nextKey", "uibash.nextKey(termId) -> keyCode | null"),
+    META_SIG("uibash", "nextKey", "uibash.nextKey(termId) -> key string | null (enter, tab, backsp, esc, arrowup/down/left/right, f1-f12, ctrl, alt, or character)"),
     META_SIG("uibash", "inputFinish", "uibash.inputFinish(termId) -> BOOL (true when more keys remain)"),
     META_SIG("uibash", "on", "uibash.on(termId, event, #handler, ...) -> subscriptionId (SERIAL)"),
     META_SIG("uibash", "off", "uibash.off(subscriptionId) -> BOOL"),

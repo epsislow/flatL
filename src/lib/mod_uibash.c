@@ -412,12 +412,46 @@ int flat_native_uibash_poll_input(FlatNativeCtx *ctx) {
     return flat_value_set_number(ctx->out, (double)terminal_events);
 }
 
+/* Public UIBASH key names. Numeric decoder values never escape the native API. */
+static const char *uibash_key_name(uint32_t code) {
+    switch (code) {
+        case FLAT_UIBASH_KEY_ENTER: return "enter";
+        case FLAT_UIBASH_KEY_TAB: return "tab";
+        case FLAT_UIBASH_KEY_BACKSPACE: return "backsp";
+        case FLAT_UIBASH_KEY_ESCAPE: return "esc";
+        case FLAT_UIBASH_KEY_UP: return "arrowup";
+        case FLAT_UIBASH_KEY_DOWN: return "arrowdown";
+        case FLAT_UIBASH_KEY_LEFT: return "arrowleft";
+        case FLAT_UIBASH_KEY_RIGHT: return "arrowright";
+        case FLAT_UIBASH_KEY_HOME: return "home";
+        case FLAT_UIBASH_KEY_END: return "end";
+        case FLAT_UIBASH_KEY_DELETE: return "delete";
+        case FLAT_UIBASH_KEY_CTRL: return "ctrl";
+        case FLAT_UIBASH_KEY_ALT: return "alt";
+        case FLAT_UIBASH_KEY_F1: return "f1";
+        case FLAT_UIBASH_KEY_F2: return "f2";
+        case FLAT_UIBASH_KEY_F3: return "f3";
+        case FLAT_UIBASH_KEY_F4: return "f4";
+        case FLAT_UIBASH_KEY_F5: return "f5";
+        case FLAT_UIBASH_KEY_F6: return "f6";
+        case FLAT_UIBASH_KEY_F7: return "f7";
+        case FLAT_UIBASH_KEY_F8: return "f8";
+        case FLAT_UIBASH_KEY_F9: return "f9";
+        case FLAT_UIBASH_KEY_F10: return "f10";
+        case FLAT_UIBASH_KEY_F11: return "f11";
+        case FLAT_UIBASH_KEY_F12: return "f12";
+        default: return NULL;
+    }
+}
+
 /* Pop one decoded key. Empty FIFO is represented by null, not an error. */
 int flat_native_uibash_next_key(FlatNativeCtx *ctx) {
     FlatRuntime *runtime;
     FlatUibashCore *core;
     uint32_t term_id;
     FlatUibashKey key;
+    const char *name;
+    char character[2];
     int rc;
     if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
     if (!ctx->inner || uibash_parse_term_id(ctx, ctx->inner, &term_id) != 0)
@@ -428,7 +462,14 @@ int flat_native_uibash_next_key(FlatNativeCtx *ctx) {
     if (rc < 0) return uibash_fail(ctx, "uibash.nextKey.session");
     *ctx->io_status = FLAT_IO_OK;
     if (rc == 0) return flat_value_set_null(ctx->out);
-    return flat_value_set_number(ctx->out, (double)key.code);
+    name = uibash_key_name(key.code);
+    if (name) return flat_value_set_str_inline(ctx->out, name, strlen(name));
+    if (key.code <= 0x7fu) {
+        character[0] = (char)key.code;
+        character[1] = '\0';
+        return flat_value_set_str_inline(ctx->out, character, 1);
+    }
+    return uibash_fail(ctx, "uibash.nextKey.unsupportedKey");
 }
 
 /* Atomically acknowledge the current input edge. True means the handler must

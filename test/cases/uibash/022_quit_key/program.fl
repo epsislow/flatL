@@ -28,6 +28,6 @@ use native uibash
       more == true
         next
       return
-    key == 113
+    key == 'q'
       quitRequested = 1
     next

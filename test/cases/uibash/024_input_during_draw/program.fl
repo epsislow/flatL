@@ -33,13 +33,13 @@ use native uibash
         next
       return
 
-    key == 100
+    key == 'd'
       drawSub = uibash.on(termId, 'draw', #onDraw)
       drawSub > 0
       uibash.write(termId, 'Start draw\n') == true
       next
 
-    key == 113
+    key == 'q'
       uibash.write(termId, 'Key-q\n') == true
       uibash.flush(termId) >= 1
       quitRequested = 1

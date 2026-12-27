@@ -660,3 +660,19 @@ or add a renderer; those remain subsequent work.
 - Validation status: source/test checkpoint only; run the UIBASH build and test
   commands on the target Termux environment before treating this version as
   validated.
+
+
+## UIB1-v26 — String-based public key API
+
+- Changed `uibash.nextKey(termId)` to return readable strings instead of numeric
+  key codes: printable characters retain their character/case; named keys use
+  `enter`, `tab`, `backsp`, `esc`, `arrowup`, `arrowdown`, `arrowleft`,
+  `arrowright`, and `f1` through `f12`.
+- Added `ctrl` and `alt` modifier tokens before the associated character when
+  the terminal encodes Ctrl/Alt combinations. A standalone modifier press is
+  not observable through the traditional terminal byte protocol.
+- Updated the 022, 023, and 024 application examples to compare string keys.
+- Extended the decoder/FIFO test for function keys and modifier-token ordering.
+- Validation in the available Linux build environment: `make flc flvm-minimal
+  uibash=1 -j2 -B` succeeded; `bin/run_tests uibash -v` passed 24/24.
+  Termux validation remains pending.

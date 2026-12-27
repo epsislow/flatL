@@ -15,7 +15,8 @@ int main(void) {
     unsigned char ascii[] = { 'x', '\r', '\t', 0x7f, 0x08 };
     unsigned char esc = 0x1b, csi1[] = { '[', 'A' }, csi2[] = { '[', '3', '~' };
     unsigned char incomplete[] = { '[', '1' };
-    unsigned char ss3[] = { 'O', 'H' }, invalid[] = { '[', '9', 'z' };
+    unsigned char ss3[] = { 'O', 'H' }, f1[] = { 'O', 'P' }, f12[] = { '[', '2', '4', '~' }, invalid[] = { '[', '9', 'z' };
+    unsigned char ctrl_a = 1, alt_x[] = { 0x1b, 'x' };
     unsigned char full[FLAT_UIBASH_INPUT_FIFO_CAPACITY + 4];
     size_t i;
     int rc = 1;
@@ -67,6 +68,16 @@ int main(void) {
         !expect_key(core, id, 'z')) goto done;
 
     stage = 7;
+    if (flat_uibash_input_feed(core, id, f1, sizeof(f1), 620) != 0 ||
+        !expect_key(core, id, FLAT_UIBASH_KEY_F1) ||
+        flat_uibash_input_feed(core, id, f12, sizeof(f12), 621) != 0 ||
+        !expect_key(core, id, FLAT_UIBASH_KEY_F12) ||
+        flat_uibash_input_feed(core, id, &ctrl_a, 1, 622) != 0 ||
+        !expect_key(core, id, FLAT_UIBASH_KEY_CTRL) || !expect_key(core, id, 'a') ||
+        flat_uibash_input_feed(core, id, alt_x, sizeof(alt_x), 623) != 0 ||
+        !expect_key(core, id, FLAT_UIBASH_KEY_ALT) || !expect_key(core, id, 'x')) goto done;
+
+    stage = 8;
     /* Exercise circular FIFO wraparound before the overflow check. */
     memset(full, 'b', 200);
     if (flat_uibash_input_feed(core, id, full, 200, 650) != 0) goto done;

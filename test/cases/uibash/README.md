@@ -100,10 +100,12 @@ The public input bridge is intentionally split into three operations:
   an event bitmask: `1` = input data, `2` = resize, `4` = EOF. It publishes
   the coalesced `uibash/input` event when decoded keys are available. Call it
   from the host/UI pump or a cooperative polling loop; it does not wait.
-- `uibash.nextKey(termId)` removes one decoded key code from the FIFO and
-  returns `null` when the FIFO is empty. ASCII/control keys retain their code;
-  normalized special keys use the `0x110000` range defined in
-  `flat_uibash_input.h`.
+- `uibash.nextKey(termId)` removes one decoded key from the FIFO and returns
+  `null` when the FIFO is empty. Printable keys are returned as one-character
+  strings; named keys include `enter`, `tab`, `backsp`, `esc`, `arrowup`,
+  `arrowdown`, `arrowleft`, `arrowright`, and `f1` through `f12`. `ctrl` and
+  `alt` are emitted as modifier tokens before the associated character when
+  the terminal reports those combinations.
 - `uibash.inputFinish(termId)` acknowledges the current `uibash/input` edge.
   It returns `true` when keys remain and the handler must continue draining;
   it returns `false` when the FIFO is empty and the edge has been cleared. It
