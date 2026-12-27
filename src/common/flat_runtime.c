@@ -14,6 +14,7 @@
 #if FLAT_WITH_UIBASH
 #include "flat_uibash_core.h"
 #include "flat_uibash_terminal.h"
+#include "flat_uibash_event.h"
 #endif
 #include "flat_runtime_ws_server.h"
 #if FLAT_WITH_TLS
@@ -652,6 +653,7 @@ struct FlatRuntime {
     void *topic_registry;
 #if FLAT_WITH_UIBASH
     FlatUibashCore *uibash_core;
+    int uibash_poll_active; /* scheduler-owned poll gate across worker threads */
 #endif
     FlatTaskId last_scheduled_id;
     FlatRuntimeLifecycle lifecycle;
@@ -8655,6 +8657,74 @@ done:
     return rc < 0 ? -1 : rc;
 }
 
+#if FLAT_WITH_UIBASH
+/* Poll only when an entered terminal has at least one UIBASH event subscriber.
+ * The scheduler owns cadence; a runtime-local gate prevents multiple workers
+ * from polling the process terminal concurrently. */
+static int runtime_uibash_has_subscriber_locked(FlatRuntime *runtime, uint64_t term_id) {
+    FlatRuntimeEventSubscription *sub;
+    for (sub = runtime->event_subscriptions; sub; sub = sub->next) {
+        if (sub->source_id == term_id && !sub->cancel_requested &&
+            strcmp(sub->source_kind, FLAT_UIBASH_EVENT_SOURCE_KIND) == 0 &&
+            (strcmp(sub->event_name, FLAT_UIBASH_EVENT_INPUT_READY) == 0 ||
+             strcmp(sub->event_name, FLAT_UIBASH_EVENT_RESIZE) == 0 ||
+             strcmp(sub->event_name, FLAT_UIBASH_EVENT_EOF) == 0)) return 1;
+    }
+    return 0;
+}
+
+static int runtime_uibash_poll_once(FlatRuntime *runtime) {
+    FlatUibashCore *core;
+    FlatCollectionPool *coll = NULL;
+    FlatStringPool *pool = NULL;
+    uint32_t term_id = 0;
+    unsigned events = 0;
+    size_t bytes = 0;
+    int active, should_poll, rc = 0;
+
+    if (!runtime || !runtime->uibash_core) return 0;
+    core = runtime->uibash_core;
+    active = flat_uibash_terminal_active(core, &term_id);
+    if (active <= 0) return active < 0 ? -1 : 0;
+
+    runtime_lock(runtime);
+    should_poll = runtime->lifecycle == FLAT_RUNTIME_RUNNING &&
+                  !runtime->uibash_poll_active &&
+                  flat_uibash_term_is_eof(core, term_id) == 0 &&
+                  runtime_uibash_has_subscriber_locked(runtime, term_id);
+    if (should_poll) runtime->uibash_poll_active = 1;
+    runtime_unlock(runtime);
+    if (!should_poll) return 0;
+
+    coll = flat_coll_create();
+    pool = flat_pool_create();
+    if (!coll || !pool) rc = -1;
+    else rc = flat_uibash_event_poll_input(runtime, core, term_id, coll, pool,
+                                            NULL, &events, &bytes);
+    if (coll) flat_coll_destroy(coll);
+    if (pool) flat_pool_destroy(pool);
+
+    runtime_lock(runtime);
+    runtime->uibash_poll_active = 0;
+    runtime_unlock(runtime);
+    return rc;
+}
+
+static int runtime_uibash_has_pollable_session(FlatRuntime *runtime) {
+    uint32_t term_id = 0;
+    int active;
+    if (!runtime || !runtime->uibash_core) return 0;
+    active = flat_uibash_terminal_active(runtime->uibash_core, &term_id);
+    if (active <= 0) return active;
+    runtime_lock(runtime);
+    active = runtime->lifecycle == FLAT_RUNTIME_RUNNING &&
+             flat_uibash_term_is_eof(runtime->uibash_core, term_id) == 0 &&
+             runtime_uibash_has_subscriber_locked(runtime, term_id);
+    runtime_unlock(runtime);
+    return active;
+}
+#endif
+
 static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
                                      uint64_t max_quanta, uint64_t *out_quanta,
                                      int worker_mode) {
@@ -8684,6 +8754,12 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
         int cancellation_cleanup = 0;
         uint64_t sleep_delay_ms = UINT64_MAX;
 
+#if FLAT_WITH_UIBASH
+        /* Poll an entered UIBASH terminal before dispatching queued handlers.
+         * The operation is nonblocking and serialized across scheduler workers. */
+        rc = runtime_uibash_poll_once(runtime);
+        if (rc < 0) { scheduler_error = 1; break; }
+#endif
 #if FLAT_WITH_WS_SERVER
         /* Convert one native WebSocket lifecycle/data record into a socket
          * broker event before normal event-handler task dispatch. */
@@ -8787,6 +8863,16 @@ static int runtime_schedule_internal(FlatRuntime *runtime, uint64_t quantum,
                      runtime->lifecycle == FLAT_RUNTIME_DRAINING);
                 runtime_unlock(runtime);
                 if (scheduler_error) break;
+#if FLAT_WITH_UIBASH
+                if (!wait_external && max_quanta == 0 &&
+                    runtime_uibash_has_pollable_session(runtime)) {
+                    /* A subscribed entered terminal is external runtime work.
+                     * Re-enter the loop periodically so the nonblocking poller
+                     * can observe input without occupying a worker in poll(). */
+                    runtime_idle_wait_ms(10u);
+                    continue;
+                }
+#endif
                 if (wait_external) {
                     int wait_rc = flat_ready_queue_wait_since(&runtime->ready_queue,
                                                               idle_wake_epoch);
@@ -8974,6 +9060,15 @@ static void *runtime_worker_main(void *opaque) {
                 continue;
             }
         }
+#if FLAT_WITH_UIBASH
+        if (runtime_uibash_has_pollable_session(runtime)) {
+            /* Worker mode schedules one quantum per pass. When no FlatL task is
+             * runnable, periodically re-enter the scheduler so the same
+             * runtime-owned nonblocking terminal pump remains active. */
+            runtime_idle_wait_ms(10u);
+            continue;
+        }
+#endif
         /* Wait without consuming the queue item. Queue lock is released before
          * the next scheduler_mutex acquisition, preserving lock order. */
         wait_rc = flat_ready_queue_wait_since(&runtime->ready_queue, wake_epoch);

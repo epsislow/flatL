@@ -107,15 +107,20 @@ int flat_uibash_event_poll_input(FlatRuntime *runtime,
     unsigned terminal_events = 0, rows = 0, columns = 0;
     size_t byte_count = 0;
     uint64_t now_ms;
-    int rc, eof_edge = 0, is_eof;
+    uint32_t active_term_id = 0;
+    int rc, eof_edge = 0, is_eof, term_exists, terminal_active;
 
     if (!runtime || !core || !term_id || !source_coll || !source_pool ||
         !out_terminal_events || !out_bytes_read) return -1;
     *out_terminal_events = 0;
     *out_bytes_read = 0;
     flat_runtime_scheduler_lock(runtime);
-    is_eof = flat_uibash_term_is_eof(core, term_id);
+    term_exists = flat_uibash_term_exists(core, term_id);
+    is_eof = term_exists ? flat_uibash_term_is_eof(core, term_id) : 0;
     flat_runtime_scheduler_unlock(runtime);
+    /* A session may be destroyed after the runtime poller snapshots the
+     * process-wide terminal lease. Treat that stale poll as a benign no-op. */
+    if (!term_exists) return 0;
     if (is_eof < 0) return -1;
     if (is_eof) {
         *out_terminal_events = FLAT_UIBASH_INPUT_EOF;
@@ -124,9 +129,20 @@ int flat_uibash_event_poll_input(FlatRuntime *runtime,
 
     rc = flat_uibash_terminal_poll(core, term_id, 0, bytes, sizeof(bytes),
                                    &byte_count, &terminal_events, &rows, &columns);
-    if (rc != 0) return -1;
+    if (rc != 0) {
+        /* exit()/destroyTerm() may release the lease while a scheduler worker
+         * is between its active-session snapshot and the nonblocking poll. */
+        terminal_active = flat_uibash_terminal_active(core, &active_term_id);
+        if (terminal_active == 0 ||
+            (terminal_active > 0 && active_term_id != term_id)) return 0;
+        return -1;
+    }
     now_ms = uibash_event_monotonic_ms();
     flat_runtime_scheduler_lock(runtime);
+    if (!flat_uibash_term_exists(core, term_id)) {
+        flat_runtime_scheduler_unlock(runtime);
+        return 0;
+    }
     if (byte_count) {
         int feed_rc = flat_uibash_input_feed(core, term_id, bytes, byte_count, now_ms);
         if (feed_rc == -1) {

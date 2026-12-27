@@ -161,3 +161,27 @@ cancellation when a terminal session is destroyed.
   EOF bit without publishing duplicates.
 - The poller remains host-driven: `uibash.pollInput(termId)` must be called by
   the existing host/UI pump or a cooperative polling loop.
+
+## Runtime-owned terminal polling (UIB1-v14)
+
+- When a POSIX terminal session is entered and has at least one active UIBASH
+  event subscription (`key`/`input`, `resize`, or `eof`), the runtime scheduler
+  automatically performs nonblocking poll steps. Applications no longer need
+  to call `uibash.pollInput()` for this native cooperative/worker scheduler
+  path; the explicit function remains available for host-driven integration
+  and deterministic one-step polling.
+- The pump runs before normal Event Broker dispatch. A runtime-local gate
+  serializes polling across scheduler workers; it does not hold the scheduler
+  mutex while polling the terminal or allocating temporary event values.
+- When the scheduler has no runnable FlatL task but an entered subscribed
+  terminal remains active, cooperative and worker scheduling re-enter the
+  nonblocking pump at a bounded 10 ms cadence. This keeps input responsive
+  without blocking a worker in `poll()`.
+- Polling stops automatically when the terminal is released, EOF is observed,
+  the subscription is removed, or the runtime leaves RUNNING. A terminal with
+  no UIBASH event subscribers does not keep the scheduler alive.
+- `015_runtime_input_pump` uses a PTY and a queue-only Event Broker subscription
+  to prove that a scheduler pass discovers input and publishes the event even
+  when no FlatL task is runnable.
+- This is native POSIX runtime integration. WASM still requires its xterm.js
+  host adapter; Windows remains unsupported by the current terminal backend.

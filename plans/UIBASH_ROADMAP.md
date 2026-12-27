@@ -430,3 +430,38 @@ Implemented:
 - Added PTY integration coverage for resize dimensions and one-shot EOF delivery.
 
 The runtime still does not autonomously schedule the terminal poller. The existing host/UI pump must call `uibash.pollInput(termId)`; automatic host-pump integration remains a later milestone.
+
+
+### UIB1-v14 — Runtime-owned native terminal polling
+
+Implemented:
+- Added `flat_uibash_terminal_active()` so the runtime can identify the
+  currently leased terminal session without exposing terminal lease internals.
+- Integrated one nonblocking UIBASH poll step into the existing runtime
+  scheduler before Event Broker dispatch. The runtime creates short-lived
+  scratch value pools for event payload cloning; it does not borrow a task's
+  collection/pool or retain task-owned values.
+- Added a runtime-local poll gate so cooperative scheduling and multiple
+  scheduler workers cannot poll the process terminal concurrently.
+- When no FlatL task is runnable, the cooperative scheduler and worker loop
+  re-enter the poller at a 10 ms cadence only while an entered terminal has an
+  active `uibash` input/resize/EOF subscription. The terminal poll itself
+  remains nonblocking and does not occupy a worker in `poll()`.
+- Polling stops when the terminal is released, EOF is recorded, all relevant
+  subscriptions are removed, or runtime lifecycle leaves RUNNING. A terminal
+  without listeners does not keep the runtime alive.
+- Added PTY coverage that enters a terminal, registers a queue-only
+  `uibash/input` Event Broker subscription, writes a key from the PTY master,
+  and verifies that a scheduler pass publishes the event without any runnable
+  FlatL task.
+
+Scope/limitations:
+- This iteration wires the native POSIX backend into the existing runtime
+  scheduler. It does not implement the WASM/xterm.js host adapter or Windows
+  terminal input backend.
+- `uibash.pollInput()` remains available for explicit host-driven polling and
+  deterministic tests; automatic polling is used when the native runtime sees
+  an entered session with relevant event subscriptions.
+- The scheduler pump only polls when at least one matching subscription exists;
+  it intentionally does not keep an otherwise idle runtime alive for an
+  unobserved terminal.

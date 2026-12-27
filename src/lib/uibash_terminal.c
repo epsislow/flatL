@@ -124,6 +124,19 @@ int flat_uibash_terminal_release(FlatUibashCore *core, uint32_t term_id) {
     return rc;
 }
 
+int flat_uibash_terminal_active(FlatUibashCore *core, uint32_t *out_term_id) {
+    int active = 0;
+    if (!core || !out_term_id) return -1;
+    *out_term_id = 0;
+    if (flat_mutex_lock(&uibash_terminal_mutex) != 0) return -1;
+    if (uibash_terminal_lease.active && uibash_terminal_lease.core == core) {
+        *out_term_id = uibash_terminal_lease.term_id;
+        active = 1;
+    }
+    (void)flat_mutex_unlock(&uibash_terminal_mutex);
+    return active;
+}
+
 int flat_uibash_terminal_release_core(FlatUibashCore *core) {
     int rc = 0;
     if (!core) return -1;
@@ -242,6 +255,9 @@ int flat_uibash_terminal_release(FlatUibashCore *core, uint32_t term_id) {
 }
 int flat_uibash_terminal_release_core(FlatUibashCore *core) {
     (void)core; return 0;
+}
+int flat_uibash_terminal_active(FlatUibashCore *core, uint32_t *out_term_id) {
+    (void)core; if (out_term_id) *out_term_id = 0; return out_term_id ? 0 : -1;
 }
 int flat_uibash_terminal_poll(FlatUibashCore *core, uint32_t term_id,
                               int timeout_ms, unsigned char *buffer,

@@ -25,6 +25,8 @@ int flat_uibash_terminal_acquire(FlatUibashCore *core, uint32_t term_id);
 int flat_uibash_terminal_release(FlatUibashCore *core, uint32_t term_id);
 /* Restore a lease owned by this Core during runtime teardown. */
 int flat_uibash_terminal_release_core(FlatUibashCore *core);
+/* Return the currently leased session ID, or 0 when no terminal is active. */
+int flat_uibash_terminal_active(FlatUibashCore *core, uint32_t *out_term_id);
 
 /* Wait for terminal input without decoding keys. timeout_ms must be >= 0.
  * Returns 0 on a completed poll, -1 for invalid arguments or backend errors.
