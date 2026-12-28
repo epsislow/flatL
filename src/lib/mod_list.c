@@ -298,7 +298,6 @@ done:
 }
 
 int flat_native_list_push(FlatNativeCtx *ctx) {
-    char inner_buf[512];
     char *left;
     char *right;
     FlatValue list_v;
@@ -310,7 +309,9 @@ int flat_native_list_push(FlatNativeCtx *ctx) {
         return list_fail(ctx, "list.push");
     }
     memset(&list_v, 0, sizeof list_v);
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    size_t inner_len = strlen(ctx->inner);
+    char inner_buf[inner_len + 1];
+    memcpy(inner_buf, ctx->inner, inner_len + 1);
     if (split_two_args(inner_buf, &left, &right) != 0) {
         return list_fail(ctx, "list.push.args");
     }
@@ -338,7 +339,6 @@ out:
 }
 
 int flat_native_list_get(FlatNativeCtx *ctx) {
-    char inner_buf[512];
     char *left;
     char *right;
     FlatValue list_v;
@@ -350,7 +350,9 @@ int flat_native_list_get(FlatNativeCtx *ctx) {
         return list_fail(ctx, "list.get");
     }
     memset(&list_v, 0, sizeof list_v);
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    size_t inner_len = strlen(ctx->inner);
+    char inner_buf[inner_len + 1];
+    memcpy(inner_buf, ctx->inner, inner_len + 1);
     if (split_two_args(inner_buf, &left, &right) != 0) {
         return list_fail(ctx, "list.get.args");
     }
@@ -392,7 +394,6 @@ int flat_native_list_len(FlatNativeCtx *ctx) {
 }
 
 int flat_native_list_prepend(FlatNativeCtx *ctx) {
-    char inner_buf[512];
     char *left;
     char *right;
     FlatValue list_v;
@@ -404,7 +405,9 @@ int flat_native_list_prepend(FlatNativeCtx *ctx) {
         return list_fail(ctx, "list.prepend");
     }
     memset(&list_v, 0, sizeof list_v);
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    size_t inner_len = strlen(ctx->inner);
+    char inner_buf[inner_len + 1];
+    memcpy(inner_buf, ctx->inner, inner_len + 1);
     if (split_two_args(inner_buf, &left, &right) != 0) {
         return list_fail(ctx, "list.prepend.args");
     }
@@ -432,7 +435,6 @@ out:
 }
 
 int flat_native_list_insert(FlatNativeCtx *ctx) {
-    char inner_buf[512];
     char *list_s;
     char *idx_s;
     char *val_s;
@@ -447,7 +449,9 @@ int flat_native_list_insert(FlatNativeCtx *ctx) {
         return list_fail(ctx, "list.insert");
     }
     memset(&list_v, 0, sizeof list_v);
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    size_t inner_len = strlen(ctx->inner);
+    char inner_buf[inner_len + 1];
+    memcpy(inner_buf, ctx->inner, inner_len + 1);
     if (split_three_args(inner_buf, &list_s, &idx_s, &val_s) != 0) {
         return list_fail(ctx, "list.insert.args");
     }
@@ -483,7 +487,6 @@ out:
 }
 
 int flat_native_list_set(FlatNativeCtx *ctx) {
-    char inner_buf[512];
     char *list_s;
     char *idx_s;
     char *val_s;
@@ -498,7 +501,9 @@ int flat_native_list_set(FlatNativeCtx *ctx) {
         return list_fail(ctx, "list.set");
     }
     memset(&list_v, 0, sizeof list_v);
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    size_t inner_len = strlen(ctx->inner);
+    char inner_buf[inner_len + 1];
+    memcpy(inner_buf, ctx->inner, inner_len + 1);
     if (split_three_args(inner_buf, &list_s, &idx_s, &val_s) != 0) {
         return list_fail(ctx, "list.set.args");
     }
@@ -534,7 +539,6 @@ out:
 }
 
 int flat_native_list_index_of(FlatNativeCtx *ctx) {
-    char inner_buf[512];
     char *left;
     char *right;
     FlatValue list_v;
@@ -546,7 +550,9 @@ int flat_native_list_index_of(FlatNativeCtx *ctx) {
         return list_fail(ctx, "list.index_of");
     }
     memset(&list_v, 0, sizeof list_v);
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    size_t inner_len = strlen(ctx->inner);
+    char inner_buf[inner_len + 1];
+    memcpy(inner_buf, ctx->inner, inner_len + 1);
     if (split_two_args(inner_buf, &left, &right) != 0) {
         return list_fail(ctx, "list.index_of.args");
     }
@@ -574,7 +580,6 @@ out:
 }
 
 int flat_native_list_contains(FlatNativeCtx *ctx) {
-    char inner_buf[512];
     char *left;
     char *right;
     FlatValue list_v;
@@ -586,7 +591,9 @@ int flat_native_list_contains(FlatNativeCtx *ctx) {
         return list_fail(ctx, "list.contains");
     }
     memset(&list_v, 0, sizeof list_v);
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    size_t inner_len = strlen(ctx->inner);
+    char inner_buf[inner_len + 1];
+    memcpy(inner_buf, ctx->inner, inner_len + 1);
     if (split_two_args(inner_buf, &left, &right) != 0) {
         return list_fail(ctx, "list.contains.args");
     }
@@ -614,7 +621,6 @@ out:
 }
 
 int flat_native_list_remove_at(FlatNativeCtx *ctx) {
-    char inner_buf[512];
     char *left;
     char *right;
     FlatValue list_v;
@@ -627,7 +633,9 @@ int flat_native_list_remove_at(FlatNativeCtx *ctx) {
         return list_fail(ctx, "list.remove_at");
     }
     memset(&list_v, 0, sizeof list_v);
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    size_t inner_len = strlen(ctx->inner);
+    char inner_buf[inner_len + 1];
+    memcpy(inner_buf, ctx->inner, inner_len + 1);
     if (split_two_args(inner_buf, &left, &right) != 0) {
         return list_fail(ctx, "list.remove_at.args");
     }
@@ -659,7 +667,6 @@ out:
 }
 
 int flat_native_list_slice(FlatNativeCtx *ctx) {
-    char inner_buf[512];
     char *list_s;
     char *start_s;
     char *end_s;
@@ -673,7 +680,9 @@ int flat_native_list_slice(FlatNativeCtx *ctx) {
         return list_fail(ctx, "list.slice");
     }
     memset(&list_v, 0, sizeof list_v);
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    size_t inner_len = strlen(ctx->inner);
+    char inner_buf[inner_len + 1];
+    memcpy(inner_buf, ctx->inner, inner_len + 1);
     if (split_three_args(inner_buf, &list_s, &start_s, &end_s) != 0) {
         return list_fail(ctx, "list.slice.args");
     }
@@ -728,7 +737,6 @@ out:
 }
 
 int flat_native_list_splice(FlatNativeCtx *ctx) {
-    char inner_buf[512];
     char *list_s;
     char *start_s;
     char *count_s;
@@ -742,7 +750,9 @@ int flat_native_list_splice(FlatNativeCtx *ctx) {
         return list_fail(ctx, "list.splice");
     }
     memset(&list_v, 0, sizeof list_v);
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    size_t inner_len = strlen(ctx->inner);
+    char inner_buf[inner_len + 1];
+    memcpy(inner_buf, ctx->inner, inner_len + 1);
     if (split_three_args(inner_buf, &list_s, &start_s, &count_s) != 0) {
         return list_fail(ctx, "list.splice.args");
     }
@@ -864,7 +874,6 @@ static int build_range_list(FlatNativeCtx *ctx, double start, double stop, doubl
 }
 
 int flat_native_list_range(FlatNativeCtx *ctx) {
-    char inner_buf[512];
     char *parts[3];
     int argc;
     double start = 0.0;
@@ -876,7 +885,9 @@ int flat_native_list_range(FlatNativeCtx *ctx) {
     if (!ctx->inner || !ctx->out || !ctx->io_status || !ctx->coll) {
         return list_fail(ctx, "list.range");
     }
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    size_t inner_len = strlen(ctx->inner);
+    char inner_buf[inner_len + 1];
+    memcpy(inner_buf, ctx->inner, inner_len + 1);
     if (split_variadic_args(inner_buf, parts, 3, &argc) != 0 || argc < 1 || argc > 3) {
         return list_fail(ctx, "list.range.args");
     }
@@ -911,7 +922,6 @@ int flat_native_list_range(FlatNativeCtx *ctx) {
 }
 
 int flat_native_list_repeat(FlatNativeCtx *ctx) {
-    char inner_buf[512];
     char *n_s;
     char *val_s;
     FlatValue val;
@@ -924,7 +934,9 @@ int flat_native_list_repeat(FlatNativeCtx *ctx) {
     if (!ctx->inner || !ctx->out || !ctx->io_status || !ctx->coll) {
         return list_fail(ctx, "list.repeat");
     }
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    size_t inner_len = strlen(ctx->inner);
+    char inner_buf[inner_len + 1];
+    memcpy(inner_buf, ctx->inner, inner_len + 1);
     if (split_two_args(inner_buf, &n_s, &val_s) != 0) {
         return list_fail(ctx, "list.repeat.args");
     }
@@ -1358,7 +1370,6 @@ out:
 }
 
 int flat_native_list_sort_multi(FlatNativeCtx *ctx) {
-    char inner_buf[4096];
     char *parts[FLAT_LIST_SORT_MULTI_MAX];
     FlatValue lists[FLAT_LIST_SORT_MULTI_MAX];
     uint32_t list_ids[FLAT_LIST_SORT_MULTI_MAX];
@@ -1385,7 +1396,9 @@ int flat_native_list_sort_multi(FlatNativeCtx *ctx) {
     if (!ctx->inner || ctx->inner[0] == '\0') {
         return list_fail(ctx, "list.sort_multi.args");
     }
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    size_t inner_len = strlen(ctx->inner);
+    char inner_buf[inner_len + 1];
+    memcpy(inner_buf, ctx->inner, inner_len + 1);
     if (split_variadic_args(inner_buf, parts, FLAT_LIST_SORT_MULTI_MAX, &count) != 0) {
         return list_fail(ctx, "list.sort_multi.args");
     }
@@ -1532,7 +1545,6 @@ static int list_sort_rows_cmp_indices(int ia, int ib, void *arg) {
 }
 
 int flat_native_list_sort_rows(FlatNativeCtx *ctx) {
-    char inner_buf[1024];
     char *rows_s;
     char *field_s;
     char field_key[FLAT_OBJ_KEY_MAX + 1];
@@ -1556,7 +1568,9 @@ int flat_native_list_sort_rows(FlatNativeCtx *ctx) {
     if (!ctx->inner || ctx->inner[0] == '\0') {
         return list_fail(ctx, "list.sort_rows.args");
     }
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    size_t inner_len = strlen(ctx->inner);
+    char inner_buf[inner_len + 1];
+    memcpy(inner_buf, ctx->inner, inner_len + 1);
     if (split_two_args(inner_buf, &rows_s, &field_s) != 0) {
         return list_fail(ctx, "list.sort_rows.args");
     }
