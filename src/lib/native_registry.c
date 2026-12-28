@@ -710,6 +710,7 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("uibash", "unsetStyle", "uibash.unsetStyle(termId, style|string-list) -> BOOL"),
     META_SIG("uibash", "resetStyle", "uibash.resetStyle(termId) -> BOOL"),
     META_SIG("uibash", "setColors", "uibash.setColors(termId, foreground, background) -> BOOL"),
+    META_SIG("math", "conv_unit", "math.conv_unit(v, from, to)"),
 };
 
 int flat_native_is_core_module(const char *mod) {

@@ -1,0 +1,6 @@
+use native math with m
+
+#main
+  m.conv_unit(16, 'MB', 'B') -> n
+  io.outln(n)
+  OK

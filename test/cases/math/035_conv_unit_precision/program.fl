@@ -1,0 +1,6 @@
+use native math with m
+
+#main
+  m.conv_unit(1.7, 'mi', 'km') -> n
+  io.outln(n)
+  OK

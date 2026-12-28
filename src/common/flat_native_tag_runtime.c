@@ -204,6 +204,17 @@ static int tag_policy_from_num(uint16_t native_id, const char tokens[][FLAT_TAG_
     return -1;
 }
 
+static int tag_policy_lossy(uint16_t native_id, const char tokens[][FLAT_TAG_TOKEN_LEN], int n) {
+    (void)native_id;
+    if (n == 0) {
+        return 0;
+    }
+    if (n == 1 && strcmp(tokens[0], "lossy") == 0) {
+        return 0;
+    }
+    return -1;
+}
+
 static int tag_policy_bytes(const char tokens[][FLAT_TAG_TOKEN_LEN], int n) {
     int i, type_n = 0, endian_n = 0;
     FlatSlotType type;
@@ -237,6 +248,8 @@ static int validate_tokens_for_native(uint16_t native_id, const char tokens[][FL
         return tag_policy_numeric_only(native_id, tokens, n);
     case FLAT_NATIVE_STR_FROM_NUM:
         return tag_policy_from_num(native_id, tokens, n);
+    case FLAT_NATIVE_MATH_CONV_UNIT:
+        return tag_policy_lossy(native_id, tokens, n);
     case FLAT_NATIVE_LIST_VALUES_TO:
         return tag_policy_values_to(tokens, n);
     case FLAT_NATIVE_BYTES_READ:
@@ -263,6 +276,29 @@ static int eval_tag_string(FlatNativeCtx *ctx, const char *tag_expr, char *spec,
     if (tag_expr[0] == '\0') {
         spec[0] = '\0';
         return 0;
+    }
+    {
+        const char *p = tag_expr;
+        while (*p && isspace((unsigned char)*p)) {
+            p++;
+        }
+        if (*p != '"' && *p != '\'') {
+            size_t i = 0;
+            while (p[i] && (isalnum((unsigned char)p[i]) || p[i] == '_')) {
+                if (i + 1 >= spec_sz) {
+                    return -1;
+                }
+                spec[i] = p[i];
+                i++;
+            }
+            spec[i] = '\0';
+            while (p[i] && isspace((unsigned char)p[i])) {
+                i++;
+            }
+            if (i > 0 && p[i] == '\0') {
+                return 0;
+            }
+        }
     }
     snprintf(buf, sizeof buf, "%s", tag_expr);
     if (flat_value_parse_assign_rhs(flat_native_trim(buf), &v, ctx->pool, ctx->coll, ctx->vars,
@@ -415,6 +451,40 @@ int flat_native_tag_resolve_trim(FlatNativeCtx *ctx, uint16_t native_id, int *tr
         if (trim_out) {
             *trim_out = 1;
         }
+    }
+    return 0;
+}
+
+int flat_native_tag_resolve_lossy(FlatNativeCtx *ctx, uint16_t native_id, int *lossy_out) {
+    char spec[256];
+    char tokens[FLAT_TAG_MAX_TOKENS][FLAT_TAG_TOKEN_LEN];
+    int ntok;
+
+    if (lossy_out) {
+        *lossy_out = 0;
+    }
+    if (!ctx || native_id != FLAT_NATIVE_MATH_CONV_UNIT) {
+        return 0;
+    }
+    if (!ctx->tag_expr || ctx->tag_expr[0] == '\0') {
+        return 0;
+    }
+    if (eval_tag_string(ctx, ctx->tag_expr, spec, sizeof spec) != 0) {
+        return -1;
+    }
+    if (tokenize_sort(tokens, &ntok, spec) != 0) {
+        snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s", "type.tag.not_accepted");
+        return -1;
+    }
+    if (ntok == 0) {
+        return 0;
+    }
+    if (validate_tokens_for_native(native_id, tokens, ntok) != 0) {
+        snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s", "type.tag.not_accepted");
+        return -1;
+    }
+    if (strcmp(tokens[0], "lossy") == 0 && lossy_out) {
+        *lossy_out = 1;
     }
     return 0;
 }

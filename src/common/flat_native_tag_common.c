@@ -245,6 +245,7 @@ int flat_native_native_accepts_tags(uint16_t native_id) {
     case FLAT_NATIVE_LIST_VALUES_TO:
     case FLAT_NATIVE_BYTES_READ:
     case FLAT_NATIVE_BYTES_WRITE:
+    case FLAT_NATIVE_MATH_CONV_UNIT:
         return 1;
     default:
         return 0;
@@ -257,6 +258,17 @@ static int tag_policy_from_num(uint16_t native_id, const char tokens[][FLAT_TAG_
         return 0;
     }
     if (n == 1 && strcmp(tokens[0], "trim") == 0) {
+        return 0;
+    }
+    return -1;
+}
+
+static int tag_policy_lossy(uint16_t native_id, const char tokens[][FLAT_TAG_TOKEN_LEN], int n) {
+    (void)native_id;
+    if (n == 0) {
+        return 0;
+    }
+    if (n == 1 && strcmp(tokens[0], "lossy") == 0) {
         return 0;
     }
     return -1;
@@ -320,6 +332,8 @@ static int validate_tokens_for_native(uint16_t native_id, const char tokens[][FL
         return tag_policy_numeric_only(native_id, tokens, n);
     case FLAT_NATIVE_STR_FROM_NUM:
         return tag_policy_from_num(native_id, tokens, n);
+    case FLAT_NATIVE_MATH_CONV_UNIT:
+        return tag_policy_lossy(native_id, tokens, n);
     case FLAT_NATIVE_BYTES_READ:
     case FLAT_NATIVE_BYTES_WRITE:
         return tag_policy_bytes(tokens, n);
@@ -350,7 +364,19 @@ static int string_from_tag_expr_compile(const char *tag_expr, char *out, size_t 
         p++;
     }
     if (*p != '"' && *p != '\'') {
-        return -1;
+        size_t i = 0;
+        while (p[i] && (isalnum((unsigned char)p[i]) || p[i] == '_')) {
+            if (i + 1 >= out_sz) {
+                return -1;
+            }
+            out[i] = p[i];
+            i++;
+        }
+        out[i] = '\0';
+        while (p[i] && isspace((unsigned char)p[i])) {
+            i++;
+        }
+        return (i > 0 && p[i] == '\0') ? 0 : -1;
     }
     quote = *p++;
     {

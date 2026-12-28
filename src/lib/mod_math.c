@@ -1,5 +1,6 @@
 #include "flat_number.h"
 #include "flat_math_calc.h"
+#include "flat_math_units.h"
 #include "flat_native_mod.h"
 #include "flat_native_tag.h"
 #include "flat_native_util.h"
@@ -16,6 +17,47 @@
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
+
+static int split_three_args(char *inner, char **first, char **second, char **third) {
+    int depth = 0;
+    char quote = 0;
+    char *p;
+    char *c1 = NULL;
+    char *c2 = NULL;
+
+    if (!inner || !first || !second || !third) {
+        return -1;
+    }
+    for (p = inner; *p; p++) {
+        if (!quote && (*p == '\'' || *p == '"')) {
+            quote = *p;
+        } else if (quote && *p == quote) {
+            quote = 0;
+        } else if (!quote && (*p == '[' || *p == '(')) {
+            depth++;
+        } else if (!quote && (*p == ']' || *p == ')')) {
+            if (depth > 0) {
+                depth--;
+            }
+        } else if (!quote && depth == 0 && *p == ',') {
+            if (!c1) {
+                *p = '\0';
+                c1 = p;
+            } else if (!c2) {
+                *p = '\0';
+                c2 = p;
+                break;
+            }
+        }
+    }
+    if (!c1 || !c2) {
+        return -1;
+    }
+    *first = flat_native_trim(inner);
+    *second = flat_native_trim(c1 + 1);
+    *third = flat_native_trim(c2 + 1);
+    return 0;
+}
 
 static int split_two_args(char *inner, char **left, char **right) {
     int depth = 0;
@@ -706,4 +748,56 @@ int flat_native_math_random(FlatNativeCtx *ctx) {
             return math_set_tagged_number(ctx, result, &result_ty, 1);
         }
     }
+}
+
+int flat_native_math_conv_unit(FlatNativeCtx *ctx) {
+    char inner_buf[2048];
+    char *val_e;
+    char *from_e;
+    char *to_e;
+    FlatValue from_v;
+    FlatValue to_v;
+    char from_unit[64];
+    char to_unit[64];
+    double v;
+    double out;
+    int lossy = 0;
+
+    if (!ctx || !ctx->out || !ctx->io_status) {
+        return -1;
+    }
+    ctx->panic_detail[0] = '\0';
+    *ctx->io_status = FLAT_IO_OK;
+    if (flat_native_tag_resolve_lossy(ctx, FLAT_NATIVE_MATH_CONV_UNIT, &lossy) != 0) {
+        *ctx->io_status = FLAT_IO_ERR;
+        return -1;
+    }
+    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner ? ctx->inner : "");
+    if (split_three_args(inner_buf, &val_e, &from_e, &to_e) != 0) {
+        return math_fail(ctx, "math.conv_unit.args");
+    }
+    if (number_from_expr(ctx, val_e, &v) != 0) {
+        return math_fail(ctx, "math.conv_unit.args");
+    }
+    memset(&from_v, 0, sizeof from_v);
+    memset(&to_v, 0, sizeof to_v);
+    if (flat_native_parse_expr(ctx, from_e, &from_v) != 0 ||
+        flat_native_parse_expr(ctx, to_e, &to_v) != 0) {
+        return math_fail(ctx, "math.conv_unit.args");
+    }
+    if (string_from_value(ctx, &from_v, from_unit, sizeof from_unit) != 0 ||
+        string_from_value(ctx, &to_v, to_unit, sizeof to_unit) != 0) {
+        return math_fail(ctx, "math.conv_unit.args");
+    }
+    flat_native_parse_rhs_release(ctx, &from_v);
+    flat_native_parse_rhs_release(ctx, &to_v);
+    if (flat_math_conv_unit(v, from_unit, to_unit, lossy, &out, ctx->panic_detail,
+                            sizeof ctx->panic_detail) != 0) {
+        if (ctx->panic_detail[0] == '\0') {
+            snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "math.conv_unit.args");
+        }
+        *ctx->io_status = FLAT_IO_ERR;
+        return -1;
+    }
+    return flat_value_set_number(ctx->out, out);
 }

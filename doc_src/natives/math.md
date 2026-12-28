@@ -41,6 +41,7 @@ Does **not** load `math.trig`, `math.stats`, or `math.mdim`; each optional modul
 | `round(x)` | Half away from zero |
 | `mod(x, y)` | **fmod** — remainder with sign of **x** |
 | `floor_mod(a, b)` | Euclidean modulo (**b ≠ 0**); e.g. `floor_mod(-7, 3)` → 2 |
+| `conv_unit(v, from, to)` | Convert **NUMBER** quantity between units (see below) |
 
 ## Aggregations on one list
 
@@ -124,6 +125,66 @@ With **`?`** or **`~`**, behavior matches other natives (silent skip or `#or` br
 
 Implementation: `src/lib/flat_math_calc.c`, handler in `src/lib/mod_math.c`.
 
+## `conv_unit(v, from, to)` — unit conversion
+
+Convert a numeric quantity between compatible units. **`from`** and **`to`** are **STRING** literals or variables (symbols are case-insensitive).
+
+| Call | Returns |
+|------|---------|
+| `conv_unit(v, from, to)` | **NUMBER** in unit **`to`** |
+| `conv_unit(v, from, to ; lossy)` | same, without strict round-trip check |
+
+### Supported units (v1)
+
+| Category | Symbols | Notes |
+|----------|---------|--------|
+| **Data (bytes)** | `B`, `byte`, `bytes` | Base **B** |
+| | `KB`, `MB`, `GB`, `TB` | Decimal SI (1000^n) |
+| | `KiB`, `MiB`, `GiB`, `TiB` | Binary IEC (1024^n); **not** interchangeable with `MB` / `MiB` |
+| **Length** | `mm`, `cm`, `dm`, `m`, `km` | Base **m** |
+| | `in`, `ft`, `yd`, `mi` | US / imperial constants |
+| **Mass** | `g`, `kg`, `t` | Base **kg** (`t` = metric tonne) |
+| **Time** | `ms`, `s`, `sec`, `secs`, `min`, `h`, `hr`, `d`, `day` | Base **s** |
+
+Cross-category conversion (e.g. `MB` → `cm`) → **`math.unit.category`**. Unknown symbol → **`math.unit.unknown`**.
+
+### Strict vs `lossy`
+
+- **Default (strict):** after computing **`out`**, the runtime converts **`out`** back **`to → from`** and compares to **`v`** with **NUMBER** equality. Mismatch → **`math.unit.precision`** (input may be fractional; the check applies to the **returned** value, not “integers only”).
+- **`; lossy`:** return the computed **`out`** without that round-trip check (best **f64** approximation; IEEE rounding may apply).
+
+Non-finite **`v`** or non-finite result → **`math.conv_unit.range`**. Bad arity / non-string units → **`math.conv_unit.args`**.
+
+### Examples
+
+```text
+use native math with m
+
+#main
+  m.conv_unit(16, 'MB', 'B') -> bytes
+  m.conv_unit(16, 'cm', 'm') -> meters
+  m.conv_unit(1.5, 'MiB', 'GiB') -> gib
+  m.conv_unit(1, 'mi', 'km'; lossy) -> km
+  io.outln(bytes)
+  io.outln(meters)
+  io.outln(gib)
+  io.outln(km)
+  OK
+```
+
+### PANIC summary
+
+| Reason | When |
+|--------|------|
+| `math.conv_unit.args` | Not three arguments, bad **NUMBER** / **STRING** |
+| `math.unit.unknown` | Unrecognised unit symbol |
+| `math.unit.category` | `from` and `to` in different categories |
+| `math.unit.precision` | Strict mode: round-trip **`to → from`** ≠ **`v`** |
+| `math.conv_unit.range` | NaN / infinity |
+| `type.tag.not_accepted` | Tag other than **`lossy`** (or empty tag section only) |
+
+Implementation: `src/lib/flat_math_units.c`, handler in `src/lib/mod_math.c`.
+
 ## Random (`seed` / `random`)
 
 Per-VM RNG (`flat_rng`) — also used by `hash.randomBytes` in the same VM. **Not** cryptographic. Each VM **auto-seeds** at start; `seed` overrides its own VM RNG.
@@ -196,6 +257,7 @@ Output:
 |------|------|
 | `src/lib/mod_math.c` | Handlers |
 | `src/lib/flat_math_calc.c` | `calc` expression parser |
+| `src/lib/flat_math_units.c` | `conv_unit` unit table and conversion |
 | `src/common/flat_rng.c` | Per-VM RNG for `seed` / `random` |
 | `src/lib/plugin_math_entry.c` | Plugin entry |
 | `include/flat_native.h` | IDs `FLAT_NATIVE_MATH_*` |

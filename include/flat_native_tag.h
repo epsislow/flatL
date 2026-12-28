@@ -30,6 +30,9 @@ int flat_native_tag_reject_untagged_native(FlatNativeCtx *ctx, uint16_t native_i
 /* str.from_num: optional format tag `trim` (not a type tag). */
 int flat_native_tag_resolve_trim(FlatNativeCtx *ctx, uint16_t native_id, int *trim_out);
 
+/* math.conv_unit: optional tag `lossy` (skip round-trip precision check). */
+int flat_native_tag_resolve_lossy(FlatNativeCtx *ctx, uint16_t native_id, int *lossy_out);
+
 int flat_native_native_accepts_tags(uint16_t native_id);
 
 int flat_native_tag_validate_program(const FgirProgram *prog, char *err, size_t err_sz);

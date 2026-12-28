@@ -362,7 +362,8 @@ FBDUMP_SRCS = src/fbdump/main.c $(DISASM_SRC) $(FB_TOOL_SRC) $(NATIVE_FLC_SRC)
 NATIVE_VM_PLUGIN = src/lib/native_plugin_host.c
 ifeq ($(OS),Windows_NT)
 NATIVE_VM_MATH = src/lib/mod_math_trig.c src/lib/mod_math_stats.c src/lib/mod_math_mdim.c \
-                 src/lib/mod_math.c src/lib/flat_math_calc.c src/lib/mod_list.c \
+                 src/lib/mod_math.c src/lib/flat_math_calc.c src/lib/flat_math_units.c \
+                 src/lib/mod_list.c \
                  src/lib/mod_list_values_to.c src/lib/mod_obj.c \
                  src/lib/mod_csv.c
 VM_EXTRA_LIBS = -lws2_32 $(FFI_LINK_LIBS)
@@ -387,6 +388,7 @@ PLUGIN_MDIM_SRCS = src/lib/plugin_math_mdim_entry.c src/lib/mod_math_mdim.c $(PL
 # flat_rng lives in flvm/flatl (shared process RNG for math.random + hash.randomBytes).
 # Do not link a second copy into the math plugin.
 PLUGIN_MATH_SRCS = src/lib/plugin_math_entry.c src/lib/mod_math.c src/lib/flat_math_calc.c \
+               src/lib/flat_math_units.c \
                $(PLUGIN_COMMON_SRCS)
 PLUGIN_LIST_SRCS = src/lib/plugin_list_entry.c src/lib/mod_list.c src/lib/mod_list_values_to.c \
                $(PLUGIN_COMMON_SRCS)
