@@ -1,0 +1,9 @@
+suite = "types"
+id = 275
+desc = ":s rejects non-string assign"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flvm {tmp}/out.fb"
+expect_exit = 1
+stderr_contains = "type.assign.incompatible"

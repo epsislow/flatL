@@ -37,7 +37,7 @@ Two contexts may bind the same name to different contracts without conflict.
 | Integer | `u8`…`u64`, `s8`…`s64` | Range at assign; **`u64`/`s64`**: exact integers only up to **`2^53−1`** (`type.assign.range.i64` beyond) |
 | Float | `f32`, `f64` | Same check as `f64` today (any `VAL_NUMBER`); precision at AOT — [LANGUAGE_TYPES.md §6](./LANGUAGE_TYPES.md#6-static-slot-contracts-strict-types). `f8`, `q4p4` **deferred** |
 | Bool | `b` | `true` / `false` |
-| String | `t` (= **`t127`**), `tN` (**`1…8192`**) | Length at assign; REF OK peste 127 octeți |
+| String | `t` (= **`t127`**), `tN` (**`1…8192`**), **`s`** | **`t`/`tN`:** cap octeți la assign (`type.assign.string.len`); REF peste inline OK. **`s`:** orice STRING (doar limite pool / `@string:*`; fără cap `tN`) |
 | List | `l`, `o[]`, `l[]`, `elemType[]…`, `[][]`, `<schema>[]…` | Axe per nivel: `[]` liber, `[n]` cap, `[=n]` exact; rank max **4** — [LIST_LITERALS.md](./LIST_LITERALS.md) |
 | Object open | `o` | Add fields on assign; read missing field → panic |
 | Schema | `<name>` | Closed at root; null-fill on `{}` |

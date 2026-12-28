@@ -26,6 +26,7 @@ typedef enum {
     FLAT_SLOT_TYPE_L,
     FLAT_SLOT_TYPE_O,
     FLAT_SLOT_TYPE_SCHEMA,
+    FLAT_SLOT_TYPE_S, /* unbounded STRING (pool limits only; unlike t/tN length cap at assign) */
     FLAT_SLOT_TYPE_DYNAMIC /* LHS :/expr — resolved at assign (not stored on slot) */
 } FlatSlotTypeKind;
 

@@ -698,7 +698,7 @@ int flat_fb_write_schm_section(FILE *f, const FlatSchemaCatalog *cat) {
 }
 
 static int schm_slot_kind_valid(FlatSlotTypeKind kind) {
-    return kind >= FLAT_SLOT_TYPE_U8 && kind <= FLAT_SLOT_TYPE_SCHEMA;
+    return kind >= FLAT_SLOT_TYPE_U8 && kind <= FLAT_SLOT_TYPE_S;
 }
 
 static int schm_validate_catalog(const FlatSchemaCatalog *cat) {

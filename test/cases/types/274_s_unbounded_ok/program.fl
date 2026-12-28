@@ -1,0 +1,5 @@
+#main
+  msg:s = str.repeat('x', 200)
+  str.len(msg) -> n
+  io.outln(n)
+  OK

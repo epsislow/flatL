@@ -159,6 +159,10 @@ static int parse_type_spec_core(const char *spec, FlatSlotType *out) {
         out->kind = FLAT_SLOT_TYPE_B;
         return 0;
     }
+    if (strcmp(spec, "s") == 0) {
+        out->kind = FLAT_SLOT_TYPE_S;
+        return 0;
+    }
     if (strcmp(spec, "f32") == 0) {
         out->kind = FLAT_SLOT_TYPE_F32;
         return 0;
@@ -550,6 +554,9 @@ int flat_slot_type_format_spec(const FlatSlotType *t, const FlatSchemaCatalog *c
     case FLAT_SLOT_TYPE_O:
         scalar = "o";
         break;
+    case FLAT_SLOT_TYPE_S:
+        snprintf(out, out_sz, "s");
+        return 0;
     default:
         snprintf(out, out_sz, "none");
         return 0;
@@ -625,6 +632,7 @@ int flat_slot_type_is_scalar(const FlatSlotType *t) {
     case FLAT_SLOT_TYPE_B:
     case FLAT_SLOT_TYPE_T:
     case FLAT_SLOT_TYPE_TN:
+    case FLAT_SLOT_TYPE_S:
         return 1;
     default:
         return 0;
@@ -706,6 +714,12 @@ int flat_slot_type_check_value(const FlatSlotType *contract, const FlatValue *va
             return -1;
         }
         return flat_number_coerce_for_slot(val, contract->kind, inout_val, panic, panic_sz);
+    case FLAT_SLOT_TYPE_S:
+        if (val->tag != VAL_STR_INLINE && val->tag != VAL_STR_REF) {
+            snprintf(panic, panic_sz, "type.assign.incompatible");
+            return -1;
+        }
+        return 0;
     case FLAT_SLOT_TYPE_T:
     case FLAT_SLOT_TYPE_TN:
         slen = value_string_bytes(val, pool, NULL);
