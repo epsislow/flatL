@@ -897,6 +897,8 @@ int flat_native_list_range(FlatNativeCtx *ctx) {
             return list_fail(ctx, "list.range.args");
         }
     }
+    fprintf(stderr, "[RLIMITDBG] list.range coll=%p limit=%d start=%.0f stop=%.0f step=%.0f\n",
+            (void *)ctx->coll, list_limit(ctx), start, stop, step);
     brc = build_range_list(ctx, start, stop, step, &id);
     if (brc == -2) {
         return list_fail(ctx, "list.range.step");

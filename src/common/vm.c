@@ -370,6 +370,10 @@ static int vm_state_initialize(VmState *st, const FlatBytecode *bc,
     flat_coll_set_live_stats(st->coll, &st->live);
     flat_coll_apply_runtime_limits(st->coll, &bc->runtime_limits, bc->runtime_limits_mask);
     flat_pool_apply_runtime_limits(st->pool, &bc->runtime_limits, bc->runtime_limits_mask);
+    fprintf(stderr, "[RLIMITDBG] VM bc_mask=0x%02x raw_list=%d resolved_list=%d coll_list=%d\n",
+            (unsigned)bc->runtime_limits_mask, (int)bc->runtime_limits.list_max_elements,
+            (int)flat_runtime_limit_resolve(bc->runtime_limits.list_max_elements),
+            (int)flat_coll_limit_list_elems(st->coll));
     flat_file_table_init(&st->files);
     st->io_ctx = flat_io_ctx_create(&st->files);
     if (!st->io_ctx) goto fail;
