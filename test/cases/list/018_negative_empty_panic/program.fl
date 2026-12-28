@@ -1,0 +1,6 @@
+use native list with L
+
+#main
+  xs = []
+  L.get(xs, -1) -> v
+  OK

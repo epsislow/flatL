@@ -1,0 +1,10 @@
+use native list with L
+
+#main
+  xs = [10, 20, 30]
+  n = -2
+  L.get(xs, -1) -> last
+  L.get(xs, n) -> penult
+  io.outln(last)
+  io.outln(penult)
+  OK

@@ -319,16 +319,20 @@ static int parse_bracket_edge_or_index(const char **p, FlatStringPool *pool, Fla
         return -1;
     }
     n = floor(flat_number_as_f64(&idx_v));
-    if (n < 0) {
-        if (err_out) {
-            *err_out = FLAT_PATH_INDEX;
-        }
-        return -1;
-    }
     out_step->kind = FLAT_PATH_STEP_INDEX;
     out_step->index = (int)n;
     *p = end + 1;
     return 0;
+}
+
+static int path_list_index_phys(const FlatCollectionPool *pool, uint32_t list_id, int raw_index,
+                                int *out_phys) {
+    int len;
+
+    if (!pool || !out_phys || flat_list_len(pool, list_id, &len) != 0) {
+        return -1;
+    }
+    return flat_list_index_resolve(raw_index, len, out_phys);
 }
 
 static int parse_bracket_delete_segment(const char **p, FlatStringPool *pool, FlatCollectionPool *coll,
@@ -391,12 +395,6 @@ static int parse_bracket_delete_segment(const char **p, FlatStringPool *pool, Fl
         return -1;
     }
     n = floor(flat_number_as_f64(&idx_v));
-    if (n < 0) {
-        if (err_out) {
-            *err_out = FLAT_PATH_INDEX;
-        }
-        return -1;
-    }
     out_step->kind = FLAT_PATH_STEP_DELETE_INDEX;
     out_step->index = (int)n;
     *p = end + 1;
@@ -473,10 +471,12 @@ int flat_path_read_suffixes(const char **p, FlatValue *cur, FlatStringPool *pool
             continue;
         }
         if (**p == '[') {
+            int raw_ix;
             int ix;
             FlatValue next;
             (*p)++;
-            if (parse_bracket_index(p, pool, coll, vars, var_count, var_names, &ix, err_out) != 0) {
+            if (parse_bracket_index(p, pool, coll, vars, var_count, var_names, &raw_ix, err_out) !=
+                0) {
                 return -1;
             }
             if (cur->tag != VAL_LIST) {
@@ -485,7 +485,9 @@ int flat_path_read_suffixes(const char **p, FlatValue *cur, FlatStringPool *pool
                 }
                 return -1;
             }
-            if (!coll || flat_list_get(coll, cur->u.coll_id, ix, &next) != 0) {
+            if (!coll ||
+                path_list_index_phys(coll, cur->u.coll_id, raw_ix, &ix) != 0 ||
+                flat_list_get(coll, cur->u.coll_id, ix, &next) != 0) {
                 if (err_out) {
                     *err_out = FLAT_PATH_INDEX;
                 }
@@ -591,9 +593,13 @@ static int write_at_step(FlatCollectionPool *pool, FlatStringPool *str_pool, Fla
             char panic[64];
             FlatSlotType leaf_contract;
             const FlatSlotType *check_contract = cur_contract;
+            int phys_ix;
 
             if (cur.tag != VAL_LIST) {
                 return -2;
+            }
+            if (path_list_index_phys(pool, cur.u.coll_id, steps[step_i].index, &phys_ix) != 0) {
+                return -3;
             }
             flat_slot_type_clear(&leaf_contract);
             if (cur_contract && cur_contract->list_rank > 0 &&
@@ -610,8 +616,8 @@ static int write_at_step(FlatCollectionPool *pool, FlatStringPool *str_pool, Fla
             if (check_contract && check_contract->kind != FLAT_SLOT_TYPE_NONE) {
                 write_val_idx = &checked;
             }
-            if (flat_list_set_copy(pool, str_pool, cur.u.coll_id, steps[step_i].index, write_val_idx,
-                                   &new_id) != 0) {
+            if (flat_list_set_copy(pool, str_pool, cur.u.coll_id, phys_ix, write_val_idx, &new_id) !=
+                0) {
                 return -1;
             }
             return flat_value_set_list(out_cur, new_id);
@@ -721,11 +727,15 @@ static int write_at_step(FlatCollectionPool *pool, FlatStringPool *str_pool, Fla
         FlatValue elem_new;
         uint32_t list_new;
         int rc;
+        int phys_ix;
 
         if (cur.tag != VAL_LIST) {
             return -2;
         }
-        if (flat_list_get(pool, cur.u.coll_id, steps[step_i].index, &elem) != 0) {
+        if (path_list_index_phys(pool, cur.u.coll_id, steps[step_i].index, &phys_ix) != 0) {
+            return -3;
+        }
+        if (flat_list_get(pool, cur.u.coll_id, phys_ix, &elem) != 0) {
             return -3;
         }
         {
@@ -743,8 +753,7 @@ static int write_at_step(FlatCollectionPool *pool, FlatStringPool *str_pool, Fla
         if (rc != 0) {
             return rc;
         }
-        if (flat_list_set_copy(pool, str_pool, cur.u.coll_id, steps[step_i].index, &elem_new,
-                               &list_new) != 0) {
+        if (flat_list_set_copy(pool, str_pool, cur.u.coll_id, phys_ix, &elem_new, &list_new) != 0) {
             return -1;
         }
         return flat_value_set_list(out_cur, list_new);
@@ -753,13 +762,17 @@ static int write_at_step(FlatCollectionPool *pool, FlatStringPool *str_pool, Fla
 }
 
 static int delete_list_at_index(FlatCollectionPool *pool, FlatStringPool *str_pool, FlatValue cur,
-                                int index, FlatValue *out_cur) {
+                                int raw_index, FlatValue *out_cur) {
     uint32_t new_id;
+    int phys_ix;
 
     if (cur.tag != VAL_LIST) {
         return -2;
     }
-    if (flat_list_remove_at_copy(pool, str_pool, cur.u.coll_id, index, &new_id) != 0) {
+    if (path_list_index_phys(pool, cur.u.coll_id, raw_index, &phys_ix) != 0) {
+        return -3;
+    }
+    if (flat_list_remove_at_copy(pool, str_pool, cur.u.coll_id, phys_ix, &new_id) != 0) {
         return -3;
     }
     return flat_value_set_list(out_cur, new_id);
@@ -814,19 +827,23 @@ static int delete_at_step(FlatCollectionPool *pool, FlatStringPool *str_pool, Fl
         FlatValue elem_new;
         uint32_t list_new;
         int rc;
+        int phys_ix;
 
         if (cur.tag != VAL_LIST) {
             return -2;
         }
-        if (flat_list_get(pool, cur.u.coll_id, steps[step_i].index, &elem) != 0) {
+        if (path_list_index_phys(pool, cur.u.coll_id, steps[step_i].index, &phys_ix) != 0) {
+            return -3;
+        }
+        if (flat_list_get(pool, cur.u.coll_id, phys_ix, &elem) != 0) {
             return -3;
         }
         rc = delete_at_step(pool, str_pool, elem, steps, step_i + 1, nsteps, &elem_new);
         if (rc != 0) {
             return rc;
         }
-        if (flat_list_set_copy(pool, str_pool, cur.u.coll_id, steps[step_i].index, &elem_new,
-                               &list_new) != 0) {
+        if (flat_list_set_copy(pool, str_pool, cur.u.coll_id, phys_ix, &elem_new, &list_new) !=
+            0) {
             return -1;
         }
         return flat_value_set_list(out_cur, list_new);

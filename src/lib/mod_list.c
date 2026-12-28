@@ -38,6 +38,48 @@ static int parse_list_arg(FlatNativeCtx *ctx, const char *expr, FlatValue *list_
     return flat_native_parse_rhs(ctx, expr, list_v) == 0 && list_v->tag == VAL_LIST ? 0 : -1;
 }
 
+static int list_raw_index_from_value(const FlatValue *idx_v, int *out_raw) {
+    double n;
+
+    if (!idx_v || idx_v->tag != VAL_NUMBER || !out_raw) {
+        return -1;
+    }
+    n = flat_number_as_f64(idx_v);
+    if (n != floor(n)) {
+        return -1;
+    }
+    *out_raw = (int)n;
+    return 0;
+}
+
+static int list_resolve_elem_index(FlatNativeCtx *ctx, uint32_t list_id, const FlatValue *idx_v,
+                                   int *out_ix) {
+    int raw;
+    int len;
+
+    if (list_raw_index_from_value(idx_v, &raw) != 0) {
+        return -1;
+    }
+    if (flat_list_len(ctx->coll, list_id, &len) != 0) {
+        return -1;
+    }
+    return flat_list_index_resolve(raw, len, out_ix);
+}
+
+static int list_resolve_insert_index(FlatNativeCtx *ctx, uint32_t list_id, const FlatValue *idx_v,
+                                     int *out_ix) {
+    int raw;
+    int len;
+
+    if (list_raw_index_from_value(idx_v, &raw) != 0) {
+        return -1;
+    }
+    if (flat_list_len(ctx->coll, list_id, &len) != 0) {
+        return -1;
+    }
+    return flat_list_insert_index_resolve(raw, len, out_ix);
+}
+
 static int split_three_args(char *inner, char **first, char **second, char **third) {
     int depth = 0;
     char *p;
@@ -266,8 +308,8 @@ int flat_native_list_get(FlatNativeCtx *ctx) {
         list_fail(ctx, "list.get.args");
         goto out;
     }
-    ix = (int)flat_number_as_f64(&idx_v);
-    if (flat_list_get(ctx->coll, list_v.u.coll_id, ix, ctx->out) != 0) {
+    if (list_resolve_elem_index(ctx, list_v.u.coll_id, &idx_v, &ix) != 0 ||
+        flat_list_get(ctx->coll, list_v.u.coll_id, ix, ctx->out) != 0) {
         list_fail(ctx, "list.get.range");
         goto out;
     }
@@ -367,14 +409,12 @@ int flat_native_list_insert(FlatNativeCtx *ctx) {
         list_fail(ctx, "list.insert.args");
         goto out;
     }
-    ix = (int)flat_number_as_f64(&idx_v);
+    if (list_resolve_insert_index(ctx, list_v.u.coll_id, &idx_v, &ix) != 0) {
+        list_fail(ctx, "list.insert.range");
+        goto out;
+    }
     if (flat_list_insert_copy(ctx->coll, ctx->pool, list_v.u.coll_id, ix, &item, &new_id) != 0) {
-        int len = 0;
-        if (flat_list_len(ctx->coll, list_v.u.coll_id, &len) == 0 && (ix < 0 || ix > len)) {
-            list_fail(ctx, "list.insert.range");
-        } else {
-            list_cow_fail(ctx, list_v.u.coll_id, "insert");
-        }
+        list_cow_fail(ctx, list_v.u.coll_id, "insert");
         goto out;
     }
     if (flat_value_set_list(ctx->out, new_id) != 0) {
@@ -420,14 +460,12 @@ int flat_native_list_set(FlatNativeCtx *ctx) {
         list_fail(ctx, "list.set.args");
         goto out;
     }
-    ix = (int)flat_number_as_f64(&idx_v);
+    if (list_resolve_elem_index(ctx, list_v.u.coll_id, &idx_v, &ix) != 0) {
+        list_fail(ctx, "list.set.range");
+        goto out;
+    }
     if (flat_list_set_copy(ctx->coll, ctx->pool, list_v.u.coll_id, ix, &item, &new_id) != 0) {
-        int len = 0;
-        if (flat_list_len(ctx->coll, list_v.u.coll_id, &len) == 0 && (ix < 0 || ix >= len)) {
-            list_fail(ctx, "list.set.range");
-        } else {
-            list_cow_fail(ctx, list_v.u.coll_id, "set");
-        }
+        list_cow_fail(ctx, list_v.u.coll_id, "set");
         goto out;
     }
     if (flat_value_set_list(ctx->out, new_id) != 0) {
@@ -547,14 +585,12 @@ int flat_native_list_remove_at(FlatNativeCtx *ctx) {
         list_fail(ctx, "list.remove_at.args");
         goto out;
     }
-    ix = (int)flat_number_as_f64(&idx_v);
+    if (list_resolve_elem_index(ctx, list_v.u.coll_id, &idx_v, &ix) != 0) {
+        list_fail(ctx, "list.remove_at.range");
+        goto out;
+    }
     if (flat_list_remove_at_copy(ctx->coll, ctx->pool, list_v.u.coll_id, ix, &new_id) != 0) {
-        int len = 0;
-        if (flat_list_len(ctx->coll, list_v.u.coll_id, &len) == 0 && (ix < 0 || ix >= len)) {
-            list_fail(ctx, "list.remove_at.range");
-        } else {
-            list_cow_fail(ctx, list_v.u.coll_id, "remove_at");
-        }
+        list_cow_fail(ctx, list_v.u.coll_id, "remove_at");
         goto out;
     }
     if (flat_value_set_list(ctx->out, new_id) != 0) {
@@ -599,10 +635,32 @@ int flat_native_list_slice(FlatNativeCtx *ctx) {
         list_fail(ctx, "list.slice.args");
         goto out;
     }
-    if (flat_list_slice_copy(ctx->coll, ctx->pool, list_v.u.coll_id, (int)flat_number_as_f64(&start_v),
-                             (int)flat_number_as_f64(&end_v), &new_id) != 0) {
-        list_cow_fail(ctx, list_v.u.coll_id, "slice");
-        goto out;
+    {
+        int raw_start;
+        int raw_end;
+        int start_ix;
+        int end_ix;
+        int len;
+
+        if (list_raw_index_from_value(&start_v, &raw_start) != 0 ||
+            list_raw_index_from_value(&end_v, &raw_end) != 0) {
+            list_fail(ctx, "list.slice.args");
+            goto out;
+        }
+        if (flat_list_len(ctx->coll, list_v.u.coll_id, &len) != 0) {
+            list_fail(ctx, "list.slice");
+            goto out;
+        }
+        if (flat_list_slice_bound_resolve(raw_start, len, &start_ix) != 0 ||
+            flat_list_slice_bound_resolve(raw_end, len, &end_ix) != 0) {
+            list_fail(ctx, "list.slice.args");
+            goto out;
+        }
+        if (flat_list_slice_copy(ctx->coll, ctx->pool, list_v.u.coll_id, start_ix, end_ix,
+                                 &new_id) != 0) {
+            list_cow_fail(ctx, list_v.u.coll_id, "slice");
+            goto out;
+        }
     }
     if (flat_value_set_list(ctx->out, new_id) != 0) {
         list_fail(ctx, "list.slice");
@@ -646,10 +704,31 @@ int flat_native_list_splice(FlatNativeCtx *ctx) {
         list_fail(ctx, "list.splice.args");
         goto out;
     }
-    if (flat_list_splice_copy(ctx->coll, ctx->pool, list_v.u.coll_id, (int)flat_number_as_f64(&start_v),
-                              (int)flat_number_as_f64(&count_v), &new_id) != 0) {
-        list_cow_fail(ctx, list_v.u.coll_id, "splice");
-        goto out;
+    {
+        int start_ix;
+        int count_ix;
+        int raw_count;
+
+        if (list_resolve_insert_index(ctx, list_v.u.coll_id, &start_v, &start_ix) != 0) {
+            list_fail(ctx, "list.splice.args");
+            goto out;
+        }
+        if (list_raw_index_from_value(&count_v, &raw_count) != 0 || raw_count < 0) {
+            list_fail(ctx, "list.splice.args");
+            goto out;
+        }
+        count_ix = raw_count;
+        if (flat_list_splice_copy(ctx->coll, ctx->pool, list_v.u.coll_id, start_ix, count_ix,
+                                  &new_id) != 0) {
+            int len = 0;
+            if (flat_list_len(ctx->coll, list_v.u.coll_id, &len) == 0 &&
+                start_ix + count_ix > len) {
+                list_fail(ctx, "list.splice.args");
+            } else {
+                list_cow_fail(ctx, list_v.u.coll_id, "splice");
+            }
+            goto out;
+        }
     }
     if (flat_value_set_list(ctx->out, new_id) != 0) {
         list_fail(ctx, "list.splice");

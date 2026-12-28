@@ -551,6 +551,60 @@ int flat_list_len(const FlatCollectionPool *pool, uint32_t list_id, int *out_len
     return 0;
 }
 
+int flat_list_index_resolve(int raw_index, int len, int *out_index) {
+    int ix;
+
+    if (!out_index || len < 0) {
+        return -1;
+    }
+    ix = raw_index;
+    if (ix < 0) {
+        ix = len + ix;
+    }
+    if (ix < 0 || ix >= len) {
+        return -1;
+    }
+    *out_index = ix;
+    return 0;
+}
+
+int flat_list_insert_index_resolve(int raw_index, int len, int *out_index) {
+    int ix;
+
+    if (!out_index || len < 0) {
+        return -1;
+    }
+    ix = raw_index;
+    if (ix < 0) {
+        ix = len + ix;
+    }
+    if (ix < 0 || ix > len) {
+        return -1;
+    }
+    *out_index = ix;
+    return 0;
+}
+
+int flat_list_slice_bound_resolve(int raw_index, int len, int *out_index) {
+    int ix;
+
+    if (!out_index || len < 0) {
+        return -1;
+    }
+    ix = raw_index;
+    if (ix < 0) {
+        ix = len + ix;
+    }
+    if (ix < 0) {
+        ix = 0;
+    }
+    if (ix > len) {
+        ix = len;
+    }
+    *out_index = ix;
+    return 0;
+}
+
 int flat_list_get(const FlatCollectionPool *pool, uint32_t list_id, int index, FlatValue *out) {
     const ListBody *lb;
     if (!pool || !out || !list_slot_valid(pool, list_id)) {

@@ -92,6 +92,29 @@ use native list with L
   OK
 ```
 
+## Negative indices
+
+Indices may be **negative** (count from the end). Applies to **path** segments (`xs[-1]`, `doc.items[-2] = v`, `xs[-1]-`) and to **`get`**, **`set`**, **`insert`**, **`remove_at`**, **`slice`**, and **`splice`**.
+
+| Index | List `[10, 20, 30]` |
+|-------|---------------------|
+| `-1` | `30` (last) |
+| `-2` | `20` |
+| `-3` | `10` |
+
+After normalization: element access must lie in **`[0, len)`**; **`insert`** / **`splice` start** may be **`len`** (append position). **`slice`** bounds wrap then clamp to **`[0, len]`** (half-open **`[start, end)`**). Empty list with **`-1`** → **`list.get.range`** (or **`obj.path.index`** on paths).
+
+```text
+#main
+  xs = [1, 2, 3]
+  L.get(xs, -1) -> tail
+  stock = { locations: [10, 20] }
+  stock.locations[-1] = 99
+  OK
+```
+
+**`L.index_of`** returning **−1** means “not found”, not a negative list index.
+
 ## Copy-on-write
 
 Mutators (**`push`**, **`prepend`**, **`insert`**, **`set`**, **`remove_at`**, **`slice`**, **`splice`**) return a **new** LIST. Older bindings keep the previous list until you reassign them or use the **`free(var)`** keyword.
@@ -114,7 +137,7 @@ Common suffixes: **`.args`** (arity/type of non-list args), **`.type`** (operand
 | `prepend(list, val)` | LIST | **`list.prepend.type`** / **`.args`** / **`list.elems`** / **`list.full`** |
 | `insert(list, index, val)` | LIST | **`list.insert.type`** / **`.args`** / **`.range`** / **`list.elems`** / **`list.full`** |
 | `set(list, index, val)` | LIST | **`list.set.type`** / **`.args`** / **`.range`** / **`list.full`** |
-| `get(list, index)` | any | **`list.get.type`** / **`.args`** / **`.range`** |
+| `get(list, index)` | any | **`list.get.type`** / **`.args`** / **`.range`** (index may be negative) |
 | `len(list)` | NUMBER | **`list.len.type`** |
 | `index_of(list, val)` | NUMBER | **`list.index_of.type`** / **`.args`** (success may return **−1**) |
 | `contains(list, val)` | BOOL | **`list.contains.type`** / **`.args`** |

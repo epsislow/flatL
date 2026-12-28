@@ -96,6 +96,7 @@ accounts.user."contact.name"
 - **`O.set2(o.stocks[2].qty, 9) -> o`** — root must be **OBJECT** (`obj.set2.root` if root is LIST)
 - **`stock.locations[>] = v`** — same path engine as **`set2`**; updates **`stock`**, not a separate **`locations`** binding
 - **`stock.locations[>]-`** / **`[<]-`** / **`[i]-`** — list delete sugar ([SPECIFICATION.md](../SPECIFICATION.md) §1.2.5)
+- **`stock.locations[-1]`** / **`[-1] = v`** / **`[-1]-`** — negative list index (§1.2.6; see [list.md](./list.md))
 
 ### Example — nested path STRING
 

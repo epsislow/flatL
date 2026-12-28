@@ -124,6 +124,12 @@ int flat_coll_live_object_count(const FlatCollectionPool *pool);
 
 int flat_list_empty(FlatCollectionPool *pool, FlatStringPool *str_pool, uint32_t *out_id);
 int flat_list_len(const FlatCollectionPool *pool, uint32_t list_id, int *out_len);
+/* Python-style: raw<0 → len+raw; valid range [0,len) for element access. */
+int flat_list_index_resolve(int raw_index, int len, int *out_index);
+/* Insert/splice start: valid [0,len] after resolve. */
+int flat_list_insert_index_resolve(int raw_index, int len, int *out_index);
+/* Slice endpoint: negative wraps, then clamped to [0,len]. */
+int flat_list_slice_bound_resolve(int raw_index, int len, int *out_index);
 int flat_list_get(const FlatCollectionPool *pool, uint32_t list_id, int index, FlatValue *out);
 int flat_list_push_copy(FlatCollectionPool *pool, FlatStringPool *str_pool, uint32_t list_id,
                         const FlatValue *item, uint32_t *out_id);

@@ -274,6 +274,21 @@ A standalone instruction line (no **`=`**) whose lvalue path ends in **`]-`** de
 
 The target must be a **LIST** with a valid index / non-empty for edge deletes. Empty list or out-of-range index → panic (**`obj.path.index`** / **`obj.set.path`**). Regression: suite **`list`** **#11–#14**. Opcode **`OP_LIST_PATH_DELETE`** (see [natives/list.md](./natives/list.md)).
 
+#### 1.2.6 Negative list indices
+
+**LIST** paths and **`list.get` / `set` / `insert` / `remove_at` / `slice` / `splice`** accept **negative** integer indices (Python-style, from the tail). Not related to DBLM path strings.
+
+| Source | Meaning |
+|--------|---------|
+| `xs[-1]` | Last element (`len - 1`) |
+| `xs[-2]` | Second from end |
+| `L.get(xs, n)` | Same when **`n`** is negative at runtime |
+| `stock.locations[-1]-` | Delete last on nested field |
+
+Rule: if index **`i < 0`**, use **`len + i`** before bounds checks. **`[-1]` on `[]`** or any resolved index outside **`[0, len)`** (element access) → panic (**`list.*.range`** / **`obj.path.index`**). **`[<]` / `[>]`** edge tokens are unchanged.
+
+Regression: suite **`list`** **#15–#19**.
+
 ### 1.3 Panic addressing
 
 On an **infrastructure** fault at index *n* in block `#target`, the runtime routes to:

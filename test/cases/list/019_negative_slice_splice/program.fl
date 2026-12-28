@@ -1,0 +1,14 @@
+use native list with L
+
+#main
+  xs = [1, 2, 3, 4]
+  xs = L.slice(xs, -2, -1)
+  L.len(xs) -> n
+  L.get(xs, 0) -> v
+  xs = [1, 2, 3, 4, 5]
+  xs = L.splice(xs, -3, 2)
+  L.len(xs) -> n2
+  io.outln(n)
+  io.outln(v)
+  io.outln(n2)
+  OK

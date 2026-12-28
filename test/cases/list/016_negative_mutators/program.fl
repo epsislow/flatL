@@ -1,0 +1,11 @@
+use native list with L
+
+#main
+  xs = [1, 2, 3]
+  xs = L.set(xs, -1, 9)
+  L.get(xs, -1) -> last
+  xs = L.remove_at(xs, -1)
+  L.len(xs) -> n
+  io.outln(last)
+  io.outln(n)
+  OK

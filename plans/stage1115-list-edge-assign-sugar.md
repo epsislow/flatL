@@ -2,7 +2,7 @@
 
 ## Status
 
-**Implemented (assign + delete).** Path engine (`flat_obj_path.c`), assign edge + delete sugar (`[<]-` / `[>]-` / `[i]-`, `OP_LIST_PATH_DELETE`), docs §1.2.4–1.2.5, suite **`list`** #6–#14.
+**Implemented (assign + delete + negative indices).** Path engine (`flat_obj_path.c`), assign edge + delete sugar (`[<]-` / `[>]-` / `[i]-`, `OP_LIST_PATH_DELETE`), negative indices §1.2.6 (`flat_list_index_resolve` in `value_collection.c`, natives in `mod_list.c`), docs §1.2.4–1.2.6, suite **`list`** #6–#19.
 
 ## Goal
 
