@@ -1,5 +1,5 @@
 http=1
-dbmar=0
+dbmar=1
 dom=1
 env=1
 dblm=1
