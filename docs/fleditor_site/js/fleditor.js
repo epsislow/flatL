@@ -5377,6 +5377,19 @@
       term.focus();
     });
     term.onData(function (data) {
+      if (uibashWasmTerminalLease && wasmModule && wasmModule.HEAPU8 &&
+          typeof wasmModule._flat_wasm_uibash_input === 'function') {
+        const bytes = new TextEncoder().encode(data);
+        const ptr = wasmModule._malloc(bytes.length);
+        if (!ptr) return;
+        try {
+          wasmModule.HEAPU8.set(bytes, ptr);
+          wasmModule._flat_wasm_uibash_input(uibashWasmTerminalLease, ptr, bytes.length);
+        } finally {
+          wasmModule._free(ptr);
+        }
+        return;
+      }
       handleTerminalIoData(data);
     });
     scheduleLayoutRefresh();

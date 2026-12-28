@@ -354,6 +354,10 @@ static FlatUibashCore *uibash_wasm_terminal_core = NULL;
 static uint32_t uibash_wasm_terminal_id = 0;
 static unsigned uibash_wasm_terminal_rows = 0;
 static unsigned uibash_wasm_terminal_columns = 0;
+#define FLAT_UIBASH_WASM_INPUT_CAPACITY 4096u
+static unsigned char uibash_wasm_input_queue[FLAT_UIBASH_WASM_INPUT_CAPACITY];
+static size_t uibash_wasm_input_head = 0;
+static size_t uibash_wasm_input_count = 0;
 
 EM_JS(int, flat_uibash_wasm_js_acquire, (int term_id), {
   var fn = (typeof Module !== 'undefined') ? Module['flatWasmUibashAcquire'] : null;
@@ -370,6 +374,34 @@ EM_JS(void, flat_uibash_wasm_js_get_size, (int term_id, int *rows, int *columns)
   setValue(columns, size && size.columns ? size.columns | 0 : 0, 'i32');
 });
 
+/* Called synchronously by the xterm.js onData handler. Keep this callback
+ * limited to copying bytes into a bounded queue; the runtime-owned scheduler
+ * drains the queue and feeds the existing UIBASH decoder under its lock. */
+EMSCRIPTEN_KEEPALIVE
+int flat_wasm_uibash_input(uint32_t term_id, const unsigned char *bytes, size_t length) {
+    size_t i;
+    int rc = 0;
+    if (!term_id || (!bytes && length)) return -1;
+    if (flat_mutex_lock(&uibash_wasm_terminal_mutex) != 0) return -1;
+    if (!uibash_wasm_terminal_core || uibash_wasm_terminal_id != term_id) {
+        (void)flat_mutex_unlock(&uibash_wasm_terminal_mutex);
+        return -1;
+    }
+    for (i = 0; i < length; ++i) {
+        size_t tail;
+        if (uibash_wasm_input_count == FLAT_UIBASH_WASM_INPUT_CAPACITY) {
+            rc = -2;
+            break;
+        }
+        tail = (uibash_wasm_input_head + uibash_wasm_input_count) %
+               FLAT_UIBASH_WASM_INPUT_CAPACITY;
+        uibash_wasm_input_queue[tail] = bytes[i];
+        uibash_wasm_input_count++;
+    }
+    (void)flat_mutex_unlock(&uibash_wasm_terminal_mutex);
+    return rc;
+}
+
 int flat_uibash_terminal_acquire(FlatUibashCore *core, uint32_t term_id) {
     int rc;
     int rows = 0, columns = 0;
@@ -385,6 +417,8 @@ int flat_uibash_terminal_acquire(FlatUibashCore *core, uint32_t term_id) {
         return -1;
     }
     flat_uibash_wasm_js_get_size((int)term_id, &rows, &columns);
+    uibash_wasm_input_head = 0;
+    uibash_wasm_input_count = 0;
     uibash_wasm_terminal_core = core;
     uibash_wasm_terminal_id = term_id;
     uibash_wasm_terminal_rows = rows > 0 ? (unsigned)rows : 0;
@@ -402,6 +436,8 @@ int flat_uibash_terminal_release(FlatUibashCore *core, uint32_t term_id) {
         else {
             uibash_wasm_terminal_core = NULL;
             uibash_wasm_terminal_id = 0;
+            uibash_wasm_input_head = 0;
+            uibash_wasm_input_count = 0;
             uibash_wasm_terminal_rows = 0;
             uibash_wasm_terminal_columns = 0;
             rc = 1;
@@ -420,6 +456,8 @@ int flat_uibash_terminal_release_core(FlatUibashCore *core) {
         else {
             uibash_wasm_terminal_core = NULL;
             uibash_wasm_terminal_id = 0;
+            uibash_wasm_input_head = 0;
+            uibash_wasm_input_count = 0;
             uibash_wasm_terminal_rows = 0;
             uibash_wasm_terminal_columns = 0;
         }
@@ -498,6 +536,14 @@ int flat_uibash_terminal_poll(FlatUibashCore *core, uint32_t term_id,
     }
     *out_rows = uibash_wasm_terminal_rows;
     *out_columns = uibash_wasm_terminal_columns;
+    while (uibash_wasm_input_count && *out_count < capacity) {
+        buffer[*out_count] = uibash_wasm_input_queue[uibash_wasm_input_head];
+        uibash_wasm_input_head = (uibash_wasm_input_head + 1u) %
+                                 FLAT_UIBASH_WASM_INPUT_CAPACITY;
+        uibash_wasm_input_count--;
+        (*out_count)++;
+    }
+    if (*out_count) events |= FLAT_UIBASH_INPUT_DATA;
     *out_events = events;
     (void)flat_mutex_unlock(&uibash_wasm_terminal_mutex);
     return 0;
