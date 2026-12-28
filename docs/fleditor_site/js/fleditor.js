@@ -5414,7 +5414,6 @@
       flatWasmUibashAcquire: function (termId) {
         if (!term || uibashWasmTerminalLease) return 0;
         uibashWasmTerminalLease = termId | 0;
-        term.focus();
         return 1;
       },
       flatWasmUibashRelease: function (termId) {

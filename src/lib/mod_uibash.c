@@ -415,10 +415,26 @@ static int uibash_term_transition(FlatNativeCtx *ctx, int entering) {
 
     flat_runtime_scheduler_lock(runtime);
     if (entering) {
+        unsigned rows = 0, columns = 0;
         rc = flat_uibash_terminal_acquire(core, term_id);
+        if (rc == 0) {
+            /* Publish the backend's initial dimensions before enter() returns,
+             * so getSize() works without waiting for the first input poll. */
+            rc = flat_uibash_terminal_get_size(core, term_id, &rows, &columns);
+            if (rc > 0 && flat_uibash_term_set_size(core, term_id, rows, columns) == 0)
+                rc = 0;
+            else if (rc == 0) {
+                /* A terminal may report its dimensions on the first poll. */
+                rc = 0;
+            } else {
+                rc = -1;
+            }
+        }
         if (rc == 0) {
             rc = flat_uibash_term_enter(core, term_id);
             if (rc != 0) (void)flat_uibash_terminal_release(core, term_id);
+        } else if (rc < 0) {
+            (void)flat_uibash_terminal_release(core, term_id);
         }
     } else {
         rc = flat_uibash_terminal_release(core, term_id);
