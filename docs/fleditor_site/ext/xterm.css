@@ -90,6 +90,11 @@
     display: block;
 }
 
+/* UIBASH owns terminal input: keep IME composition functional but hide its overlay. */
+.xterm.uibash-input-active .composition-view {
+    display: none !important;
+}
+
 .xterm .xterm-viewport {
     /* On OS X this is required in order for the scroll bar to appear fully opaque */
     background-color: #000;

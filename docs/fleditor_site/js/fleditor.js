@@ -5427,12 +5427,14 @@
       flatWasmUibashAcquire: function (termId) {
         if (!term || uibashWasmTerminalLease) return 0;
         uibashWasmTerminalLease = termId | 0;
+        if (term.element) term.element.classList.add('uibash-input-active');
         return 1;
       },
       flatWasmUibashRelease: function (termId) {
         if (!term || !uibashWasmTerminalLease || uibashWasmTerminalLease !== (termId | 0)) return 0;
         term.write('\x1b[0m');
         uibashWasmTerminalLease = 0;
+        if (term.element) term.element.classList.remove('uibash-input-active');
         return 1;
       },
       flatWasmUibashGetSize: function (termId) {
@@ -7082,6 +7084,8 @@
 
   async function onRun() {
     if (running || runStarting || fbDumping) return;
+    // Clear stale UIBASH IME styling before starting a new run.
+    if (term && term.element) term.element.classList.remove('uibash-input-active');
     if (projectMutationCount > 0) {
       await showAlert('Wait for the current Project Explorer operation to finish before starting the runtime.', 'Run');
       return;
