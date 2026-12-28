@@ -1,0 +1,7 @@
+@string:maxInline 8
+
+#main
+  s = '12345678'
+  str.len(s) -> n
+  io.outln(n)
+  OK

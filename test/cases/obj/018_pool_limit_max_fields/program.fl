@@ -1,0 +1,8 @@
+@obj:maxFields 2
+
+use native obj with O
+
+#main
+  o = { a: 1, b: 2 }
+  O.set(o, 'c', 3) -> o
+  OK

@@ -1206,6 +1206,8 @@ int flat_link_program(const char *entry_path, const FlatLinkOptions *opts, FgirP
         if (merge_entry(out, mod, err, err_size) != 0) goto cleanup;
         out->jump_block_max_global = mod->jump_block_max_global;
         out->jump_block_max_global_set = mod->jump_block_max_global_set;
+        out->runtime_limits = mod->runtime_limits;
+        out->runtime_limits_mask = mod->runtime_limits_mask;
     }
 
     {

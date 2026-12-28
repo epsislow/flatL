@@ -17,6 +17,7 @@
 #include "flat_slot_type.h"
 #include "flat_schema.h"
 #include "flat_fb_dense.h"
+#include "flat_runtime_limits.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -1537,7 +1538,7 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
     FlatFbV7CodeConstant *constants = NULL;
     uint8_t **owned_const_data = NULL;
     FlatFbV7Code code;
-    FlatFbV7Section sections[10];
+    FlatFbV7Section sections[11];
     FlatFbBlockParams *bpar = NULL;
     uint8_t *bpar_data = NULL;
     size_t bpar_len = 0;
@@ -1548,7 +1549,9 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
     size_t *instr_legacy_ips = NULL;
     uint8_t *label_data = NULL, *plin_data = NULL, *fnun_data = NULL, *fnat_data = NULL, *natv_data = NULL, *schm_data = NULL, *ffun_data = NULL;
     uint8_t *jbmx_data = NULL;
+    uint8_t *plmt_data = NULL;
     size_t jbmx_len = 0;
+    size_t plmt_len = 0;
     uint32_t *jbmx_limits = NULL;
     size_t fnun_len = 0, fnat_len = 0, natv_len = 0, schm_len = 0, ffun_len = 0;
     FlatFb7NativeSymbol *native_symbols = NULL;
@@ -2467,6 +2470,16 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
         }
         fclose(jf);
     }
+    if (prog->runtime_limits_mask) {
+        plmt_len = flat_fb_plmt_section_size();
+        plmt_data = (uint8_t *)malloc(plmt_len);
+        if (!plmt_data ||
+            flat_fb_write_plmt_section(plmt_data, plmt_len, &prog->runtime_limits,
+                                       prog->runtime_limits_mask) != 0) {
+            snprintf(err, err_size, "failed to build FB7 PLMT section");
+            goto done;
+        }
+    }
 
     memset(sections, 0, sizeof sections);
     memcpy(sections[0].id, "BLBL", 4);
@@ -2533,6 +2546,14 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
             sections[si].flags = 0;
             sections[si].data = plin_data;
             sections[si].length = plin_len;
+            si++;
+        }
+        if (plmt_data) {
+            memcpy(sections[si].id, "PLMT", 4);
+            sections[si].flags = 0;
+            sections[si].data = plmt_data;
+            sections[si].length = plmt_len;
+            si++;
         }
     }
     f = fopen(out_path, "wb");
@@ -2541,7 +2562,8 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                                    (uint16_t)(2 + (bpar_data ? 1 : 0) + (jbmx_data ? 1 : 0) +
                                               (schm_data ? 1 : 0) + (fnat_data ? 1 : 0) +
                                               (fnun_data ? 1 : 0) + (ffun_data ? 1 : 0) +
-                                              (natv_data ? 1 : 0) + (panic_site_count ? 1 : 0))) != 0 || ferror(f)) {
+                                              (natv_data ? 1 : 0) + (panic_site_count ? 1 : 0) +
+                                              (plmt_data ? 1 : 0))) != 0 || ferror(f)) {
         snprintf(err, err_size, "unable to write FB7 output '%s'", out_path); goto done;
     }
     rc = 0;
@@ -2549,7 +2571,7 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
 done:
     if (f && fclose(f) != 0 && rc == 0) { snprintf(err, err_size, "unable to close FB7 output file '%s'", out_path); rc = -1; }
     free(payload); free(label_data); free(plin_data); free(fnun_data); free(fnat_data); free(schm_data);
-    free(ffun_data); free(bpar_data); free(jbmx_data); free(jbmx_limits); free(bpar);
+    free(ffun_data); free(bpar_data); free(jbmx_data); free(plmt_data); free(jbmx_limits); free(bpar);
     free(ordered); free(fgir_to_code); free(blocks);
     free(panic_locs); free(instr_legacy_ips);
     if (owned_const_data) {

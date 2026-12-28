@@ -1,6 +1,8 @@
 #ifndef FLAT_FGIR_H
 #define FLAT_FGIR_H
 
+#include "flat_runtime_limits.h"
+
 #include <stddef.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -232,6 +234,8 @@ typedef struct {
     int schema_capacity;
     uint32_t jump_block_max_global; /* 0 = unlimited */
     int jump_block_max_global_set;
+    FlatRuntimeLimits runtime_limits;
+    uint8_t runtime_limits_mask;
 } FgirProgram;
 
 /* FGIR owns dynamically allocated block, instruction, function, schema, native-unit, export and optional-native arrays.

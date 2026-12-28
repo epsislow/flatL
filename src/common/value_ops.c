@@ -7,6 +7,7 @@
 #include "flat_schema.h"
 #include "flat_str.h"
 #include "flat_value.h"
+#include "flat_runtime_limits.h"
 #include "flat_slot_type.h"
 
 #include <ctype.h>
@@ -395,7 +396,7 @@ static int parse_quoted_string_at(const char **p, FlatValue *out, FlatStringPool
         return -1;
     }
     *p = scan + 1;
-    if (len > FLAT_INLINE_STR_MAX) {
+    if (len > (size_t)flat_pool_limit_inline_bytes(pool)) {
         uint32_t id;
         rc = pool && flat_pool_alloc_copy(pool, buf, len, &id) == 0
                  ? flat_value_set_str_ref(out, id)
@@ -563,7 +564,7 @@ static int flat_value_parse_at(const char **p, FlatValue *out, FlatStringPool *p
             free(bytes);
             return flat_value_set_str_inline(out, "", 0);
         }
-        if (blen <= FLAT_INLINE_STR_MAX) {
+        if (blen <= (size_t)flat_pool_limit_inline_bytes(pool)) {
             int ok = flat_value_set_str_inline(out, (const char *)bytes, blen);
             free(bytes);
             return ok;
@@ -835,7 +836,7 @@ static int flat_value_concat_string_parts(FlatValue *out, FlatValue *parts, int 
             off += plen;
         }
     }
-    if (total > FLAT_INLINE_STR_MAX) {
+    if (total > (size_t)flat_pool_limit_inline_bytes(pool)) {
         uint32_t id;
         if (!pool || flat_pool_alloc_copy(pool, buf, total, &id) != 0) {
             free(buf);
@@ -976,7 +977,7 @@ int flat_value_parse_assign_rhs_typed(const char *rhs_in, FlatValue *out, FlatSt
             free(bytes);
             return flat_value_set_str_inline(out, "", 0);
         }
-        if (blen <= FLAT_INLINE_STR_MAX) {
+        if (blen <= (size_t)flat_pool_limit_inline_bytes(pool)) {
             int ok = flat_value_set_str_inline(out, (const char *)bytes, blen);
             free(bytes);
             return ok;
@@ -1011,11 +1012,14 @@ int flat_value_parse_assign_rhs_typed(const char *rhs_in, FlatValue *out, FlatSt
     }
     if (flat_value_parse_at(&p, out, pool, coll, vars, var_count, var_names) != 0) {
         if (panic && panic_sz > 0 && panic[0] == '\0') {
-            if (pool && flat_pool_live_slot_count(pool) >= FLAT_POOL_MAX_SLOTS) {
+            if (pool && flat_pool_live_slot_count(pool) >= flat_pool_limit_slots(pool)) {
                 snprintf(panic, panic_sz, "pool.full");
-            } else if (coll && flat_coll_live_list_count(coll) >= FLAT_COLL_MAX_LISTS) {
+            } else if (pool &&
+                       flat_pool_bytes_used(pool) >= (size_t)flat_pool_limit_total_bytes(pool)) {
+                snprintf(panic, panic_sz, "pool.full");
+            } else if (coll && flat_coll_live_list_count(coll) >= flat_coll_limit_list_live(coll)) {
                 snprintf(panic, panic_sz, "list.full");
-            } else if (coll && flat_coll_live_object_count(coll) >= FLAT_COLL_MAX_OBJECTS) {
+            } else if (coll && flat_coll_live_object_count(coll) >= flat_coll_limit_obj_live(coll)) {
                 snprintf(panic, panic_sz, "object.full");
             } else {
                 snprintf(panic, panic_sz, "assign.parse");

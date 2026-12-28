@@ -352,6 +352,7 @@ STR_SRC = src/common/flat_str.c
 PORT_LIB = $(STR_SRC) $(PORT_SRC)
 FB_SRC  = src/common/fb_format.c src/common/fb_v7_writer.c src/common/fb_v7_loader.c src/common/fb_v7_code.c src/common/fb_v7_values.c
 FB_TOOL_SRC = $(FB_SRC) src/common/flat_locale.c src/common/flat_assign.c src/common/flat_schema.c \
+              src/common/flat_runtime_limits.c \
               src/common/flat_slot_type.c src/common/flat_list_typed.c src/common/flat_list_shape.c \
               src/common/flat_number.c \
               src/common/value_pool.c \
@@ -376,7 +377,7 @@ PLUGIN_TARGET = $(BINDIR)/libflat_math_trig.so $(BINDIR)/libflat_math_stats.so \
 PLUGIN_COMMON_SRCS = src/common/flat_locale.c src/lib/native_util.c src/lib/native_parse_rhs.c src/common/flat_native_tag_common.c \
                src/common/flat_native_tag_runtime.c src/common/value_parse.c src/common/value_ops.c \
                src/common/flat_lit.c \
-               src/common/value_json.c src/common/flat_number.c src/common/value_pool.c \
+               src/common/value_json.c src/common/flat_number.c src/common/flat_runtime_limits.c src/common/value_pool.c \
                src/common/value_collection.c src/common/value_live.c src/common/flat_assign.c \
                src/common/flat_obj_path.c src/common/flat_schema.c src/common/flat_slot_type.c \
                src/common/flat_list_typed.c src/common/flat_list_shape.c src/common/flat_str.c
@@ -454,6 +455,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
 NATIVE_FLC_SRC = src/lib/native_registry.c src/lib/native_util.c $(NATIVE_MODS_SRC) src/common/flat_native_tag_common.c
 VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_shutdown_coordinator.c src/common/flat_runtime.c src/common/flat_runtime_topic.c $(UIWEB_STUB_SRC) src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c $(FFI_SRC) \
           src/common/doc_lookup.c src/common/flat_number.c \
+          src/common/flat_runtime_limits.c \
           src/common/value_pool.c \
           src/common/value_collection.c src/common/value_live.c src/common/flat_assign.c \
           src/common/flat_slot_type.c src/common/flat_list_typed.c src/common/flat_list_shape.c \
@@ -573,6 +575,7 @@ FGIR_SRC = src/common/fgir.c src/common/flat_locale.c src/common/parse.c src/com
                src/common/value_pool.c \
                src/common/value_collection.c src/common/value_live.c \
                src/common/line_label.c src/common/flat_jump_block.c src/common/flat_block_attr.c \
+               src/common/flat_runtime_limits.c \
            src/common/native_use.c src/common/flat_native_tag_validate.c \
            $(FLAT_TIME_SRC) \
            $(STR_SRC) $(NATIVE_FLC_SRC)

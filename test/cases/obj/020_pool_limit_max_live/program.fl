@@ -1,0 +1,9 @@
+@obj:maxLive 2
+
+use native obj with O
+
+#main
+  a = {}
+  b = {}
+  O.empty() -> c
+  OK

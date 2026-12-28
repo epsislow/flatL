@@ -1,6 +1,7 @@
 #ifndef FLAT_FB_FORMAT_H
 #define FLAT_FB_FORMAT_H
 
+#include "flat_runtime_limits.h"
 #include "fgir.h"
 #include "flat.h"
 #include "flat_schema.h"
@@ -133,6 +134,8 @@ typedef struct {
     uint32_t *jump_block_entry_max; /* heap, length block_count; 0 = unlimited per target */
     FlatPanicSite *panic_sites;     /* heap; from PLIN section (v13+) */
     uint32_t panic_site_count;
+    FlatRuntimeLimits runtime_limits;
+    uint8_t runtime_limits_mask;
 } FlatBytecode;
 
 size_t flat_fb_plin_section_size(uint32_t site_count, const FlatPanicSite *sites);
@@ -143,6 +146,9 @@ size_t flat_fb_jbmx_section_size(uint16_t block_count);
 int flat_fb_write_jbmx_section(FILE *f, uint16_t block_count, const uint32_t *limits);
 int flat_fb_parse_jbmx_section(const uint8_t *sec, size_t sec_len, uint16_t block_count,
                                  uint32_t **limits_out);
+
+size_t flat_fb_plmt_section_file_size(void);
+int flat_fb_write_plmt_section_file(FILE *f, const FlatRuntimeLimits *lim, uint8_t mask);
 
 size_t flat_fb_native_section_size(int decl_count, const FlatOptionalNativeDecl *decls);
 int flat_fb_write_label_section(FILE *f, uint16_t count, const char labels[][FGIR_MAX_LABEL]);

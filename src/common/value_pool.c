@@ -1,4 +1,5 @@
 #include "flat_number.h"
+#include "flat_runtime_limits.h"
 #include "flat_value.h"
 #include "flat_mem_stats.h"
 
@@ -24,10 +25,64 @@ struct FlatStringPool {
     int live_count; /* in_use slots (owned + slice views), always <= FLAT_POOL_MAX_SLOTS */
     size_t total_bytes; /* owned bytes currently live */
     FlatMemAllocatorStats *allocator_stats;
+    int32_t lim_max_inline;
+    int32_t lim_max_slots;
+    int32_t lim_max_total_bytes;
 };
 
 FlatStringPool *flat_pool_create(void) {
-    return calloc(1, sizeof(FlatStringPool));
+    FlatStringPool *pool = calloc(1, sizeof(FlatStringPool));
+
+    if (pool) {
+        pool->lim_max_inline = FLAT_INLINE_STR_MAX;
+        pool->lim_max_slots = FLAT_POOL_MAX_SLOTS;
+        pool->lim_max_total_bytes = (int32_t)FLAT_POOL_MAX_TOTAL;
+    }
+    return pool;
+}
+
+static int32_t pool_lim_slots(const FlatStringPool *pool) {
+    return pool ? pool->lim_max_slots : FLAT_POOL_MAX_SLOTS;
+}
+
+static int32_t pool_lim_total(const FlatStringPool *pool) {
+    return pool ? pool->lim_max_total_bytes : (int32_t)FLAT_POOL_MAX_TOTAL;
+}
+
+static int32_t pool_lim_inline(const FlatStringPool *pool) {
+    return pool ? pool->lim_max_inline : FLAT_INLINE_STR_MAX;
+}
+
+void flat_pool_apply_runtime_limits(FlatStringPool *pool, const FlatRuntimeLimits *lim,
+                                    uint8_t mask) {
+    if (!pool) {
+        return;
+    }
+    if (lim && (mask & FLAT_RLIMIT_STRING_MAX_INLINE)) {
+        int32_t n = flat_runtime_limit_resolve(lim->string_max_inline);
+        if (n > FLAT_INLINE_STR_MAX) {
+            n = FLAT_INLINE_STR_MAX;
+        }
+        pool->lim_max_inline = n;
+    }
+    if (lim && (mask & FLAT_RLIMIT_STRING_POOL_SLOTS)) {
+        pool->lim_max_slots = flat_runtime_limit_resolve(lim->string_pool_slots);
+    }
+    if (lim && (mask & FLAT_RLIMIT_STRING_POOL_TOTAL_BYTES)) {
+        pool->lim_max_total_bytes = flat_runtime_limit_resolve(lim->string_pool_total_bytes);
+    }
+}
+
+int32_t flat_pool_limit_inline_bytes(const FlatStringPool *pool) {
+    return pool_lim_inline(pool);
+}
+
+int32_t flat_pool_limit_slots(const FlatStringPool *pool) {
+    return pool_lim_slots(pool);
+}
+
+int32_t flat_pool_limit_total_bytes(const FlatStringPool *pool) {
+    return pool_lim_total(pool);
 }
 
 void flat_pool_destroy(FlatStringPool *pool) {
@@ -159,16 +214,30 @@ static void pool_slot_free(FlatStringPool *pool, int id) {
 
 static int pool_slots_reserve(FlatStringPool *pool, int need) {
     int cap;
+    int max_slots;
     PoolSlot *slots;
     int *free_list;
-    if (need <= pool->slot_capacity && need <= pool->free_capacity) return 0;
+
+    if (need <= pool->slot_capacity && need <= pool->free_capacity) {
+        return 0;
+    }
+    max_slots = pool_lim_slots(pool);
+    if (need > max_slots) {
+        return -1;
+    }
     cap = pool->slot_capacity > pool->free_capacity ? pool->slot_capacity : pool->free_capacity;
-    if (cap < 8) cap = 8;
+    if (cap < need) {
+        cap = need;
+    }
     while (cap < need) {
-        if (cap > FLAT_POOL_MAX_SLOTS / 2) { cap = FLAT_POOL_MAX_SLOTS; break; }
         cap *= 2;
     }
-    if (cap < need || cap > FLAT_POOL_MAX_SLOTS) return -1;
+    if (cap > max_slots) {
+        cap = max_slots;
+    }
+    if (cap < need) {
+        return -1;
+    }
     slots = (PoolSlot *)calloc((size_t)cap, sizeof(PoolSlot));
     free_list = (int *)malloc((size_t)cap * sizeof(int));
     if (!slots || !free_list) {
@@ -204,14 +273,14 @@ static int pool_slots_reserve(FlatStringPool *pool, int need) {
 
 static int pool_slot_take(FlatStringPool *pool, uint32_t *out_id) {
     int id;
-    if (pool->live_count >= FLAT_POOL_MAX_SLOTS) {
+    if (pool->live_count >= pool_lim_slots(pool)) {
         return -1;
     }
     if (pool->free_n == 0 && pool->slot_count >= pool->slot_capacity &&
         pool_slots_reserve(pool, pool->slot_count + 1) != 0) return -1;
     if (pool->free_n > 0) {
         id = pool->free_list[--pool->free_n];
-    } else if (pool->slot_count < FLAT_POOL_MAX_SLOTS) {
+    } else if (pool->slot_count < pool_lim_slots(pool)) {
         id = pool->slot_count++;
     } else {
         return -1;
@@ -232,8 +301,8 @@ int flat_pool_alloc_copy(FlatStringPool *pool, const void *data, size_t len, uin
     if (!pool || !data || !out_id || len == 0) {
         return -1;
     }
-    if (len > FLAT_POOL_MAX_CHUNK || pool->total_bytes + len > FLAT_POOL_MAX_TOTAL ||
-        pool->live_count >= FLAT_POOL_MAX_SLOTS) {
+    if (len > FLAT_POOL_MAX_CHUNK || pool->total_bytes + (size_t)len > (size_t)pool_lim_total(pool) ||
+        pool->live_count >= pool_lim_slots(pool)) {
         flat_mem_allocator_fail(pool->allocator_stats);
         return -1;
     }
@@ -262,7 +331,7 @@ int flat_pool_alloc_take(FlatStringPool *pool, void *data, size_t len, uint32_t 
     PoolSlot *slot;
     uint32_t id;
     if (!pool || !data || !out_id || len == 0 ||
-        len > FLAT_POOL_MAX_CHUNK || pool->total_bytes > FLAT_POOL_MAX_TOTAL - len ||
+        len > FLAT_POOL_MAX_CHUNK || pool->total_bytes > (size_t)pool_lim_total(pool) - len ||
         pool_slot_take(pool, &id) != 0) {
         if (pool) flat_mem_allocator_fail(pool->allocator_stats);
         return -1;
@@ -284,7 +353,7 @@ int flat_pool_alloc_empty(FlatStringPool *pool, uint32_t *out_id) {
     if (!pool || !out_id) {
         return -1;
     }
-    if (pool->live_count >= FLAT_POOL_MAX_SLOTS) {
+    if (pool->live_count >= pool_lim_slots(pool)) {
         flat_mem_allocator_fail(pool->allocator_stats);
         return -1;
     }
@@ -335,7 +404,8 @@ int flat_pool_append(FlatStringPool *pool, uint32_t id, const void *data, size_t
     if (s->parent_id >= 0) {
         return -1;
     }
-    if (s->len + len > FLAT_POOL_MAX_CHUNK || pool->total_bytes + len > FLAT_POOL_MAX_TOTAL) {
+    if (s->len + len > FLAT_POOL_MAX_CHUNK ||
+        pool->total_bytes + len > (size_t)pool_lim_total(pool)) {
         return -1;
     }
     grown = realloc(s->data, s->len + len);

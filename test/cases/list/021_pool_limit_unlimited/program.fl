@@ -1,0 +1,12 @@
+@list:maxElements -1
+@list:maxLive -1
+@obj:maxFields -1
+@obj:maxLive -1
+
+use native list with L
+
+#main
+  xs = [1, 2, 3, 4, 5]
+  L.len(xs) -> n
+  io.outln(n)
+  OK

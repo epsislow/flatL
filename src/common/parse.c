@@ -13,6 +13,7 @@
 #include "flat_jump_block.h"
 #include "flat_block_attr.h"
 #include "flat_fb_dense.h"
+#include "flat_runtime_limits.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1461,6 +1462,28 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                 if (fh > 0) {
                     continue;
                 }
+            }
+        }
+        {
+            int lr = flat_runtime_limits_parse_line(p, &out->runtime_limits,
+                                                    &out->runtime_limits_mask, err, err_size);
+            if (lr < 0) {
+                char detail[256];
+                snprintf(detail, sizeof detail, "%s", err);
+                snprintf(err, err_size, "%s:%d: %s", path, line_no, detail);
+                fclose(f);
+                return -1;
+            }
+            if (lr > 0) {
+                if (!in_header || cur >= 0) {
+                    snprintf(err, err_size,
+                             "%s:%d: @list/@obj/@string pool limit directives must appear before "
+                             "any block",
+                             path, line_no);
+                    fclose(f);
+                    return -1;
+                }
+                continue;
             }
         }
         {

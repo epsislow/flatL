@@ -1,0 +1,9 @@
+suite = "list"
+id = 20
+desc = "@list:maxElements 2 caps list length (list.elems)"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flvm {tmp}/out.fb"
+expect_exit = 1
+stderr_contains = "list.elems"

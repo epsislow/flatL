@@ -2,6 +2,7 @@
 #include "flat_number.h"
 #include "flat_native_mod.h"
 #include "flat_native_util.h"
+#include "flat_runtime_limits.h"
 #include "flat_value.h"
 
 #include <math.h>
@@ -24,10 +25,11 @@ static int list_cow_fail(FlatNativeCtx *ctx, uint32_t list_id, const char *fn) {
     char why[64];
 
     if (ctx && ctx->coll && flat_list_len(ctx->coll, list_id, &cur_len) == 0 &&
-        cur_len >= FLAT_LIST_MAX_ELEMS) {
+        cur_len >= flat_coll_limit_list_elems(ctx->coll)) {
         return list_fail(ctx, "list.elems");
     }
-    if (ctx && ctx->coll && flat_coll_live_list_count(ctx->coll) >= FLAT_COLL_MAX_LISTS) {
+    if (ctx && ctx->coll &&
+        flat_coll_live_list_count(ctx->coll) >= flat_coll_limit_list_live(ctx->coll)) {
         return list_fail(ctx, "list.full");
     }
     snprintf(why, sizeof why, "list.%s", fn);

@@ -5,6 +5,7 @@
 #include "flat_schema.h"
 #include "flat_slot_type.h"
 #include "flat_native.h"
+#include "flat_runtime_limits.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -795,6 +796,17 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
     fnat_section = flat_fb_v7_find_section(&container, "FNAT");
     natv_section = flat_fb_v7_find_section(&container, "NATV");
     schm_section = flat_fb_v7_find_section(&container, "SCHM");
+    {
+        const FlatFbV7SectionView *plmt_section = flat_fb_v7_find_section(&container, "PLMT");
+        if (plmt_section) {
+            if (plmt_section->length > (uint64_t)SIZE_MAX ||
+                flat_fb_parse_plmt_section(plmt_section->data, (size_t)plmt_section->length,
+                                           &out->runtime_limits, &out->runtime_limits_mask) != 0) {
+                fprintf(stderr, "flvm: invalid FB7 PLMT section\n");
+                goto done;
+            }
+        }
+    }
     if (!code_section || !label_section || code_section->length > (uint64_t)SIZE_MAX ||
         label_section->length > (uint64_t)SIZE_MAX ||
         flat_fb_v7_parse_code(code_section->data, (size_t)code_section->length,
@@ -1988,6 +2000,8 @@ int flat_fb_clone(const FlatBytecode *src, FlatBytecode *dst) {
     dst->function_count = src->function_count;
     dst->panic_site_count = src->panic_site_count;
     dst->schemas = src->schemas;
+    dst->runtime_limits = src->runtime_limits;
+    dst->runtime_limits_mask = src->runtime_limits_mask;
 
     if (src->data && src->size > 0) {
         dst->data = (uint8_t *)malloc(src->size);

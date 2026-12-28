@@ -50,6 +50,7 @@
 #include "flat_list_typed.h"
 #include "flat_slot_type.h"
 #include "flat_obj_path.h"
+#include "flat_runtime_limits.h"
 #include "flat_schema.h"
 
 #ifdef FLAT_WASM_BUILD
@@ -367,6 +368,8 @@ static int vm_state_initialize(VmState *st, const FlatBytecode *bc,
     });
     if (!st->vars) goto fail;
     flat_coll_set_live_stats(st->coll, &st->live);
+    flat_coll_apply_runtime_limits(st->coll, &bc->runtime_limits, bc->runtime_limits_mask);
+    flat_pool_apply_runtime_limits(st->pool, &bc->runtime_limits, bc->runtime_limits_mask);
     flat_file_table_init(&st->files);
     st->io_ctx = flat_io_ctx_create(&st->files);
     if (!st->io_ctx) goto fail;

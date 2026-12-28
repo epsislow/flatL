@@ -1,0 +1,8 @@
+@list:maxElements 2
+
+use native list with L
+
+#main
+  xs = [1, 2]
+  xs = L.push(xs, 3)
+  OK

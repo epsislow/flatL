@@ -148,6 +148,8 @@ Allocates pool copy. Replaced by natives (e.g. `file.read`) later — not for pr
 
 Overflow → **PANIC** with a stable reason (`pool.full`, `list.full`, `list.elems`, `object.full`, `assign.alloc`, …). Prefix the line with **`?`** / **`~`** for silent skip or `#or` (same as other natives).
 
+**Per-program overrides** (file header, before `#block`): `@list:maxElements`, `@list:maxLive`, `@obj:maxFields`, `@obj:maxLive`, `@string:maxInline`, `@string:poolSlots`, `@string:poolTotalBytes` — value = positive integer or **`-1`** (uncapped at FlatL layer). See [SPECIFICATION.md](./SPECIFICATION.md) §1.1. `@string:maxInline` cannot exceed **`FLAT_INLINE_STR_MAX`** (127-byte inline storage).
+
 **VCX vs pools:** each context has its own name table (capacity `vars_max`); STRING REF, LIST, and OBJECT limits above are **per VM run** (shared by all contexts). See [natives/vcx.md](./natives/vcx.md) § *VCX capacity vs value payload* and [natives/mem.md](./natives/mem.md) § *Names vs payload*.
 
 ---
