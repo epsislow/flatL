@@ -160,7 +160,7 @@ Common suffixes: **`.args`** (arity/type of non-list args), **`.type`** (operand
 
 Shape metadata: a typed assignment or typed list literal may stamp the `list_id`; otherwise the runtime walks the nested list and memoizes the result by list ID. A copy-on-write mutator (`push`, etc.) creates a new list ID without the old stamp, so the new list is walked when a shape query first needs its dimensions.
 
-**`range`** follows Python-style half-open bounds (same spirit as **`list.slice`**). Element count is capped at **`FLAT_LIST_MAX_ELEMS` (1024)**. The generated elements are NUMBER values. The `range` arguments themselves must be whole-number NUMBER values.
+**`range`** follows Python-style half-open bounds (same spirit as **`list.slice`**). Element count is limited by the active per-program **`@list:maxElements`** setting; without an override, the default is **`FLAT_LIST_MAX_ELEMS` (1024)**. The generated elements are NUMBER values. The `range` arguments themselves must be whole-number NUMBER values. The configured limit is still subject to any fixed-size constraints in individual native APIs.
 
 **`repeat`** does not deep-clone LIST/OBJECT internals beyond normal LIST construction (same element **`FlatValue`** repeated **`n`** times).
 

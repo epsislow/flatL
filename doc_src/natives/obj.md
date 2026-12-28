@@ -162,11 +162,15 @@ use native obj with O
 
 ## Limits
 
-| Limit | Value |
-|-------|-------|
-| Keys per object | 128 (`FLAT_OBJ_MAX_KEYS`) |
-| Key name bytes | 127 (`FLAT_OBJ_KEY_MAX`) |
-| Live OBJECT slots | 256 (`FLAT_COLL_MAX_OBJECTS`) |
+The default limits are shown below. A program can override the per-object field count and live OBJECT count in its file header with **`@obj:maxFields`** and **`@obj:maxLive`** (positive integer or **`-1`** for no FlatL-level cap). The key-name byte limit remains fixed.
+
+| Limit | Default | Override |
+|-------|---------|----------|
+| Keys per object | 128 (`FLAT_OBJ_MAX_KEYS`) | `@obj:maxFields` |
+| Key name bytes | 127 (`FLAT_OBJ_KEY_MAX`) | — |
+| Live OBJECT slots | 256 (`FLAT_COLL_MAX_OBJECTS`) | `@obj:maxLive` |
+
+See [LANGUAGE_TYPES.md](../LANGUAGE_TYPES.md) §5 for all per-program pool limits and their scope. Some native APIs may retain additional fixed-size limits even when the core OBJECT pool limit is raised.
 
 See [LANGUAGE_TYPES.md](../LANGUAGE_TYPES.md) §5 for **`bindCount`** and **`free(var)`**.
 

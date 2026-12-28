@@ -136,19 +136,31 @@ Allocates pool copy. Replaced by natives (e.g. `file.read`) later — not for pr
 |----------|-------|---------|
 | `FLAT_INLINE_STR_MAX` | 127 | Max INLINE string bytes |
 | `FLAT_MAX_VARS` | 32768 | Max **distinct bind names** per one VCX context (`var_slots` / `create` / `createAuto` ceiling) |
-| `FLAT_POOL_MAX_SLOTS` | 4096 | Max live STRING REF slots (owned + views) |
+| `FLAT_POOL_MAX_SLOTS` | 4096 | Default max live STRING REF slots (owned + views) |
 | `FLAT_POOL_MAX_CHUNK` | 16 MiB | Max single allocation |
-| `FLAT_POOL_MAX_TOTAL` | 64 MiB | Max sum of owned bytes |
+| `FLAT_POOL_MAX_TOTAL` | 64 MiB | Default max sum of owned bytes |
 | `FLAT_VAR_NAME_MAX` | 63 | Identifier length |
-| `FLAT_COLL_MAX_LISTS` | 2048 | Max LIST values in pool |
-| `FLAT_COLL_MAX_OBJECTS` | 256 | Max OBJECT values in pool |
-| `FLAT_LIST_MAX_ELEMS` | 1024 | Max elements per LIST |
-| `FLAT_OBJ_MAX_KEYS` | 128 | Max keys per OBJECT |
+| `FLAT_COLL_MAX_LISTS` | 2048 | Default max live LIST values in pool |
+| `FLAT_COLL_MAX_OBJECTS` | 256 | Default max live OBJECT values in pool |
+| `FLAT_LIST_MAX_ELEMS` | 1024 | Default max elements per LIST |
+| `FLAT_OBJ_MAX_KEYS` | 128 | Default max keys per OBJECT |
 | `FLAT_OBJ_KEY_MAX` | 127 | Max key string bytes |
 
 Overflow → **PANIC** with a stable reason (`pool.full`, `list.full`, `list.elems`, `object.full`, `assign.alloc`, …). Prefix the line with **`?`** / **`~`** for silent skip or `#or` (same as other natives).
 
-**Per-program overrides** (file header, before `#block`): `@list:maxElements`, `@list:maxLive`, `@obj:maxFields`, `@obj:maxLive`, `@string:maxInline`, `@string:poolSlots`, `@string:poolTotalBytes` — value = positive integer or **`-1`** (uncapped at FlatL layer). See [SPECIFICATION.md](./SPECIFICATION.md) §1.1. `@string:maxInline` cannot exceed **`FLAT_INLINE_STR_MAX`** (127-byte inline storage).
+**Per-program overrides** (file header, before `#block`):
+
+| Directive | Controls | Default |
+|-----------|----------|---------|
+| `@list:maxElements` | Elements per LIST | 1024 |
+| `@list:maxLive` | Live LIST values per VM run | 2048 |
+| `@obj:maxFields` | Fields per OBJECT | 128 |
+| `@obj:maxLive` | Live OBJECT values per VM run | 256 |
+| `@string:maxInline` | Maximum bytes stored INLINE | 127 |
+| `@string:poolSlots` | Live STRING REF slots | 4096 |
+| `@string:poolTotalBytes` | Total owned STRING bytes | 64 MiB |
+
+Each directive accepts a positive integer or **`-1`** (no FlatL-level cap; host memory and allocator limits still apply). Directives are serialized in the FB7 **PLMT** section. `@string:maxInline` cannot exceed **`FLAT_INLINE_STR_MAX`** (127-byte inline storage). These settings change core pool limits; individual native APIs with fixed-size temporary buffers or external format limits may impose lower independent ceilings. See [SPECIFICATION.md](./SPECIFICATION.md) §1.1.
 
 **VCX vs pools:** each context has its own name table (capacity `vars_max`); STRING REF, LIST, and OBJECT limits above are **per VM run** (shared by all contexts). See [natives/vcx.md](./natives/vcx.md) § *VCX capacity vs value payload* and [natives/mem.md](./natives/mem.md) § *Names vs payload*.
 
@@ -213,7 +225,7 @@ LIST and OBJECT slots in the VM collection pool use **reference counting** (**`b
 
 **AM-NUM storage:** `VAL_NUMBER` carries `num_class` (`whole` / `decimal`) and `num_stor`. Whole values use exact signed or unsigned integer storage (`u8`…`u64`, `s8`…`s64`); decimal values use `f32` or `f64` storage. An explicit literal suffix such as `0.1:f32` rounds to IEEE-754 `float`; assigning an existing `f64` value to an `f32` slot remains loss-checked.
 
-**String alias:** `t` without a number is **`t127`** (same cap as `FLAT_INLINE_STR_MAX` for quoted literals).
+**String aliases:** `t` without a number is **`t127`** (maximum 127 UTF-8 bytes). **`s`** is the unbounded STRING type: it accepts any STRING representation (INLINE or REF) and does not impose an additional type-level byte ceiling; the active string-pool limits and allocation limits still apply. `@string:maxInline` affects INLINE eligibility, not the maximum length of a REF STRING.
 
 **List slots vs paths:** in `name:<stock>[4] = …`, the **`[4]`** is part of the **type** (capacity), not `name[4]` path syntax. Real paths use `.` or `[` **after** the type, e.g. `row.stocks[0]`, `xs[0] = s` when `xs` is already `:<stock>[N]`.
 

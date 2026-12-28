@@ -31,7 +31,14 @@ static int parse_limit_value(const char *p, int32_t *out, char *err, size_t err_
         return -1;
     }
     v = strtol(p, &end, 10);
-    if (end == p || (end && *end != '\0' && !isspace((unsigned char)*end))) {
+    if (end == p) {
+        snprintf(err, err_size, "bad limit value");
+        return -1;
+    }
+    while (end && *end && isspace((unsigned char)*end)) {
+        end++;
+    }
+    if (end && *end != '\0') {
         snprintf(err, err_size, "bad limit value");
         return -1;
     }
