@@ -247,6 +247,10 @@ int flat_native_native_accepts_tags(uint16_t native_id) {
     case FLAT_NATIVE_BYTES_WRITE:
     case FLAT_NATIVE_MATH_CONV_UNIT:
         return 1;
+    case FLAT_NATIVE_LIST_SORT:
+    case FLAT_NATIVE_LIST_SORT_MULTI:
+    case FLAT_NATIVE_LIST_SORT_ROWS:
+        return 1;
     default:
         return 0;
     }
@@ -269,6 +273,17 @@ static int tag_policy_lossy(uint16_t native_id, const char tokens[][FLAT_TAG_TOK
         return 0;
     }
     if (n == 1 && strcmp(tokens[0], "lossy") == 0) {
+        return 0;
+    }
+    return -1;
+}
+
+static int tag_policy_sort_order(uint16_t native_id, const char tokens[][FLAT_TAG_TOKEN_LEN], int n) {
+    (void)native_id;
+    if (n == 0) {
+        return 0;
+    }
+    if (n == 1 && (strcmp(tokens[0], "asc") == 0 || strcmp(tokens[0], "desc") == 0)) {
         return 0;
     }
     return -1;
@@ -334,6 +349,10 @@ static int validate_tokens_for_native(uint16_t native_id, const char tokens[][FL
         return tag_policy_from_num(native_id, tokens, n);
     case FLAT_NATIVE_MATH_CONV_UNIT:
         return tag_policy_lossy(native_id, tokens, n);
+    case FLAT_NATIVE_LIST_SORT:
+    case FLAT_NATIVE_LIST_SORT_MULTI:
+    case FLAT_NATIVE_LIST_SORT_ROWS:
+        return tag_policy_sort_order(native_id, tokens, n);
     case FLAT_NATIVE_BYTES_READ:
     case FLAT_NATIVE_BYTES_WRITE:
         return tag_policy_bytes(tokens, n);

@@ -33,6 +33,9 @@ int flat_native_tag_resolve_trim(FlatNativeCtx *ctx, uint16_t native_id, int *tr
 /* math.conv_unit: optional tag `lossy` (skip round-trip precision check). */
 int flat_native_tag_resolve_lossy(FlatNativeCtx *ctx, uint16_t native_id, int *lossy_out);
 
+/* list.sort / sort_multi / sort_rows: optional `asc` (default) or `desc`. */
+int flat_native_tag_resolve_sort_order(FlatNativeCtx *ctx, uint16_t native_id, int *desc_out);
+
 int flat_native_native_accepts_tags(uint16_t native_id);
 
 int flat_native_tag_validate_program(const FgirProgram *prog, char *err, size_t err_sz);

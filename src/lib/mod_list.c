@@ -1,14 +1,18 @@
 #include "flat_list_shape.h"
 #include "flat_number.h"
 #include "flat_native_mod.h"
+#include "flat_native_tag.h"
 #include "flat_native_util.h"
 #include "flat_runtime_limits.h"
 #include "flat_value.h"
 
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#define FLAT_LIST_SORT_MULTI_MAX 64
 
 static int list_fail(FlatNativeCtx *ctx, const char *why) {
     if (ctx && ctx->io_status) {
@@ -1012,4 +1016,467 @@ int flat_native_list_is_vector(FlatNativeCtx *ctx) {
         return -1;
     }
     return flat_value_set_bool(ctx->out, flat_list_shape_info_is_vector(&info) ? 1 : 0);
+}
+
+typedef struct {
+    FlatNativeCtx *ctx;
+    uint32_t list_id;
+    int desc;
+    int incompatible;
+} ListSortCtx;
+
+static int list_sort_kind_order(const FlatValue *v) {
+    if (!v) {
+        return -1;
+    }
+    switch (v->tag) {
+    case VAL_NULL:
+        return 0;
+    case VAL_BOOL:
+        return 1;
+    case VAL_NUMBER:
+        return 2;
+    case VAL_STR_INLINE:
+    case VAL_STR_REF:
+        return 3;
+    default:
+        return -1;
+    }
+}
+
+static int list_sort_cmp_values(FlatNativeCtx *ctx, const FlatValue *a, const FlatValue *b) {
+    int ka;
+    int kb;
+    char panic[32];
+    char sa[FLAT_INLINE_STR_MAX + 1];
+    char sb[FLAT_INLINE_STR_MAX + 1];
+
+    ka = list_sort_kind_order(a);
+    kb = list_sort_kind_order(b);
+    if (ka < 0 || kb < 0) {
+        return -2;
+    }
+    if (ka != kb) {
+        return -2;
+    }
+    switch (a->tag) {
+    case VAL_NULL:
+        return 0;
+    case VAL_BOOL:
+        return (int)a->u.boolean - (int)b->u.boolean;
+    case VAL_NUMBER:
+        if (flat_number_has_nan(a) || flat_number_has_nan(b)) {
+            return -2;
+        }
+        if (flat_number_compare_rel(a, b, 3, panic, sizeof panic)) {
+            return 1;
+        }
+        if (flat_number_compare_rel(a, b, 4, panic, sizeof panic)) {
+            return -1;
+        }
+        return 0;
+    case VAL_STR_INLINE:
+    case VAL_STR_REF:
+        if (flat_value_get_cstr(a, ctx->pool, sa, sizeof sa) != 0 ||
+            flat_value_get_cstr(b, ctx->pool, sb, sizeof sb) != 0) {
+            return -2;
+        }
+        if (strcmp(sa, sb) < 0) {
+            return -1;
+        }
+        if (strcmp(sa, sb) > 0) {
+            return 1;
+        }
+        return 0;
+    default:
+        return -2;
+    }
+}
+
+static int list_sort_cmp_indices(int ia, int ib, void *arg) {
+    ListSortCtx *sc = (ListSortCtx *)arg;
+    FlatValue va;
+    FlatValue vb;
+    int c;
+
+    if (!sc || sc->incompatible) {
+        return 0;
+    }
+    if (flat_list_get(sc->ctx->coll, sc->list_id, ia, &va) != 0 ||
+        flat_list_get(sc->ctx->coll, sc->list_id, ib, &vb) != 0) {
+        sc->incompatible = 1;
+        return 0;
+    }
+    c = list_sort_cmp_values(sc->ctx, &va, &vb);
+    if (c == -2) {
+        sc->incompatible = 1;
+        return 0;
+    }
+    if (sc->desc) {
+        c = -c;
+    }
+    if (c != 0) {
+        return c;
+    }
+    return ia - ib;
+}
+
+static void list_sort_indices_stable(int *idx, int n, int (*cmp)(int, int, void *), void *arg) {
+    int i;
+    int j;
+
+    if (n <= 1) {
+        return;
+    }
+    for (i = 1; i < n; i++) {
+        int key = idx[i];
+        j = i - 1;
+        while (j >= 0 && cmp(idx[j], key, arg) > 0) {
+            idx[j + 1] = idx[j];
+            j--;
+        }
+        idx[j + 1] = key;
+    }
+}
+
+static int list_build_permutation(FlatNativeCtx *ctx, uint32_t list_id, const int *idx, int n,
+                                  uint32_t *out_id) {
+    FlatValue items[FLAT_LIST_MAX_ELEMS];
+    int i;
+
+    if (n < 0 || n > FLAT_LIST_MAX_ELEMS) {
+        return -1;
+    }
+    for (i = 0; i < n; i++) {
+        if (flat_list_get(ctx->coll, list_id, idx[i], &items[i]) != 0) {
+            return -1;
+        }
+    }
+    return flat_list_build(ctx->coll, ctx->pool, items, n, out_id);
+}
+
+static int list_sort_prepare_indices(FlatNativeCtx *ctx, uint32_t list_id, int desc,
+                                      uint32_t native_id, int *idx, int *out_n) {
+    ListSortCtx sc;
+    int len;
+    int i;
+
+    if (!ctx || !idx || !out_n) {
+        return -1;
+    }
+    if (flat_list_len(ctx->coll, list_id, &len) != 0) {
+        return -1;
+    }
+    if (len > FLAT_LIST_MAX_ELEMS) {
+        return -1;
+    }
+  *out_n = len;
+    for (i = 0; i < len; i++) {
+        idx[i] = i;
+    }
+    memset(&sc, 0, sizeof sc);
+    sc.ctx = ctx;
+    sc.list_id = list_id;
+    sc.desc = desc ? 1 : 0;
+    list_sort_indices_stable(idx, len, list_sort_cmp_indices, &sc);
+    if (sc.incompatible) {
+        snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "list.sort.incompatible");
+        return -1;
+    }
+    (void)native_id;
+    return 0;
+}
+
+static int list_sort_resolve_desc(FlatNativeCtx *ctx, uint16_t native_id, int *desc_out) {
+    if (desc_out) {
+        *desc_out = 0;
+    }
+    if (flat_native_tag_resolve_sort_order(ctx, native_id, desc_out) != 0) {
+        *ctx->io_status = FLAT_IO_ERR;
+        return -1;
+    }
+    return 0;
+}
+
+int flat_native_list_sort(FlatNativeCtx *ctx) {
+    FlatValue list_v;
+    int idx[FLAT_LIST_MAX_ELEMS];
+    int n;
+    int desc = 0;
+    uint32_t out_id;
+    int rc = -1;
+
+    if (!ctx || !ctx->out || !ctx->io_status || !ctx->coll) {
+        return list_fail(ctx, "list.sort");
+    }
+    ctx->panic_detail[0] = '\0';
+    *ctx->io_status = FLAT_IO_OK;
+    if (list_sort_resolve_desc(ctx, FLAT_NATIVE_LIST_SORT, &desc) != 0) {
+        return -1;
+    }
+    memset(&list_v, 0, sizeof list_v);
+    if (!ctx->inner || ctx->inner[0] == '\0') {
+        return list_fail(ctx, "list.sort.args");
+    }
+    if (flat_native_parse_expr(ctx, ctx->inner, &list_v) != 0 || list_v.tag != VAL_LIST) {
+        return list_fail(ctx, "list.sort.type");
+    }
+    if (list_sort_prepare_indices(ctx, list_v.u.coll_id, desc, FLAT_NATIVE_LIST_SORT, idx, &n) !=
+        0) {
+        *ctx->io_status = FLAT_IO_ERR;
+        goto out;
+    }
+    if (list_build_permutation(ctx, list_v.u.coll_id, idx, n, &out_id) != 0) {
+        list_cow_fail(ctx, list_v.u.coll_id, "sort");
+        goto out;
+    }
+    if (flat_value_set_list(ctx->out, out_id) != 0) {
+        list_fail(ctx, "list.sort");
+        goto out;
+    }
+    rc = 0;
+out:
+    flat_native_parse_rhs_release(ctx, &list_v);
+    return rc;
+}
+
+int flat_native_list_sort_multi(FlatNativeCtx *ctx) {
+    char inner_buf[4096];
+    char *parts[FLAT_LIST_SORT_MULTI_MAX];
+    FlatValue lists[FLAT_LIST_SORT_MULTI_MAX];
+    uint32_t list_ids[FLAT_LIST_SORT_MULTI_MAX];
+    int count;
+    int len;
+    int len0;
+    int desc = 0;
+    int idx[FLAT_LIST_MAX_ELEMS];
+    int n;
+    int i;
+    FlatValue outer[FLAT_LIST_SORT_MULTI_MAX];
+    uint32_t outer_id;
+    int rc = -1;
+
+    if (!ctx || !ctx->out || !ctx->io_status || !ctx->coll) {
+        return list_fail(ctx, "list.sort_multi");
+    }
+    ctx->panic_detail[0] = '\0';
+    *ctx->io_status = FLAT_IO_OK;
+    if (list_sort_resolve_desc(ctx, FLAT_NATIVE_LIST_SORT_MULTI, &desc) != 0) {
+        return -1;
+    }
+    memset(lists, 0, sizeof lists);
+    if (!ctx->inner || ctx->inner[0] == '\0') {
+        return list_fail(ctx, "list.sort_multi.args");
+    }
+    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    if (split_variadic_args(inner_buf, parts, FLAT_LIST_SORT_MULTI_MAX, &count) != 0) {
+        return list_fail(ctx, "list.sort_multi.args");
+    }
+    if (count < 2) {
+        return list_fail(ctx, "list.sort_multi.args");
+    }
+    for (i = 0; i < count; i++) {
+        if (flat_native_parse_rhs(ctx, parts[i], &lists[i]) != 0) {
+            int j;
+            for (j = 0; j < i; j++) {
+                flat_native_parse_rhs_release(ctx, &lists[j]);
+            }
+            return list_fail(ctx, "list.sort_multi.type");
+        }
+        if (lists[i].tag != VAL_LIST) {
+            int j;
+            for (j = 0; j <= i; j++) {
+                flat_native_parse_rhs_release(ctx, &lists[j]);
+            }
+            return list_fail(ctx, "list.sort_multi.type");
+        }
+        list_ids[i] = lists[i].u.coll_id;
+    }
+    if (flat_list_len(ctx->coll, list_ids[0], &len0) != 0) {
+        goto release_lists;
+    }
+    for (i = 1; i < count; i++) {
+        if (flat_list_len(ctx->coll, list_ids[i], &len) != 0 || len != len0) {
+            int j;
+            for (j = 0; j < count; j++) {
+                flat_native_parse_rhs_release(ctx, &lists[j]);
+            }
+            return list_fail(ctx, "list.sort_multi.len");
+        }
+    }
+    if (list_sort_prepare_indices(ctx, list_ids[0], desc, FLAT_NATIVE_LIST_SORT_MULTI, idx, &n) !=
+        0) {
+        *ctx->io_status = FLAT_IO_ERR;
+        goto release_lists;
+    }
+    for (i = 0; i < count; i++) {
+        uint32_t col_id;
+        if (list_build_permutation(ctx, list_ids[i], idx, n, &col_id) != 0) {
+            list_cow_fail(ctx, list_ids[i], "sort_multi");
+            goto release_lists;
+        }
+        if (flat_value_set_list(&outer[i], col_id) != 0) {
+            list_fail(ctx, "list.sort_multi");
+            goto release_lists;
+        }
+    }
+    if (flat_list_build(ctx->coll, ctx->pool, outer, count, &outer_id) != 0) {
+        list_cow_fail(ctx, list_ids[0], "sort_multi");
+        goto release_lists;
+    }
+    rc = flat_value_set_list(ctx->out, outer_id);
+release_lists:
+    for (i = 0; i < count; i++) {
+        flat_native_parse_rhs_release(ctx, &lists[i]);
+    }
+    return rc;
+}
+
+static int sort_rows_field_key(FlatNativeCtx *ctx, const char *expr, char *key, size_t key_sz) {
+    FlatValue fv;
+    const char *p;
+
+    if (!expr || !key || key_sz == 0) {
+        return -1;
+    }
+    if (flat_native_parse_expr(ctx, expr, &fv) != 0) {
+        return -1;
+    }
+    if (fv.tag != VAL_STR_INLINE && fv.tag != VAL_STR_REF) {
+        return -1;
+    }
+    if (flat_value_get_cstr(&fv, ctx->pool, key, key_sz) != 0) {
+        return -1;
+    }
+    if (key[0] == '\0' || strchr(key, '.') != NULL) {
+        return -1;
+    }
+    for (p = key; *p; p++) {
+        if (!(isalnum((unsigned char)*p) || *p == '_')) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+typedef struct {
+    FlatNativeCtx *ctx;
+    uint32_t list_id;
+    const char *field;
+    int desc;
+    int incompatible;
+} ListSortRowsCtx;
+
+static int list_sort_rows_cmp_indices(int ia, int ib, void *arg) {
+    ListSortRowsCtx *sc = (ListSortRowsCtx *)arg;
+    FlatValue row_a;
+    FlatValue row_b;
+    FlatValue ka;
+    FlatValue kb;
+    int c;
+
+    if (!sc || sc->incompatible) {
+        return 0;
+    }
+    if (flat_list_get(sc->ctx->coll, sc->list_id, ia, &row_a) != 0 ||
+        flat_list_get(sc->ctx->coll, sc->list_id, ib, &row_b) != 0) {
+        sc->incompatible = 1;
+        return 0;
+    }
+    if (row_a.tag != VAL_OBJECT || row_b.tag != VAL_OBJECT) {
+        snprintf(sc->ctx->panic_detail, sizeof sc->ctx->panic_detail, "list.sort_rows.type");
+        sc->incompatible = 1;
+        return 0;
+    }
+    if (flat_obj_get(sc->ctx->coll, row_a.u.coll_id, sc->field, &ka) != 0 ||
+        flat_obj_get(sc->ctx->coll, row_b.u.coll_id, sc->field, &kb) != 0) {
+        snprintf(sc->ctx->panic_detail, sizeof sc->ctx->panic_detail, "list.sort_rows.field");
+        sc->incompatible = 1;
+        return 0;
+    }
+    c = list_sort_cmp_values(sc->ctx, &ka, &kb);
+    if (c == -2) {
+        snprintf(sc->ctx->panic_detail, sizeof sc->ctx->panic_detail, "list.sort.incompatible");
+        sc->incompatible = 1;
+        return 0;
+    }
+    if (sc->desc) {
+        c = -c;
+    }
+    if (c != 0) {
+        return c;
+    }
+    return ia - ib;
+}
+
+int flat_native_list_sort_rows(FlatNativeCtx *ctx) {
+    char inner_buf[1024];
+    char *rows_s;
+    char *field_s;
+    char field_key[FLAT_OBJ_KEY_MAX + 1];
+    FlatValue rows_v;
+    int desc = 0;
+    ListSortRowsCtx sc;
+    int idx[FLAT_LIST_MAX_ELEMS];
+    int n;
+    uint32_t out_id;
+    int rc = -1;
+
+    if (!ctx || !ctx->out || !ctx->io_status || !ctx->coll) {
+        return list_fail(ctx, "list.sort_rows");
+    }
+    ctx->panic_detail[0] = '\0';
+    *ctx->io_status = FLAT_IO_OK;
+    if (list_sort_resolve_desc(ctx, FLAT_NATIVE_LIST_SORT_ROWS, &desc) != 0) {
+        return -1;
+    }
+    memset(&rows_v, 0, sizeof rows_v);
+    if (!ctx->inner || ctx->inner[0] == '\0') {
+        return list_fail(ctx, "list.sort_rows.args");
+    }
+    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    if (split_two_args(inner_buf, &rows_s, &field_s) != 0) {
+        return list_fail(ctx, "list.sort_rows.args");
+    }
+    if (parse_list_arg(ctx, rows_s, &rows_v) != 0) {
+        return list_fail(ctx, "list.sort_rows.type");
+    }
+    if (sort_rows_field_key(ctx, field_s, field_key, sizeof field_key) != 0) {
+        return list_fail(ctx, "list.sort_rows.field");
+    }
+    memset(&sc, 0, sizeof sc);
+    sc.ctx = ctx;
+    sc.list_id = rows_v.u.coll_id;
+    sc.field = field_key;
+    sc.desc = desc ? 1 : 0;
+    if (flat_list_len(ctx->coll, rows_v.u.coll_id, &n) != 0) {
+        goto out;
+    }
+    if (n > FLAT_LIST_MAX_ELEMS) {
+        list_fail(ctx, "list.elems");
+        goto out;
+    }
+    {
+        int i;
+        for (i = 0; i < n; i++) {
+            idx[i] = i;
+        }
+    }
+    list_sort_indices_stable(idx, n, list_sort_rows_cmp_indices, &sc);
+    if (sc.incompatible) {
+        *ctx->io_status = FLAT_IO_ERR;
+        goto out;
+    }
+    if (list_build_permutation(ctx, rows_v.u.coll_id, idx, n, &out_id) != 0) {
+        list_cow_fail(ctx, rows_v.u.coll_id, "sort_rows");
+        goto out;
+    }
+    if (flat_value_set_list(ctx->out, out_id) != 0) {
+        list_fail(ctx, "list.sort_rows");
+        goto out;
+    }
+    rc = 0;
+out:
+    flat_native_parse_rhs_release(ctx, &rows_v);
+    return rc;
 }

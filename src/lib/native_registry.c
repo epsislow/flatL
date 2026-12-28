@@ -711,6 +711,9 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("uibash", "resetStyle", "uibash.resetStyle(termId) -> BOOL"),
     META_SIG("uibash", "setColors", "uibash.setColors(termId, foreground, background) -> BOOL"),
     META_SIG("math", "conv_unit", "math.conv_unit(v, from, to)"),
+    META_SIG("list", "sort", "list.sort(list ; asc|desc?)"),
+    META_SIG("list", "sort_multi", "list.sort_multi(col1, col2, ... ; asc|desc?)"),
+    META_SIG("list", "sort_rows", "list.sort_rows(rows, field ; asc|desc?)"),
 };
 
 int flat_native_is_core_module(const char *mod) {

@@ -675,6 +675,9 @@ static int load_module_plugin_static(const char *mod, char *err, size_t err_size
         flat_native_plugin_register(FLAT_NATIVE_LIST_IS_MATRIX, flat_native_list_is_matrix);
         flat_native_plugin_register(FLAT_NATIVE_LIST_IS_VECTOR, flat_native_list_is_vector);
         flat_native_plugin_register(FLAT_NATIVE_LIST_VALUES_TO, flat_native_list_values_to);
+        flat_native_plugin_register(FLAT_NATIVE_LIST_SORT, flat_native_list_sort);
+        flat_native_plugin_register(FLAT_NATIVE_LIST_SORT_MULTI, flat_native_list_sort_multi);
+        flat_native_plugin_register(FLAT_NATIVE_LIST_SORT_ROWS, flat_native_list_sort_rows);
         g_loaded_list = 1;
         return 0;
     }

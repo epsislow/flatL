@@ -230,6 +230,9 @@ int flat_native_list_rank(FlatNativeCtx *ctx);
 int flat_native_list_is_matrix(FlatNativeCtx *ctx);
 int flat_native_list_is_vector(FlatNativeCtx *ctx);
 int flat_native_list_values_to(FlatNativeCtx *ctx);
+int flat_native_list_sort(FlatNativeCtx *ctx);
+int flat_native_list_sort_multi(FlatNativeCtx *ctx);
+int flat_native_list_sort_rows(FlatNativeCtx *ctx);
 
 int flat_native_obj_empty(FlatNativeCtx *ctx);
 int flat_native_obj_get(FlatNativeCtx *ctx);

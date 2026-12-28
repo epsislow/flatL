@@ -215,6 +215,28 @@ static int tag_policy_lossy(uint16_t native_id, const char tokens[][FLAT_TAG_TOK
     return -1;
 }
 
+static int tag_policy_sort_order(uint16_t native_id, const char tokens[][FLAT_TAG_TOKEN_LEN], int n) {
+    (void)native_id;
+    if (n == 0) {
+        return 0;
+    }
+    if (n == 1 && (strcmp(tokens[0], "asc") == 0 || strcmp(tokens[0], "desc") == 0)) {
+        return 0;
+    }
+    return -1;
+}
+
+static int native_id_is_list_sort(uint16_t native_id) {
+    switch ((FlatNativeId)native_id) {
+    case FLAT_NATIVE_LIST_SORT:
+    case FLAT_NATIVE_LIST_SORT_MULTI:
+    case FLAT_NATIVE_LIST_SORT_ROWS:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
 static int tag_policy_bytes(const char tokens[][FLAT_TAG_TOKEN_LEN], int n) {
     int i, type_n = 0, endian_n = 0;
     FlatSlotType type;
@@ -250,6 +272,10 @@ static int validate_tokens_for_native(uint16_t native_id, const char tokens[][FL
         return tag_policy_from_num(native_id, tokens, n);
     case FLAT_NATIVE_MATH_CONV_UNIT:
         return tag_policy_lossy(native_id, tokens, n);
+    case FLAT_NATIVE_LIST_SORT:
+    case FLAT_NATIVE_LIST_SORT_MULTI:
+    case FLAT_NATIVE_LIST_SORT_ROWS:
+        return tag_policy_sort_order(native_id, tokens, n);
     case FLAT_NATIVE_LIST_VALUES_TO:
         return tag_policy_values_to(tokens, n);
     case FLAT_NATIVE_BYTES_READ:
@@ -451,6 +477,40 @@ int flat_native_tag_resolve_trim(FlatNativeCtx *ctx, uint16_t native_id, int *tr
         if (trim_out) {
             *trim_out = 1;
         }
+    }
+    return 0;
+}
+
+int flat_native_tag_resolve_sort_order(FlatNativeCtx *ctx, uint16_t native_id, int *desc_out) {
+    char spec[256];
+    char tokens[FLAT_TAG_MAX_TOKENS][FLAT_TAG_TOKEN_LEN];
+    int ntok;
+
+    if (desc_out) {
+        *desc_out = 0;
+    }
+    if (!ctx || !native_id_is_list_sort(native_id)) {
+        return 0;
+    }
+    if (!ctx->tag_expr || ctx->tag_expr[0] == '\0') {
+        return 0;
+    }
+    if (eval_tag_string(ctx, ctx->tag_expr, spec, sizeof spec) != 0) {
+        return -1;
+    }
+    if (tokenize_sort(tokens, &ntok, spec) != 0) {
+        snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s", "type.tag.not_accepted");
+        return -1;
+    }
+    if (ntok == 0) {
+        return 0;
+    }
+    if (validate_tokens_for_native(native_id, tokens, ntok) != 0) {
+        snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s", "type.tag.not_accepted");
+        return -1;
+    }
+    if (strcmp(tokens[0], "desc") == 0 && desc_out) {
+        *desc_out = 1;
     }
     return 0;
 }

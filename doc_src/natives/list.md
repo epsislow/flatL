@@ -154,6 +154,9 @@ Common suffixes: **`.args`** (arity/type of non-list args), **`.type`** (operand
 | `is_matrix(list)` | BOOL | rect + rank 2 + numeric omogen |
 | `is_vector(list)` | BOOL | rect + rank 1 + numeric omogen |
 | `values_to(list ; "type all\\any")` | LIST | Requires a tag with a target type (`u8`…`f64`, `b`, `tN`/`t255`) and mode `all` or `any`. Converts leaves in a LIST tree (rank ≤4) while preserving its nested structure through copy-on-write. **`all`:** the first unconvertible leaf fails with `type.list.values_to.fail`. **`any`:** converts eligible leaves and preserves ineligible ones; zero successful conversions fails with `type.list.values_to.none`. A non-LIST operand fails with `type.list.values_to.not_list`. |
+| `sort(list ; asc\|desc?)` | LIST | Copy-on-write sort of one LIST. Default **`asc`**. Stable for equal keys. Comparable elements: **`null`**, **`bool`**, **`NUMBER`**, **`STRING`** (homogeneous tags only). Mixed or non-comparable types → **`list.sort.incompatible`**. NaN → **`list.sort.incompatible`**. |
+| `sort_multi(col1, col2, … ; asc\|desc?)` | LIST | At least **two** LIST columns, same length; sort key is always **`col1`**. Returns a LIST of LISTs in argument order (`cols[0]` = sorted key column, `cols[1]`… realigned). Length mismatch → **`list.sort_multi.len`**. |
+| `sort_rows(rows, field ; asc\|desc?)` | LIST | **`rows`**: LIST of OBJECT. **`field`**: root field name only (simple identifier / string literal, no path). Missing field → **`list.sort_rows.field`**. Non-OBJECT row → **`list.sort_rows.type`**. Sort key rules as **`sort`**. |
 
 Shape metadata: a typed assignment or typed list literal may stamp the `list_id`; otherwise the runtime walks the nested list and memoizes the result by list ID. A copy-on-write mutator (`push`, etc.) creates a new list ID without the old stamp, so the new list is walked when a shape query first needs its dimensions.
 
@@ -169,6 +172,25 @@ Elements may be any value type (not only numbers).
 L.values_to(G ; "f64 all") -> M    # STRING→AM-NUM pe toate frunzele
 L.values_to(row ; "f64 any") -> row # păstrează neconvertibile (ex. OBJECT)
 ```
+
+### `sort` / `sort_multi` / `sort_rows` (tag)
+
+Optional tag section: bare **`asc`** (default) or **`desc`**.
+
+```text
+use native list with L
+
+#main
+  L.sort([3, 1, 2]) -> xs
+  L.sort([3, 1, 2] ; desc) -> ys
+  L.sort_multi([30, 10], ['c', 'a'], [3, 1]) -> cols
+  L.get(cols, 1) -> names
+  rows = [{n: 'Bo', a: 20}, {n: 'Ana', a: 30}]
+  L.sort_rows(rows, 'a') -> sorted
+  OK
+```
+
+**`sort_multi`** returns one LIST; use **`L.get(cols, i)`** or path **`cols[i]`** for each column. There is no multi-bind on **`->`** in the language today.
 
 Debug: `FLAT_LIST_DEBUG=1` pe `flvm` → trace walk pe stderr (`[list] …`).
 
