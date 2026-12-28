@@ -300,8 +300,9 @@ static void values_to_pin_build_item(ValuesToState *st, const FlatValue *v) {
 }
 
 static int convert_list(ValuesToState *st, uint32_t list_id, int depth, uint32_t *out_id) {
-    FlatValue items[FLAT_LIST_MAX_ELEMS];
+    FlatValue *items = NULL;
     int len;
+    int limit;
     int i;
 
     if (!st || !out_id) {
@@ -314,11 +315,16 @@ static int convert_list(ValuesToState *st, uint32_t list_id, int depth, uint32_t
     if (flat_list_len(st->ctx->coll, list_id, &len) != 0) {
         return -1;
     }
-    if (len > FLAT_LIST_MAX_ELEMS) {
-        snprintf(st->ctx->panic_detail, sizeof st->ctx->panic_detail, "%s", "list.max");
+    limit = flat_coll_limit_list_elems(st->ctx->coll);
+    if (limit > 0 && len > limit) {
+        snprintf(st->ctx->panic_detail, sizeof st->ctx->panic_detail, "%s", "list.elems");
         return -1;
     }
-    memset(items, 0, sizeof items);
+    items = (FlatValue *)calloc((size_t)(len ? len : 1), sizeof *items);
+    if (!items) {
+        snprintf(st->ctx->panic_detail, sizeof st->ctx->panic_detail, "%s", "list.full");
+        return -1;
+    }
     list_debug("values_to depth=%d list_id=%u len=%d", depth, (unsigned)list_id, len);
     for (i = 0; i < len; i++) {
         FlatValue el;
@@ -332,9 +338,15 @@ static int convert_list(ValuesToState *st, uint32_t list_id, int depth, uint32_t
                 for (j = 0; j < i; j++) {
                     flat_value_release(st->ctx->coll, st->ctx->pool, &items[j]);
                 }
+                free(items);
                 return -1;
             }
             if (flat_value_set_list(&items[i], child_id) != 0) {
+                int j;
+                for (j = 0; j < i; j++) {
+                    flat_value_release(st->ctx->coll, st->ctx->pool, &items[j]);
+                }
+                free(items);
                 return -1;
             }
             flat_value_retain(st->ctx->coll, st->ctx->pool, &items[i]);
@@ -347,6 +359,7 @@ static int convert_list(ValuesToState *st, uint32_t list_id, int depth, uint32_t
                 for (j = 0; j < i; j++) {
                     flat_value_release(st->ctx->coll, st->ctx->pool, &items[j]);
                 }
+                free(items);
                 return -1;
             }
             if (rc > 0) {
@@ -360,11 +373,13 @@ static int convert_list(ValuesToState *st, uint32_t list_id, int depth, uint32_t
         for (j = 0; j < len; j++) {
             flat_value_release(st->ctx->coll, st->ctx->pool, &items[j]);
         }
+        free(items);
         return -1;
     }
     for (i = 0; i < len; i++) {
         flat_value_release(st->ctx->coll, st->ctx->pool, &items[i]);
     }
+    free(items);
     return 0;
 }
 

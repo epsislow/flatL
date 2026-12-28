@@ -1,0 +1,13 @@
+@list:maxElements -1
+@list:maxLive -1
+
+use native list with L
+
+#main
+  L.repeat(1100, "7") -> source
+  L.values_to(source ; "f64 all") -> converted
+  L.len(converted) -> n
+  io.outln(n)
+  L.get(converted, 1099) -> last
+  io.outln(last)
+  OK
