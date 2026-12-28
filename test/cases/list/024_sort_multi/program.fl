@@ -1,9 +1,7 @@
 use native list with L
 
 #main
-  keys = [30, 10]
-  names = ['c', 'a']
-  L.sort_multi(keys, names) -> cols
+  L.sort_multi([30, 10], ['c', 'a']) -> cols
   L.get(cols, 1) -> out_names
   L.get(out_names, 0) -> n0
   io.outln(n0)

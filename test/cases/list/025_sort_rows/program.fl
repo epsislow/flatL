@@ -2,8 +2,7 @@ use native list with L
 use native obj with O
 
 #main
-  rows = [{ n: 'Bo', a: 20 }, { n: 'Ana', a: 30 }]
-  L.sort_rows(rows, 'a' ; desc) -> sorted
+  L.sort_rows([{ n: 'Bo', a: 20 }, { n: 'Ana', a: 30 }], 'a' ; desc) -> sorted
   L.get(sorted, 0) -> row
   O.get(row, 'n') -> name
   io.outln(name)

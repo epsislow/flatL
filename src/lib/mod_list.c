@@ -121,16 +121,21 @@ static int split_three_args(char *inner, char **first, char **second, char **thi
 
 static int split_two_args(char *inner, char **left, char **right) {
     int depth = 0;
+    char quote = 0;
     char *p;
 
     for (p = inner; *p; p++) {
-        if (*p == '[' || *p == '(') {
+        if (!quote && (*p == '\'' || *p == '"')) {
+            quote = *p;
+        } else if (quote && *p == quote) {
+            quote = 0;
+        } else if (!quote && (*p == '[' || *p == '(' || *p == '{')) {
             depth++;
-        } else if (*p == ']' || *p == ')') {
+        } else if (!quote && (*p == ']' || *p == ')' || *p == '}')) {
             if (depth > 0) {
                 depth--;
             }
-        } else if (*p == ',' && depth == 0) {
+        } else if (!quote && depth == 0 && *p == ',') {
             *p = '\0';
             *left = flat_native_trim(inner);
             *right = flat_native_trim(p + 1);
@@ -143,6 +148,7 @@ static int split_two_args(char *inner, char **left, char **right) {
 static int split_variadic_args(char *inner, char *parts[], int max_parts, int *out_count) {
     int depth = 0;
     int n = 0;
+    char quote = 0;
     char *start;
     char *p;
 
@@ -156,13 +162,17 @@ static int split_variadic_args(char *inner, char *parts[], int max_parts, int *o
     }
     parts[n++] = start;
     for (p = start; *p; p++) {
-        if (*p == '[' || *p == '(') {
+        if (!quote && (*p == '\'' || *p == '"')) {
+            quote = *p;
+        } else if (quote && *p == quote) {
+            quote = 0;
+        } else if (!quote && (*p == '[' || *p == '(' || *p == '{')) {
             depth++;
-        } else if (*p == ']' || *p == ')') {
+        } else if (!quote && (*p == ']' || *p == ')' || *p == '}')) {
             if (depth > 0) {
                 depth--;
             }
-        } else if (*p == ',' && depth == 0) {
+        } else if (!quote && depth == 0 && *p == ',') {
             *p = '\0';
             start = flat_native_trim(p + 1);
             if (*start == '\0') {
@@ -172,7 +182,6 @@ static int split_variadic_args(char *inner, char *parts[], int max_parts, int *o
                 return -1;
             }
             parts[n++] = start;
-            p = start;
         }
     }
     *out_count = n;
@@ -1218,7 +1227,7 @@ int flat_native_list_sort(FlatNativeCtx *ctx) {
     if (!ctx->inner || ctx->inner[0] == '\0') {
         return list_fail(ctx, "list.sort.args");
     }
-    if (flat_native_parse_expr(ctx, ctx->inner, &list_v) != 0 || list_v.tag != VAL_LIST) {
+    if (parse_list_arg(ctx, ctx->inner, &list_v) != 0) {
         return list_fail(ctx, "list.sort.type");
     }
     if (list_sort_prepare_indices(ctx, list_v.u.coll_id, desc, FLAT_NATIVE_LIST_SORT, idx, &n) !=

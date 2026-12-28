@@ -1,9 +1,7 @@
 use native obj with O
 
 #main
-  headers = ['a', 'b', 'c']
-  values = [1, 'x', true]
-  O.from_kvs(headers, values) -> payload
+  O.from_kvs(['a', 'b', 'c'], [1, 'x', true]) -> payload
   O.get(payload, 'b') -> v
   io.outln(v)
   OK

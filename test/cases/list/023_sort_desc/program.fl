@@ -1,8 +1,7 @@
 use native list with L
 
 #main
-  xs = [1, 3, 2]
-  L.sort(xs ; desc) -> ys
+  L.sort([1, 3, 2] ; desc) -> ys
   L.get(ys, 0) -> head
   io.outln(head)
   OK

@@ -1,8 +1,7 @@
 use native list with L
 
 #main
-  xs = [3, 1, 2]
-  L.sort(xs) -> ys
+  L.sort([3, 1, 2]) -> ys
   L.get(ys, 0) -> a
   L.get(ys, 2) -> c
   io.outln(a)
