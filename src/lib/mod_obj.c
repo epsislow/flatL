@@ -120,22 +120,34 @@ static int is_simple_ident(const char *s) {
     return 1;
 }
 
-static int path_join_for_set2(char *out, size_t out_sz, const char *root,
-                            const FlatObjPathSegs *path) {
+static char *path_join_for_set2(const char *root, const FlatObjPathSegs *path) {
+    size_t root_len;
+    size_t total;
     size_t pos;
     int i;
+    char *out;
 
-    pos = (size_t)snprintf(out, out_sz, "%s", root);
+    if (!root || !path || path->n <= 0) return NULL;
+    root_len = strlen(root);
+    total = root_len;
     for (i = 0; i < path->n; i++) {
-        if (pos + 1 + strlen(path->keys[i]) >= out_sz) {
-            return -1;
-        }
-        out[pos++] = '.';
-        memcpy(out + pos, path->keys[i], strlen(path->keys[i]));
-        pos += strlen(path->keys[i]);
-        out[pos] = '\0';
+        size_t key_len = strlen(path->keys[i]);
+        if (total > SIZE_MAX - 2 || key_len > SIZE_MAX - total - 2) return NULL;
+        total += 1 + key_len;
     }
-    return path->n > 0 ? 0 : -1;
+    if (total == SIZE_MAX) return NULL;
+    out = (char *)malloc(total + 1);
+    if (!out) return NULL;
+    memcpy(out, root, root_len);
+    pos = root_len;
+    for (i = 0; i < path->n; i++) {
+        size_t key_len = strlen(path->keys[i]);
+        out[pos++] = '.';
+        memcpy(out + pos, path->keys[i], key_len);
+        pos += key_len;
+    }
+    out[pos] = '\0';
+    return out;
 }
 
 static int parse_path_arg(FlatNativeCtx *ctx, const char *expr, FlatObjPathSegs *path,
@@ -202,7 +214,7 @@ int flat_native_obj_empty(FlatNativeCtx *ctx) {
 }
 
 int flat_native_obj_get(FlatNativeCtx *ctx) {
-    char inner_buf[2048];
+    char *inner_buf = NULL;
     char *obj_e;
     char *key_e;
     FlatValue obj_v;
@@ -214,8 +226,11 @@ int flat_native_obj_get(FlatNativeCtx *ctx) {
     }
     memset(&obj_v, 0, sizeof obj_v);
     ctx->panic_detail[0] = '\0';
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    inner_buf = (char *)malloc(strlen(ctx->inner) + 1);
+    if (!inner_buf) return obj_fail(ctx, "obj.get.memory");
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
     if (split_two_args(inner_buf, &obj_e, &key_e) != 0) {
+        free(inner_buf);
         return obj_fail(ctx, "obj.get.args");
     }
     io_ok(ctx);
@@ -235,11 +250,12 @@ int flat_native_obj_get(FlatNativeCtx *ctx) {
     rc = 0;
 out:
     flat_native_parse_rhs_release(ctx, &obj_v);
+    free(inner_buf);
     return rc;
 }
 
 int flat_native_obj_set(FlatNativeCtx *ctx) {
-    char inner_buf[2048];
+    char *inner_buf = NULL;
     char *obj_e;
     char *key_e;
     char *val_e;
@@ -253,31 +269,38 @@ int flat_native_obj_set(FlatNativeCtx *ctx) {
         return obj_fail(ctx, "obj.set");
     }
     ctx->panic_detail[0] = '\0';
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    inner_buf = (char *)malloc(strlen(ctx->inner) + 1);
+    if (!inner_buf) return obj_fail(ctx, "obj.set.memory");
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
     if (split_three_args(inner_buf, &obj_e, &key_e, &val_e) != 0) {
+        free(inner_buf);
         return obj_fail(ctx, "obj.set.args");
     }
     io_ok(ctx);
     memset(&obj_v, 0, sizeof obj_v);
     if (parse_obj_arg(ctx, obj_e, &obj_v) != 0) {
         flat_native_parse_rhs_release(ctx, &obj_v);
+        free(inner_buf);
         return obj_fail(ctx, "obj.set.type");
     }
     if (parse_path_arg(ctx, key_e, &path, "set") != 0 ||
         flat_native_parse_expr(ctx, val_e, &val) != 0) {
         flat_native_parse_rhs_release(ctx, &obj_v);
         if (ctx->panic_detail[0] == '\0') {
+            free(inner_buf);
             return obj_fail(ctx, "obj.set.args");
         }
+        free(inner_buf);
         return io_err(ctx);
     }
     if (is_simple_ident(obj_e) && ctx->var_names && ctx->var_slot_types && ctx->var_has_slot_type) {
-        char full[512];
+        char *full;
         FlatValue new_root;
         FlatPathErr perr = FLAT_PATH_OK;
         FlatPathTypedCtx ptc;
 
-        if (path_join_for_set2(full, sizeof full, obj_e, &path) == 0) {
+        full = path_join_for_set2(obj_e, &path);
+        if (full) {
             memset(&ptc, 0, sizeof ptc);
             ptc.schemas = ctx->bc ? &ctx->bc->schemas : NULL;
             ptc.var_slot_types = ctx->var_slot_types;
@@ -289,11 +312,15 @@ int flat_native_obj_set(FlatNativeCtx *ctx) {
                                full, &val, &new_root, &perr, &ptc) == 0) {
                 *ctx->out = new_root;
                 flat_value_retain(ctx->coll, ctx->pool, ctx->out);
+                free(full);
                 flat_native_parse_rhs_release(ctx, &obj_v);
+                free(inner_buf);
                 return 0;
             }
+            free(full);
             if (ctx->panic_detail[0] != '\0') {
                 flat_native_parse_rhs_release(ctx, &obj_v);
+                free(inner_buf);
                 return io_err(ctx);
             }
         }
@@ -302,16 +329,19 @@ int flat_native_obj_set(FlatNativeCtx *ctx) {
     flat_native_parse_rhs_release(ctx, &obj_v);
     if (rc == -2) {
         flat_path_reason(FLAT_PATH_SET, "set", ctx->panic_detail, sizeof ctx->panic_detail);
+        free(inner_buf);
         return io_err(ctx);
     }
     if (rc != 0) {
+        free(inner_buf);
         return obj_fail(ctx, "obj.full");
     }
+    free(inner_buf);
     return flat_value_set_object(ctx->out, new_id);
 }
 
 int flat_native_obj_has(FlatNativeCtx *ctx) {
-    char inner_buf[2048];
+    char *inner_buf = NULL;
     char *obj_e;
     char *key_e;
     FlatValue obj_v;
@@ -322,25 +352,32 @@ int flat_native_obj_has(FlatNativeCtx *ctx) {
         return obj_fail(ctx, "obj.has");
     }
     ctx->panic_detail[0] = '\0';
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    inner_buf = (char *)malloc(strlen(ctx->inner) + 1);
+    if (!inner_buf) return obj_fail(ctx, "obj.has.memory");
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
     if (split_two_args(inner_buf, &obj_e, &key_e) != 0) {
+        free(inner_buf);
         return obj_fail(ctx, "obj.has.args");
     }
     io_ok(ctx);
     memset(&obj_v, 0, sizeof obj_v);
     if (parse_obj_arg(ctx, obj_e, &obj_v) != 0) {
         flat_native_parse_rhs_release(ctx, &obj_v);
+        free(inner_buf);
         return obj_fail(ctx, "obj.has.type");
     }
     if (parse_path_arg(ctx, key_e, &path, "has") != 0) {
         flat_native_parse_rhs_release(ctx, &obj_v);
+        free(inner_buf);
         return io_err(ctx);
     }
     if (flat_obj_has_path(ctx->coll, obj_v.u.coll_id, &path, &has) != 0) {
         flat_native_parse_rhs_release(ctx, &obj_v);
+        free(inner_buf);
         return obj_fail(ctx, "obj.has");
     }
     flat_native_parse_rhs_release(ctx, &obj_v);
+    free(inner_buf);
     return flat_value_set_bool(ctx->out, has ? 1 : 0);
 }
 
@@ -362,7 +399,7 @@ int flat_native_obj_len(FlatNativeCtx *ctx) {
 }
 
 int flat_native_obj_remove(FlatNativeCtx *ctx) {
-    char inner_buf[2048];
+    char *inner_buf = NULL;
     char *obj_e;
     char *key_e;
     FlatValue obj_v;
@@ -374,34 +411,42 @@ int flat_native_obj_remove(FlatNativeCtx *ctx) {
         return obj_fail(ctx, "obj.remove");
     }
     ctx->panic_detail[0] = '\0';
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    inner_buf = (char *)malloc(strlen(ctx->inner) + 1);
+    if (!inner_buf) return obj_fail(ctx, "obj.remove.memory");
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
     if (split_two_args(inner_buf, &obj_e, &key_e) != 0) {
+        free(inner_buf);
         return obj_fail(ctx, "obj.remove.args");
     }
     io_ok(ctx);
     memset(&obj_v, 0, sizeof obj_v);
     if (parse_obj_arg(ctx, obj_e, &obj_v) != 0) {
         flat_native_parse_rhs_release(ctx, &obj_v);
+        free(inner_buf);
         return obj_fail(ctx, "obj.remove.type");
     }
     if (parse_path_arg(ctx, key_e, &path, "remove") != 0) {
         flat_native_parse_rhs_release(ctx, &obj_v);
+        free(inner_buf);
         return io_err(ctx);
     }
     rc = flat_obj_remove_path_copy(ctx->coll, ctx->pool, obj_v.u.coll_id, &path, &new_id);
     flat_native_parse_rhs_release(ctx, &obj_v);
     if (rc == -2) {
         flat_path_reason(FLAT_PATH_TYPE, "remove", ctx->panic_detail, sizeof ctx->panic_detail);
+        free(inner_buf);
         return io_err(ctx);
     }
     if (rc != 0) {
+        free(inner_buf);
         return obj_fail(ctx, "obj.full");
     }
+    free(inner_buf);
     return flat_value_set_object(ctx->out, new_id);
 }
 
 int flat_native_obj_set2(FlatNativeCtx *ctx) {
-    char inner_buf[2048];
+    char *inner_buf = NULL;
     char *path_e;
     char *val_e;
     FlatValue val;
@@ -413,34 +458,36 @@ int flat_native_obj_set2(FlatNativeCtx *ctx) {
         return obj_fail(ctx, "obj.set2");
     }
     ctx->panic_detail[0] = '\0';
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    inner_buf = (char *)malloc(strlen(ctx->inner) + 1);
+    if (!inner_buf) return obj_fail(ctx, "obj.set2.memory");
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
     if (split_two_args(inner_buf, &path_e, &val_e) != 0) {
+        free(inner_buf);
         return obj_fail(ctx, "obj.set2.args");
     }
     io_ok(ctx);
     if (flat_native_parse_expr(ctx, val_e, &val) != 0) {
+        free(inner_buf);
         return obj_fail(ctx, "obj.set2.args");
     }
     {
         const char *rp = path_e;
-        char root_name[64];
         size_t rn = 0;
 
         while (*rp && isspace((unsigned char)*rp)) {
             rp++;
         }
-        while (rp[rn] && (isalnum((unsigned char)rp[rn]) || rp[rn] == '_') &&
-               rn + 1 < sizeof root_name) {
+        while (rp[rn] && (isalnum((unsigned char)rp[rn]) || rp[rn] == '_')) {
             rn++;
         }
         if (rn > 0) {
-            memcpy(root_name, rp, rn);
-            root_name[rn] = '\0';
             for (i = 0; i < ctx->var_count; i++) {
-                if (ctx->var_names && strcmp(ctx->var_names[i], root_name) == 0) {
+                if (ctx->var_names && strlen(ctx->var_names[i]) == rn &&
+                    memcmp(ctx->var_names[i], rp, rn) == 0) {
                     if (ctx->vars[i].tag != VAL_OBJECT) {
                         snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s",
                                  "obj.set2.root");
+                        free(inner_buf);
                         return io_err(ctx);
                     }
                     break;
@@ -464,11 +511,13 @@ int flat_native_obj_set2(FlatNativeCtx *ctx) {
             if (ctx->panic_detail[0] == '\0') {
                 flat_path_reason(err, "set2", ctx->panic_detail, sizeof ctx->panic_detail);
             }
+            free(inner_buf);
             return io_err(ctx);
         }
     }
     *ctx->out = new_root;
     flat_value_retain(ctx->coll, ctx->pool, ctx->out);
+    free(inner_buf);
     return 0;
 }
 
@@ -554,7 +603,7 @@ int flat_native_obj_values(FlatNativeCtx *ctx) {
 }
 
 int flat_native_obj_from_kvs(FlatNativeCtx *ctx) {
-    char inner_buf[4096];
+    char *inner_buf = NULL;
     char *keys_s;
     char *vals_s;
     FlatValue keys_v;
@@ -578,11 +627,15 @@ int flat_native_obj_from_kvs(FlatNativeCtx *ctx) {
     if (!ctx->inner || ctx->inner[0] == '\0') {
         return obj_fail(ctx, "obj.from_kvs.args");
     }
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    inner_buf = (char *)malloc(strlen(ctx->inner) + 1);
+    if (!inner_buf) return obj_fail(ctx, "obj.from_kvs.memory");
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
     if (split_two_args(inner_buf, &keys_s, &vals_s) != 0) {
+        free(inner_buf);
         return obj_fail(ctx, "obj.from_kvs.args");
     }
     if (parse_list_arg(ctx, keys_s, &keys_v) != 0 || parse_list_arg(ctx, vals_s, &vals_v) != 0) {
+        free(inner_buf);
         return obj_fail(ctx, "obj.from_kvs.type");
     }
     if (flat_list_len(ctx->coll, keys_v.u.coll_id, &n_keys) != 0 ||
@@ -643,5 +696,6 @@ out_release:
     free(vals_arr);
     flat_native_parse_rhs_release(ctx, &keys_v);
     flat_native_parse_rhs_release(ctx, &vals_v);
+    free(inner_buf);
     return rc;
 }
