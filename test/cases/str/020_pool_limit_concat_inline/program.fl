@@ -1,0 +1,7 @@
+@string:maxInline 4
+@string:poolSlots 1
+
+#main
+  str.concat('aa', 'aaa') -> a
+  x = 'xxxxx'
+  OK

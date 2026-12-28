@@ -5,6 +5,7 @@
 #include "flat_number.h"
 #include "flat_slot_type.h"
 #include "flat_value.h"
+#include "flat_runtime_limits.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -144,13 +145,16 @@ static int str_fail(FlatNativeCtx *ctx, const char *why) {
 
 static int emit_bytes(FlatNativeCtx *ctx, const void *data, size_t len) {
     uint32_t id;
+    int32_t max_inline;
+
     if (!ctx->out) {
         return -1;
     }
     if (len == 0) {
         return flat_value_set_str_inline(ctx->out, "", 0);
     }
-    if (len <= FLAT_INLINE_STR_MAX) {
+    max_inline = flat_pool_limit_inline_bytes(ctx->pool);
+    if ((size_t)len <= (size_t)max_inline) {
         return flat_value_set_str_inline(ctx->out, (const char *)data, len);
     }
     if (flat_pool_alloc_copy(ctx->pool, data, len, &id) != 0) {
