@@ -345,8 +345,7 @@ int flat_value_deep_copy_between(const FlatValue *src, FlatValue *dst,
         int count = 0;
         char (*keys)[FLAT_OBJ_KEY_MAX + 1] = NULL;
         FlatValue *values = NULL;
-        if (flat_obj_len(src_coll, src->u.coll_id, &count) != 0 || count < 0 ||
-            count > FLAT_OBJ_MAX_KEYS) return -1;
+        if (flat_obj_len(src_coll, src->u.coll_id, &count) != 0 || count < 0) return -1;
         if (count == 0) {
             if (flat_obj_empty(dst_coll, dst_pool, &id) != 0) return -1;
             return flat_value_set_object(dst, id);
@@ -486,9 +485,6 @@ int flat_vcx_deep_copy_value(const FlatValue *src, FlatValue *dst, FlatCollectio
                 return -1;
             }
             return flat_value_set_object(dst, new_obj);
-        }
-        if (olen > FLAT_OBJ_MAX_KEYS) {
-            return -1;
         }
         keys = malloc((size_t)olen * sizeof *keys);
         ovals = malloc((size_t)olen * sizeof *ovals);

@@ -289,15 +289,16 @@ static int parse_object_key(const char **p, char *key, size_t key_max) {
 static int parse_object_literal(const char **p, FlatValue *out, FlatStringPool *pool,
                                 FlatCollectionPool *coll, FlatValue *vars, int var_count,
                                 const char (*var_names)[64]) {
-    char keys[FLAT_OBJ_MAX_KEYS][FLAT_OBJ_KEY_MAX + 1];
-    FlatValue vals[FLAT_OBJ_MAX_KEYS];
+    char (*keys)[FLAT_OBJ_KEY_MAX + 1] = NULL;
+    FlatValue *vals = NULL;
     int count = 0;
+    int cap = 0;
+    int i;
     uint32_t id;
+    int rc = -1;
 
     *p = skip_ws(*p);
-    if (**p != '{') {
-        return -1;
-    }
+    if (**p != '{') return -1;
     (*p)++;
     for (;;) {
         *p = skip_ws(*p);
@@ -305,26 +306,27 @@ static int parse_object_literal(const char **p, FlatValue *out, FlatStringPool *
             (*p)++;
             break;
         }
-        if (count >= FLAT_OBJ_MAX_KEYS) {
-            return -1;
+        if (count == cap) {
+            int ncap = cap ? cap * 2 : 8;
+            char (*new_keys)[FLAT_OBJ_KEY_MAX + 1];
+            FlatValue *new_vals;
+            if (ncap < cap || (size_t)ncap > SIZE_MAX / sizeof *keys ||
+                (size_t)ncap > SIZE_MAX / sizeof *vals) goto done;
+            new_keys = realloc(keys, (size_t)ncap * sizeof *keys);
+            if (!new_keys) goto done;
+            keys = new_keys;
+            new_vals = realloc(vals, (size_t)ncap * sizeof *vals);
+            if (!new_vals) goto done;
+            vals = new_vals;
+            cap = ncap;
         }
-        if (parse_object_key(p, keys[count], sizeof keys[count]) != 0) {
-            return -1;
-        }
+        if (parse_object_key(p, keys[count], sizeof keys[count]) != 0) goto done;
         *p = skip_ws(*p);
-        if (**p != ':') {
-            return -1;
-        }
+        if (**p != ':') goto done;
         (*p)++;
-        if (flat_value_parse_at(p, &vals[count], pool, coll, vars, var_count, var_names) != 0) {
-            int j;
-            for (j = 0; j < count; j++) {
-                flat_value_release(coll, pool, &vals[j]);
-            }
-            return -1;
-        }
-        /* Later fields may allocate lists/objects via *_empty() which reaps
-         * bindCount==0 collections. Pin siblings until flat_obj_build binds. */
+        if (flat_value_parse_at(p, &vals[count], pool, coll, vars, var_count, var_names) != 0)
+            goto done;
+        /* Keep siblings alive while later fields are parsed and the object is built. */
         flat_value_retain(coll, pool, &vals[count]);
         count++;
         *p = skip_ws(*p);
@@ -336,25 +338,24 @@ static int parse_object_literal(const char **p, FlatValue *out, FlatStringPool *
             (*p)++;
             break;
         }
-        return -1;
+        goto done;
     }
-    if (!coll) {
-        return -1;
+    /* flat_obj_build() requires valid arrays even for an empty object. */
+    if (!keys) {
+        keys = malloc(sizeof *keys);
+        if (!keys) goto done;
     }
-    if (flat_obj_build(coll, pool, keys, vals, count, &id) != 0) {
-        int j;
-        for (j = 0; j < count; j++) {
-            flat_value_release(coll, pool, &vals[j]);
-        }
-        return -1;
+    if (!vals) {
+        vals = malloc(sizeof *vals);
+        if (!vals) goto done;
     }
-    {
-        int j;
-        for (j = 0; j < count; j++) {
-            flat_value_release(coll, pool, &vals[j]);
-        }
-    }
-    return flat_value_set_object(out, id);
+    if (!coll || flat_obj_build(coll, pool, keys, vals, count, &id) != 0) goto done;
+    rc = flat_value_set_object(out, id);
+done:
+    for (i = 0; i < count; i++) flat_value_release(coll, pool, &vals[i]);
+    free(keys);
+    free(vals);
+    return rc;
 }
 
 static int parse_quoted_string_at(const char **p, FlatValue *out, FlatStringPool *pool) {

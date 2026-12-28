@@ -538,10 +538,12 @@ done:
 }
 
 static int parse_json_object_at(JsonCtx *ctx, FlatValue *out, int depth) {
-    char keys[FLAT_OBJ_MAX_KEYS][FLAT_OBJ_KEY_MAX + 1];
-    FlatValue vals[FLAT_OBJ_MAX_KEYS];
+    char (*keys)[FLAT_OBJ_KEY_MAX + 1] = NULL;
+    FlatValue *vals = NULL;
     int count = 0;
+    int cap = 0;
     int i;
+    int rc = -1;
 
     if (depth > FLAT_JSON_MAX_DEPTH || *ctx->p != '{') return -1;
     ctx->p++;
@@ -557,17 +559,30 @@ static int parse_json_object_at(JsonCtx *ctx, FlatValue *out, int depth) {
         size_t klen;
 
         ctx->p = skip_ws(ctx->p);
-        if (parse_json_string_at(ctx, &keyval) != 0) goto fail;
-        if (keyval.tag != VAL_STR_INLINE && keyval.tag != VAL_STR_REF) goto fail;
-        if (flat_value_get_cstr(&keyval, ctx->pool, keybuf, sizeof keybuf) != 0) goto fail;
+        if (parse_json_string_at(ctx, &keyval) != 0) goto done;
+        if (keyval.tag != VAL_STR_INLINE && keyval.tag != VAL_STR_REF) goto done;
+        if (flat_value_get_cstr(&keyval, ctx->pool, keybuf, sizeof keybuf) != 0) goto done;
         klen = strlen(keybuf);
-        if (klen > FLAT_OBJ_KEY_MAX) goto fail;
+        if (klen > FLAT_OBJ_KEY_MAX) goto done;
         ctx->p = skip_ws(ctx->p);
-        if (*ctx->p != ':') goto fail;
+        if (*ctx->p != ':') goto done;
         ctx->p++;
         ctx->p = skip_ws(ctx->p);
-        if (count >= FLAT_OBJ_MAX_KEYS) goto fail;
-        if (parse_value_at(ctx, &vals[count], depth + 1) != 0) goto fail;
+        if (count == cap) {
+            int ncap = cap ? cap * 2 : 8;
+            char (*new_keys)[FLAT_OBJ_KEY_MAX + 1];
+            FlatValue *new_vals;
+            if (ncap < cap || (size_t)ncap > SIZE_MAX / sizeof *keys ||
+                (size_t)ncap > SIZE_MAX / sizeof *vals) goto done;
+            new_keys = realloc(keys, (size_t)ncap * sizeof *keys);
+            if (!new_keys) goto done;
+            keys = new_keys;
+            new_vals = realloc(vals, (size_t)ncap * sizeof *vals);
+            if (!new_vals) goto done;
+            vals = new_vals;
+            cap = ncap;
+        }
+        if (parse_value_at(ctx, &vals[count], depth + 1) != 0) goto done;
         /* Keep each child alive until the complete object has been assembled. */
         flat_value_retain(ctx->coll, ctx->pool, &vals[count]);
         memcpy(keys[count], keybuf, klen + 1);
@@ -576,25 +591,25 @@ static int parse_json_object_at(JsonCtx *ctx, FlatValue *out, int depth) {
         if (*ctx->p == ',') {
             ctx->p++;
             ctx->p = skip_ws(ctx->p);
-            if (*ctx->p == '}') goto fail;
+            if (*ctx->p == '}') goto done;
             continue;
         }
         if (*ctx->p == '}') {
             ctx->p++;
             break;
         }
-        goto fail;
+        goto done;
     }
     {
         uint32_t id;
-        int rc = flat_obj_build(ctx->coll, ctx->pool, keys, vals, count, &id);
+        rc = flat_obj_build(ctx->coll, ctx->pool, keys, vals, count, &id);
         if (rc == 0) rc = flat_value_set_object(out, id);
-        for (i = 0; i < count; i++) flat_value_release(ctx->coll, ctx->pool, &vals[i]);
-        return rc;
     }
-fail:
+done:
     for (i = 0; i < count; i++) flat_value_release(ctx->coll, ctx->pool, &vals[i]);
-    return -1;
+    free(keys);
+    free(vals);
+    return rc;
 }
 
 static int parse_value_at(JsonCtx *ctx, FlatValue *out, int depth) {
@@ -836,47 +851,35 @@ static int stringify_object(const FlatValue *v, FlatStringPool *pool, FlatCollec
                             char *buf, size_t *pos, size_t max, int depth) {
     int len = 0;
     int i;
-    const char *keys[FLAT_OBJ_MAX_KEYS];
+    const char **keys = NULL;
+    int rc = -1;
 
-    if (depth > FLAT_JSON_MAX_DEPTH) {
+    if (depth > FLAT_JSON_MAX_DEPTH || flat_obj_len(coll, v->u.coll_id, &len) != 0 || len < 0)
         return -1;
-    }
-    if (flat_obj_len(coll, v->u.coll_id, &len) != 0) {
-        return -1;
+    if (len > 0) {
+        if ((size_t)len > SIZE_MAX / sizeof *keys) return -1;
+        keys = malloc((size_t)len * sizeof *keys);
+        if (!keys) return -1;
     }
     for (i = 0; i < len; i++) {
-        if (flat_obj_entry_at(coll, v->u.coll_id, i, &keys[i], NULL) != 0) {
-            return -1;
-        }
+        if (flat_obj_entry_at(coll, v->u.coll_id, i, &keys[i], NULL) != 0) goto done;
     }
     qsort(keys, (size_t)len, sizeof keys[0], cmp_str);
-    if (append_char(buf, pos, max, '{') != 0) {
-        return -1;
-    }
+    if (append_char(buf, pos, max, '{') != 0) goto done;
     for (i = 0; i < len; i++) {
         FlatValue val;
-        char keybuf[FLAT_OBJ_KEY_MAX + 1];
-        if (i > 0 && append_char(buf, pos, max, ',') != 0) {
-            return -1;
-        }
-        snprintf(keybuf, sizeof keybuf, "%s", keys[i]);
-        if (append_char(buf, pos, max, '"') != 0) {
-            return -1;
-        }
-        if (json_escape_append(buf, pos, max, keybuf, strlen(keybuf)) != 0) {
-            return -1;
-        }
-        if (append_char(buf, pos, max, '"') != 0 || append_char(buf, pos, max, ':') != 0) {
-            return -1;
-        }
-        if (flat_obj_get(coll, v->u.coll_id, keybuf, &val) != 0) {
-            return -1;
-        }
-        if (stringify_value(&val, pool, coll, buf, pos, max, depth + 1) != 0) {
-            return -1;
-        }
+        if (i > 0 && append_char(buf, pos, max, ',') != 0) goto done;
+        if (append_char(buf, pos, max, '"') != 0 ||
+            json_escape_append(buf, pos, max, keys[i], strlen(keys[i])) != 0 ||
+            append_char(buf, pos, max, '"') != 0 || append_char(buf, pos, max, ':') != 0)
+            goto done;
+        if (flat_obj_get(coll, v->u.coll_id, keys[i], &val) != 0 ||
+            stringify_value(&val, pool, coll, buf, pos, max, depth + 1) != 0) goto done;
     }
-    return append_char(buf, pos, max, '}');
+    rc = append_char(buf, pos, max, '}');
+done:
+    free(keys);
+    return rc;
 }
 
 static int stringify_array(const FlatValue *v, FlatStringPool *pool, FlatCollectionPool *coll,
@@ -973,47 +976,33 @@ static int stringify_object_fprint(const FlatValue *v, FlatStringPool *pool, Fla
                                    FILE *out, int depth) {
     int len = 0;
     int i;
-    const char *keys[FLAT_OBJ_MAX_KEYS];
+    const char **keys = NULL;
+    int rc = -1;
 
-    if (!out || depth > FLAT_JSON_MAX_DEPTH) {
+    if (!out || depth > FLAT_JSON_MAX_DEPTH || flat_obj_len(coll, v->u.coll_id, &len) != 0 || len < 0)
         return -1;
-    }
-    if (flat_obj_len(coll, v->u.coll_id, &len) != 0) {
-        return -1;
+    if (len > 0) {
+        if ((size_t)len > SIZE_MAX / sizeof *keys) return -1;
+        keys = malloc((size_t)len * sizeof *keys);
+        if (!keys) return -1;
     }
     for (i = 0; i < len; i++) {
-        if (flat_obj_entry_at(coll, v->u.coll_id, i, &keys[i], NULL) != 0) {
-            return -1;
-        }
+        if (flat_obj_entry_at(coll, v->u.coll_id, i, &keys[i], NULL) != 0) goto done;
     }
     qsort(keys, (size_t)len, sizeof keys[0], cmp_str);
-    if (fputc('{', out) == EOF) {
-        return -1;
-    }
+    if (fputc('{', out) == EOF) goto done;
     for (i = 0; i < len; i++) {
         FlatValue val;
-        char keybuf[FLAT_OBJ_KEY_MAX + 1];
-        if (i > 0 && fputc(',', out) == EOF) {
-            return -1;
-        }
-        snprintf(keybuf, sizeof keybuf, "%s", keys[i]);
-        if (fputc('"', out) == EOF) {
-            return -1;
-        }
-        if (json_escape_fprint(out, keybuf, strlen(keybuf)) != 0) {
-            return -1;
-        }
-        if (fputc('"', out) == EOF || fputc(':', out) == EOF) {
-            return -1;
-        }
-        if (flat_obj_get(coll, v->u.coll_id, keybuf, &val) != 0) {
-            return -1;
-        }
-        if (stringify_value_fprint(&val, pool, coll, out, depth + 1) != 0) {
-            return -1;
-        }
+        if (i > 0 && fputc(',', out) == EOF) goto done;
+        if (fputc('"', out) == EOF || json_escape_fprint(out, keys[i], strlen(keys[i])) != 0 ||
+            fputc('"', out) == EOF || fputc(':', out) == EOF) goto done;
+        if (flat_obj_get(coll, v->u.coll_id, keys[i], &val) != 0 ||
+            stringify_value_fprint(&val, pool, coll, out, depth + 1) != 0) goto done;
     }
-    return fputc('}', out) == EOF ? -1 : 0;
+    rc = fputc('}', out) == EOF ? -1 : 0;
+done:
+    free(keys);
+    return rc;
 }
 
 static int stringify_array_fprint(const FlatValue *v, FlatStringPool *pool, FlatCollectionPool *coll,
