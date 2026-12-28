@@ -184,7 +184,7 @@ UIBASH_CFLAGS = -DFLAT_WITH_UIBASH=0
 UIBASH_SRC =
 else ifeq ($(uibash),1)
 UIBASH_CFLAGS = -DFLAT_WITH_UIBASH=1
-UIBASH_SRC = src/lib/uibash_core.c src/lib/uibash_terminal.c src/lib/uibash_input.c src/lib/uibash_event.c src/lib/uibash_output.c src/lib/uibash_redraw.c src/lib/mod_uibash.c
+UIBASH_SRC = src/lib/uibash_core.c src/lib/uibash_terminal.c src/lib/uibash_input.c src/lib/uibash_event.c src/lib/uibash_output.c src/lib/uibash_redraw.c src/lib/uibash_render.c src/lib/mod_uibash.c
 else
 $(error uibash must be 0 or 1)
 endif
