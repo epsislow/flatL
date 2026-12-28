@@ -1,0 +1,32 @@
+@list:maxElements -1
+@list:maxLive -1
+@obj:maxFields -1
+@obj:maxLive -1
+
+use native list with L
+use native obj with O
+
+#main
+  L.range(1025) -> a
+  L.len(a) -> na
+  io.outln(na)
+
+  L.repeat(1025, 7) -> b
+  L.len(b) -> nb
+  io.outln(nb)
+
+  L.sort(a) -> c
+  L.len(c) -> nc
+  io.outln(nc)
+
+  L.sort_multi(a, b) -> cols
+  L.get(cols, 1) -> sorted_b
+  L.len(sorted_b) -> nm
+  io.outln(nm)
+
+  row = { n: 1 }
+  rows = L.repeat(1025, row)
+  L.sort_rows(rows, 'n') -> sorted_rows
+  L.len(sorted_rows) -> nr
+  io.outln(nr)
+  OK
