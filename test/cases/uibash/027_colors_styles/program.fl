@@ -1,0 +1,21 @@
+use native uibash
+
+#main
+  term = uibash.createTerm()
+  uibash.enter(term) == true
+
+  uibash.setFg(term, 'red') == true
+  uibash.setBg(term, 196) == true
+  uibash.setFg(term, [1, 2, 3]) == true
+  uibash.setColors(term, 'red', [4, 5, 6]) == true
+  uibash.setStyle(term, ['bold', 'underline']) == true
+  uibash.unsetStyle(term, 'underline') == true
+  uibash.resetStyle(term) == true
+  uibash.resetFg(term) == true
+  uibash.resetBg(term) == true
+  uibash.resetColors(term) == true
+
+  uibash.flush(term)
+  uibash.exit(term) == true
+  uibash.destroyTerm(term) == true
+  OK

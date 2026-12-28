@@ -1,0 +1,8 @@
+suite = "uibash"
+mods = "uibash"
+id = 27
+desc = "UIBASH ANSI colors, RGB colors, combined colors, styles and resets emit exact SGR sequences"
+kind = "command"
+show_output = true
+cmd = "cd {root} && case \"$(uname -s)\" in Linux*|Darwin*|FreeBSD*) ;; *) exit 0 ;; esac && cc -std=c11 -Wall -Wextra -Werror test/cases/uibash/027_colors_styles/run_with_pty.c -o {tmp}/uibash_colors_styles_pty && bin/flc -o {tmp}/uibash_colors_styles.fb test/cases/uibash/027_colors_styles/program.fl && ({tmp}/uibash_colors_styles_pty bin/flvm -r {tmp}/uibash_colors_styles.fb >{tmp}/uibash_colors_styles_pty.log 2>&1; rc=$?; if [ $rc -ne 0 ]; then cat {tmp}/uibash_colors_styles_pty.log; fi; exit $rc)"
+expect_exit = 0
