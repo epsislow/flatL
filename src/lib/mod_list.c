@@ -13,8 +13,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define FLAT_LIST_SORT_MULTI_MAX 64
-
 static int list_fail(FlatNativeCtx *ctx, const char *why) {
     if (ctx && ctx->io_status) {
         *ctx->io_status = FLAT_IO_ERR;
@@ -1370,18 +1368,22 @@ out:
 }
 
 int flat_native_list_sort_multi(FlatNativeCtx *ctx) {
-    char *parts[FLAT_LIST_SORT_MULTI_MAX];
-    FlatValue lists[FLAT_LIST_SORT_MULTI_MAX];
-    uint32_t list_ids[FLAT_LIST_SORT_MULTI_MAX];
-    int count;
+    char *inner_buf = NULL;
+    char **parts = NULL;
+    FlatValue *lists = NULL;
+    uint32_t *list_ids = NULL;
+    FlatValue *outer = NULL;
+    int count = 0;
+    int parsed_count = 0;
+    int max_parts;
     int len;
     int len0;
     int desc = 0;
     int *idx = NULL;
     int n;
     int i;
-    FlatValue outer[FLAT_LIST_SORT_MULTI_MAX];
     uint32_t outer_id;
+    size_t inner_len;
     int rc = -1;
 
     if (!ctx || !ctx->out || !ctx->io_status || !ctx->coll) {
@@ -1392,78 +1394,90 @@ int flat_native_list_sort_multi(FlatNativeCtx *ctx) {
     if (list_sort_resolve_desc(ctx, FLAT_NATIVE_LIST_SORT_MULTI, &desc) != 0) {
         return -1;
     }
-    memset(lists, 0, sizeof lists);
     if (!ctx->inner || ctx->inner[0] == '\0') {
         return list_fail(ctx, "list.sort_multi.args");
     }
-    size_t inner_len = strlen(ctx->inner);
-    char inner_buf[inner_len + 1];
+    inner_len = strlen(ctx->inner);
+    if (inner_len >= (size_t)INT_MAX) {
+        return list_fail(ctx, "list.sort_multi.args");
+    }
+    max_parts = (int)(inner_len + 1);
+    if (max_parts < 2 ||
+        list_alloc_count((int)inner_len + 1, sizeof(char), (void **)&inner_buf) != 0 ||
+        list_alloc_count(max_parts, sizeof(char *), (void **)&parts) != 0 ||
+        list_alloc_count(max_parts, sizeof(FlatValue), (void **)&lists) != 0 ||
+        list_alloc_count(max_parts, sizeof(uint32_t), (void **)&list_ids) != 0 ||
+        list_alloc_count(max_parts, sizeof(FlatValue), (void **)&outer) != 0) {
+        list_fail(ctx, "list.full");
+        goto done;
+    }
     memcpy(inner_buf, ctx->inner, inner_len + 1);
-    if (split_variadic_args(inner_buf, parts, FLAT_LIST_SORT_MULTI_MAX, &count) != 0) {
-        return list_fail(ctx, "list.sort_multi.args");
+    if (split_variadic_args(inner_buf, parts, max_parts, &count) != 0 || count < 2) {
+        list_fail(ctx, "list.sort_multi.args");
+        goto done;
     }
-    if (count < 2) {
-        return list_fail(ctx, "list.sort_multi.args");
+    if (count > list_limit(ctx)) {
+        list_fail(ctx, "list.elems");
+        goto done;
     }
+    memset(lists, 0, (size_t)count * sizeof(FlatValue));
     for (i = 0; i < count; i++) {
         if (flat_native_parse_rhs(ctx, parts[i], &lists[i]) != 0) {
-            int j;
-            for (j = 0; j < i; j++) {
-                flat_native_parse_rhs_release(ctx, &lists[j]);
-            }
-            return list_fail(ctx, "list.sort_multi.type");
+            list_fail(ctx, "list.sort_multi.type");
+            goto done;
         }
+        parsed_count++;
         if (lists[i].tag != VAL_LIST) {
-            int j;
-            for (j = 0; j <= i; j++) {
-                flat_native_parse_rhs_release(ctx, &lists[j]);
-            }
-            return list_fail(ctx, "list.sort_multi.type");
+            list_fail(ctx, "list.sort_multi.type");
+            goto done;
         }
         list_ids[i] = lists[i].u.coll_id;
     }
     if (flat_list_len(ctx->coll, list_ids[0], &len0) != 0) {
-        goto release_lists;
+        list_fail(ctx, "list.sort_multi.type");
+        goto done;
     }
     for (i = 1; i < count; i++) {
         if (flat_list_len(ctx->coll, list_ids[i], &len) != 0 || len != len0) {
-            int j;
-            for (j = 0; j < count; j++) {
-                flat_native_parse_rhs_release(ctx, &lists[j]);
-            }
-            return list_fail(ctx, "list.sort_multi.len");
+            list_fail(ctx, "list.sort_multi.len");
+            goto done;
         }
     }
     if (len0 > list_limit(ctx) || list_alloc_count(len0, sizeof(int), (void **)&idx) != 0) {
         list_fail(ctx, len0 > list_limit(ctx) ? "list.elems" : "list.full");
-        goto release_lists;
+        goto done;
     }
     if (list_sort_prepare_indices(ctx, list_ids[0], desc, FLAT_NATIVE_LIST_SORT_MULTI, idx, &n) !=
         0) {
         *ctx->io_status = FLAT_IO_ERR;
-        goto release_lists;
+        goto done;
     }
     for (i = 0; i < count; i++) {
         uint32_t col_id;
         if (list_build_permutation(ctx, list_ids[i], idx, n, &col_id) != 0) {
             list_cow_fail(ctx, list_ids[i], "sort_multi");
-            goto release_lists;
+            goto done;
         }
         if (flat_value_set_list(&outer[i], col_id) != 0) {
             list_fail(ctx, "list.sort_multi");
-            goto release_lists;
+            goto done;
         }
     }
     if (flat_list_build(ctx->coll, ctx->pool, outer, count, &outer_id) != 0) {
         list_cow_fail(ctx, list_ids[0], "sort_multi");
-        goto release_lists;
+        goto done;
     }
     rc = flat_value_set_list(ctx->out, outer_id);
-release_lists:
+done:
     free(idx);
-    for (i = 0; i < count; i++) {
+    for (i = 0; i < parsed_count; i++) {
         flat_native_parse_rhs_release(ctx, &lists[i]);
     }
+    free(inner_buf);
+    free(parts);
+    free(lists);
+    free(list_ids);
+    free(outer);
     return rc;
 }
 
