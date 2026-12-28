@@ -2268,7 +2268,11 @@ int flat_parse_unit(const char *path, int allow_main, FgirProgram *out, char *er
                     if (line_label[0]) {
                         snprintf(ins->line_label, sizeof ins->line_label, "%s", line_label);
                     }
-                    ins->kind = classify(ins->text, fb_version);
+                    if (flat_list_path_delete_normalize(ins->text)) {
+                        ins->kind = FGIR_LIST_PATH_DELETE;
+                    } else {
+                        ins->kind = classify(ins->text, fb_version);
+                    }
                     (void)flat_func_try_classify_call(ins->text, out, ins);
                     if (ins->line_mod != FGIR_LINE_MOD_NONE &&
                         !line_mod_allowed(ins->kind, ins->text)) {
@@ -2501,6 +2505,8 @@ static const char *fgir_kind_name(FgirInstrKind kind) {
         return "NEXT";
     case FGIR_ASSIGN:
         return "ASSIGN";
+    case FGIR_LIST_PATH_DELETE:
+        return "LIST_PATH_DELETE";
     case FGIR_GUARD:
         return "GUARD";
     case FGIR_CALL:

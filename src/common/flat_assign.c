@@ -270,6 +270,60 @@ int flat_assign_strip_const_prefix(char *line_buf, int *is_const_out) {
     return 0;
 }
 
+static int path_tail_is_list_delete_bracket(const char *expr) {
+    const char *lb;
+
+    if (!expr) {
+        return 0;
+    }
+    lb = strrchr(expr, '[');
+    if (!lb) {
+        return 0;
+    }
+    if (strcmp(lb, "[<]") == 0 || strcmp(lb, "[>]") == 0) {
+        return 1;
+    }
+    if (lb[1] == '\0' || lb[strlen(lb) - 1] != ']') {
+        return 0;
+    }
+    return 1;
+}
+
+int flat_list_path_delete_normalize(char *line_buf) {
+    char *p;
+    size_t n;
+    unsigned char c0;
+
+    if (!line_buf) {
+        return 0;
+    }
+    p = trim_mut(line_buf);
+    if (p[0] == '\0' || strchr(p, '=') != NULL) {
+        return 0;
+    }
+    n = strlen(p);
+    if (n < 3 || p[n - 1] != '-') {
+        return 0;
+    }
+    p[n - 1] = '\0';
+    p = trim_mut(p);
+    n = strlen(p);
+    if (n < 2 || p[n - 1] != ']') {
+        return 0;
+    }
+    c0 = (unsigned char)p[0];
+    if (!((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z') || c0 == '_')) {
+        return 0;
+    }
+    if (!path_tail_is_list_delete_bracket(p)) {
+        return 0;
+    }
+    if (p != line_buf) {
+        memmove(line_buf, p, strlen(p) + 1);
+    }
+    return 1;
+}
+
 int flat_assign_lhs_has_type_in_bind(const char *lhs) {
     const char *colon;
     const char *p;

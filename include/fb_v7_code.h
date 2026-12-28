@@ -26,6 +26,7 @@ typedef enum {
     FB7_OP_CALL_FUNCTION,
     FB7_OP_PANIC_RESET, FB7_OP_PANIC_REASON, FB7_OP_FREEZE,
     FB7_OP_PANIC_LOC, FB7_OP_WHILE, FB7_OP_DOWHILE, FB7_OP_LOOP,
+    FB7_OP_LIST_PATH_DELETE, /* CONST UTF8 path; loader emits OP_LIST_PATH_DELETE. */
     /* CODE v2 value identity and name-binding operations. */
     FB7_OP_VALUE_DEF = 24, FB7_OP_VALUE_USE, FB7_OP_BIND_NAME, FB7_OP_UNBIND_NAME
 } FlatFbV7Opcode;

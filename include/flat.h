@@ -27,7 +27,8 @@ typedef enum {
     OP_PANIC_LOC     = 0x14, /* bind var name NUL-terminated */
     OP_WHILE         = 0x15, /* uint32 body ip + u8 cond_is_var + cond text NUL */
     OP_DOWHILE       = 0x16, /* same payload as OP_WHILE */
-    OP_LOOP          = 0x17  /* uint32 body ip */
+    OP_LOOP             = 0x17, /* uint32 body ip */
+    OP_LIST_PATH_DELETE = 0x18  /* path expr NUL (list edge/index delete sugar) */
 } OpCode;
 
 #define FLAT_PANIC_LOC_MAX 96
@@ -39,5 +40,6 @@ typedef enum {
 
 /* OP_NATIVE payload: uint16 id + inner\\0 + bind\\0 + mod u8 + or_ip u32 (or_ip for ~ only) */
 /* OP_ASSIGN payload: mod u8 + assign line\\0 */
+/* OP_LIST_PATH_DELETE payload: path expr NUL (no trailing '-') */
 
 #endif

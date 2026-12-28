@@ -16,7 +16,7 @@ static void put32(uint8_t *p, uint32_t v) {
 static void put64(uint8_t *p, uint64_t v) { put32(p, (uint32_t)v); put32(p + 4, (uint32_t)(v >> 32)); }
 
 static int valid_opcode(uint16_t op, uint16_t version) {
-    return op >= FB7_OP_ASSIGN && (op <= FB7_OP_LOOP ||
+    return op >= FB7_OP_ASSIGN && (op <= FB7_OP_LIST_PATH_DELETE ||
         (version == FLAT_FB_V7_CODE_VERSION_2 && op >= FB7_OP_VALUE_DEF && op <= FB7_OP_UNBIND_NAME));
 }
 static int valid_operand(uint8_t k) { return k >= FB7_OPERAND_CONST && k <= FB7_OPERAND_VALUE_ID; }

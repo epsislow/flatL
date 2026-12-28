@@ -767,6 +767,21 @@ static int emit_block_code(FlatCompileContext *ctx, EmitBuf *code, const FgirPro
             }
             break;
         }
+        case FGIR_LIST_PATH_DELETE: {
+            size_t tlen = strlen(instr_text) + 1;
+            uint8_t plen;
+
+            if (tlen > 226) {
+                snprintf(err, err_size, "list path delete too long");
+                return -1;
+            }
+            plen = (uint8_t)tlen;
+            if (emit_instr_site(ctx, code, OP_LIST_PATH_DELETE, instr_text, plen) != 0) {
+                snprintf(err, err_size, "out of memory");
+                return -1;
+            }
+            break;
+        }
         case FGIR_FREE: {
             char var[64];
             uint8_t plen;
@@ -2158,6 +2173,28 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                     hop->kind = FB7_OPERAND_BLOCK; hop->value = fgir_to_code[handler];
                     out->operand_count++;
                 }
+            } else if (ins->kind == FGIR_LIST_PATH_DELETE) {
+                size_t n = strlen(text);
+                FlatFbV7CodeOperand *path_op = &operands[operand_count++];
+                FlatFbV7CodeConstant *path_k = &constants[constant_count];
+                if (n == 0 || n >= 384u) {
+                    snprintf(err, err_size, "invalid or oversized list path delete: %s", text);
+                    goto done;
+                }
+                out->opcode = FB7_OP_LIST_PATH_DELETE;
+                out->operand_count = 1;
+                path_op->kind = FB7_OPERAND_CONST;
+                path_op->value = constant_count;
+                path_k->kind = FB7_CONST_UTF8;
+                path_k->length = (uint32_t)n;
+                owned_const_data[constant_count] = (uint8_t *)malloc(n ? n : 1u);
+                if (!owned_const_data[constant_count]) {
+                    snprintf(err, err_size, "out of memory");
+                    goto done;
+                }
+                memcpy(owned_const_data[constant_count], text, n);
+                path_k->data = owned_const_data[constant_count];
+                constant_count++;
             } else if (ins->kind == FGIR_OK || ins->kind == FGIR_FAIL) {
                 out->opcode = ins->kind == FGIR_OK ? FB7_OP_OK : FB7_OP_FAIL;
                 out->operand_count = 0;
@@ -2240,6 +2277,10 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
                              out->opcode == FB7_OP_FREE ? "FREE" : "FREEZE", text); goto done;
                 }
                 legacy_ip += 2u + strlen(var) + 1u;
+            } else if (out->opcode == FB7_OP_LIST_PATH_DELETE) {
+                const FlatFbV7CodeOperand *path_op = &operands[out->first_operand];
+                const FlatFbV7CodeConstant *path_k = &constants[path_op->value];
+                legacy_ip += 2u + path_k->length + 1u;
             } else {
                 legacy_ip += 2u;
             }

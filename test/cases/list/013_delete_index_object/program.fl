@@ -1,0 +1,15 @@
+use native list with L
+
+#main
+  stock = { locations: [10, 20, 30] }
+  saved = stock
+  stock.locations[1]-
+  L.len(stock.locations) -> n
+  L.get(stock.locations, 0) -> a
+  L.get(stock.locations, 1) -> b
+  L.len(saved.locations) -> old_n
+  io.outln(n)
+  io.outln(a)
+  io.outln(b)
+  io.outln(old_n)
+  OK

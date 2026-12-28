@@ -67,6 +67,31 @@ Nested OBJECT field (expression path assign — [natives/obj.md](./obj.md)):
 
 Notation matches DBLM **`dblm.setPath(..., '$.path[>]', ...)`** on stored JSON; heap sugar does not use LMDB.
 
+## List path delete (language sugar)
+
+Standalone lines (no **`=`**), path plus trailing **`-`** after **`]`**:
+
+| Sugar | Effect |
+|-------|--------|
+| `xs[<]-` | Drop first element (like **`L.remove_at(xs, 0)`**) |
+| `xs[>]-` | Drop last |
+| `xs[i]-` | Drop at zero-based index **`i`** |
+| `stock.locations[2]-` | Drop on nested field; **`stock`** rebound (COW) |
+
+Equivalent to **`L.remove_at`** / **`L.splice`** plus **`obj.set2`** when the path includes OBJECT segments. Empty list or bad index → **`obj.path.index`**. Parallels **`dblm.delPath(..., '$.path[<]| [>]| [i]')`**.
+
+```text
+use native list with L
+
+#main
+  xs = [1, 2, 3]
+  xs[<]-
+  xs[>]-
+  L.len(xs) -> n
+  io.outln(n)
+  OK
+```
+
 ## Copy-on-write
 
 Mutators (**`push`**, **`prepend`**, **`insert`**, **`set`**, **`remove_at`**, **`slice`**, **`splice`**) return a **new** LIST. Older bindings keep the previous list until you reassign them or use the **`free(var)`** keyword.

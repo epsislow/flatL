@@ -95,6 +95,7 @@ accounts.user."contact.name"
 - **LIST** → **`[index]`** (0-based; index **NUMBER**, fractional → **floor**), or assign-only edge **`[<]`** / **`[>]`** on the final segment (prepend/append — [SPECIFICATION.md](../SPECIFICATION.md) §1.2.4, [natives/list.md](./list.md) § List edge assign)
 - **`O.set2(o.stocks[2].qty, 9) -> o`** — root must be **OBJECT** (`obj.set2.root` if root is LIST)
 - **`stock.locations[>] = v`** — same path engine as **`set2`**; updates **`stock`**, not a separate **`locations`** binding
+- **`stock.locations[>]-`** / **`[<]-`** / **`[i]-`** — list delete sugar ([SPECIFICATION.md](../SPECIFICATION.md) §1.2.5)
 
 ### Example — nested path STRING
 

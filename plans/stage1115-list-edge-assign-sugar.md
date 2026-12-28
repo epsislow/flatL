@@ -2,7 +2,7 @@
 
 ## Status
 
-**Implemented.** Path engine (`flat_obj_path.c`), assign/guard classification (`parse.c`), docs ([SPECIFICATION.md](../doc_src/SPECIFICATION.md) §1.2.4, [natives/list.md](../doc_src/natives/list.md)), regression suite **`list`** #6–#10.
+**Implemented (assign + delete).** Path engine (`flat_obj_path.c`), assign edge + delete sugar (`[<]-` / `[>]-` / `[i]-`, `OP_LIST_PATH_DELETE`), docs §1.2.4–1.2.5, suite **`list`** #6–#14.
 
 ## Goal
 

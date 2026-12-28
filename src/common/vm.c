@@ -1158,6 +1158,77 @@ static int decode_assign_payload(const uint8_t *payload, uint8_t payload_size, u
     return 0;
 }
 
+static int apply_list_path_delete(VmState *st, const FlatBytecode *bc, uint32_t *ip,
+                                  const char *path_expr, int trace) {
+    char line[384];
+    char path_buf[384];
+    char root_bind[192];
+    FlatValue new_root;
+    FlatPathErr perr = FLAT_PATH_OK;
+    FlatValue *vals = NULL;
+    char (*names)[64] = NULL;
+    size_t scratch_n;
+    int i;
+    int rc = 0;
+    int root_vi;
+
+    scratch_n = st->var_slots_max > 0 ? st->var_slots_max : 1u;
+    vals = calloc(scratch_n, sizeof *vals);
+    names = calloc(scratch_n, 64);
+    if (!vals || !names) {
+        free(vals);
+        free(names);
+        return -1;
+    }
+    var_names_table(st, names);
+    for (i = 0; i < st->var_count; i++) {
+        vals[i] = st->vars[i].val;
+    }
+    snprintf(line, sizeof line, "%s", path_expr);
+    if (flat_assign_path_build_expr(line, path_buf, sizeof path_buf, root_bind, sizeof root_bind) != 0) {
+        rc = 0;
+        goto delete_done;
+    }
+    st->panic_reason[0] = '\0';
+    root_vi = find_var(st, root_bind);
+    if (root_vi < 0) {
+        rc = 0;
+        goto delete_done;
+    }
+    if (st->vars[root_vi].slot_const) {
+        snprintf(st->panic_reason, sizeof st->panic_reason, "type.const.assign");
+        rc = vm_jump_panic_any(st, bc, ip, st->panic_reason, trace);
+        goto delete_done;
+    }
+    if (st->vars[root_vi].slot_frozen) {
+        snprintf(st->panic_reason, sizeof st->panic_reason, "type.freeze.assign");
+        rc = vm_jump_panic_any(st, bc, ip, st->panic_reason, trace);
+        goto delete_done;
+    }
+    if (flat_path_delete2(st->coll, st->pool, vals, st->var_count, names, path_buf, &new_root,
+                          &perr) != 0) {
+        if (st->panic_reason[0] == '\0') {
+            char pbuf[64];
+            snprintf(st->panic_reason, sizeof st->panic_reason, "%s",
+                     flat_path_reason(perr, "assign", pbuf, sizeof pbuf));
+        }
+        rc = vm_jump_panic_any(st, bc, ip, st->panic_reason, trace);
+        goto delete_done;
+    }
+    flat_value_retain(st->coll, st->pool, &new_root);
+    flat_value_live_replace(&st->live, &st->vars[root_vi].val, &new_root);
+    flat_value_release(st->coll, st->pool, &st->vars[root_vi].val);
+    st->vars[root_vi].val = new_root;
+    if (st->io_ctx) {
+        flat_io_ctx_var_updated(st->io_ctx, root_vi, &new_root);
+    }
+    rc = 0;
+delete_done:
+    free(vals);
+    free(names);
+    return rc;
+}
+
 static int apply_assign(VmState *st, const FlatBytecode *bc, uint32_t *ip,
                         const uint8_t *payload, uint8_t payload_size, int trace) {
     char buf[4096];
@@ -2026,6 +2097,8 @@ static const char *opcode_name(uint8_t opcode) {
         return "DOWHILE";
     case OP_LOOP:
         return "LOOP";
+    case OP_LIST_PATH_DELETE:
+        return "LIST_PATH_DELETE";
     case OP_OK:
         return "OK";
     case OP_FAIL:
@@ -3070,6 +3143,16 @@ static int vm_state_execute(VmState *st_ptr, const FlatVmOptions *opts,
             if (ip == ip_before) {
                 ip += 2u + payload_size;
             }
+            continue;
+        }
+        case OP_LIST_PATH_DELETE: {
+            const char *path = (const char *)payload;
+
+            if (apply_list_path_delete(&st, bc, &ip, path, trace) != 0) {
+                return vm_finish(&st, (char *)guard_names, guard_vals, 1, vm_term_for_exit1(&st),
+                                 opts);
+            }
+            ip += 2u + payload_size;
             continue;
         }
         case OP_FREE: {

@@ -30,7 +30,10 @@ typedef enum {
     FLAT_PATH_STEP_FIELD,
     FLAT_PATH_STEP_INDEX,
     FLAT_PATH_STEP_EDGE_PREPEND,
-    FLAT_PATH_STEP_EDGE_APPEND
+    FLAT_PATH_STEP_EDGE_APPEND,
+    FLAT_PATH_STEP_DELETE_INDEX,
+    FLAT_PATH_STEP_DELETE_EDGE_FIRST,
+    FLAT_PATH_STEP_DELETE_EDGE_LAST
 } FlatPathStepKind;
 
 typedef struct {
@@ -68,6 +71,10 @@ int flat_path_set2(FlatCollectionPool *coll, FlatStringPool *pool, FlatValue *va
                    const char (*var_names)[64], const char *path_expr, const FlatValue *val,
                    FlatValue *out_new_root, FlatPathErr *err_out,
                    const FlatPathTypedCtx *typed);
+
+int flat_path_delete2(FlatCollectionPool *coll, FlatStringPool *pool, FlatValue *vars,
+                      int var_count, const char (*var_names)[64], const char *path_expr,
+                      FlatValue *out_new_root, FlatPathErr *err_out);
 
 double flat_path_resolve_number(const char *name, const char **rest,
                                 const FlatCollectionPool *coll, FlatStringPool *pool,

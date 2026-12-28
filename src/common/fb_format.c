@@ -1102,6 +1102,22 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
                     fprintf(stderr, "flvm: invalid FB7 FREE name constant\n"); goto done;
                 }
                 payload_size = (size_t)name_k->length + 1u;
+            } else if (in->opcode == FB7_OP_LIST_PATH_DELETE) {
+                const FlatFbV7CodeOperand *path_op;
+                const FlatFbV7CodeConstant *path_k;
+                if (in->operand_count != 1 || in->first_operand >= code->operand_count) {
+                    fprintf(stderr, "flvm: invalid FB7 LIST_PATH_DELETE operand shape\n"); goto done;
+                }
+                path_op = &code->operands[in->first_operand];
+                if (path_op->kind != FB7_OPERAND_CONST || path_op->value >= code->constant_count) {
+                    fprintf(stderr, "flvm: invalid FB7 LIST_PATH_DELETE path operand\n"); goto done;
+                }
+                path_k = &code->constants[path_op->value];
+                if (path_k->kind != FB7_CONST_UTF8 || path_k->length == 0 || path_k->length >= 384u ||
+                    memchr(path_k->data, 0, path_k->length) != NULL) {
+                    fprintf(stderr, "flvm: invalid FB7 LIST_PATH_DELETE path constant\n"); goto done;
+                }
+                payload_size = (size_t)path_k->length + 1u;
             } else if (in->opcode == FB7_OP_FREEZE) {
                 const FlatFbV7CodeOperand *name_op;
                 const FlatFbV7CodeConstant *name_k;
@@ -1278,6 +1294,7 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
                         in->opcode == FB7_OP_NEXT ? OP_NEXT :
                         in->opcode == FB7_OP_FREE ? OP_FREE :
                         in->opcode == FB7_OP_FREEZE ? OP_FREEZE :
+                        in->opcode == FB7_OP_LIST_PATH_DELETE ? OP_LIST_PATH_DELETE :
                         in->opcode == FB7_OP_CALL_BLOCK ? OP_CALL_BLOCK :
                         in->opcode == FB7_OP_CALL_FUNCTION ? OP_CALL_FUNCTION :
                         in->opcode == FB7_OP_PANIC ? OP_PANIC :
@@ -1383,6 +1400,11 @@ static int flat_fb_parse_v7_executable(uint8_t *buf, size_t fsize, FlatBytecode 
             const FlatFbV7CodeConstant *name_k = &code->constants[name_op->value];
             if (name_k->length) memcpy(payload, name_k->data, name_k->length);
             payload[name_k->length] = 0;
+        } else if (in->opcode == FB7_OP_LIST_PATH_DELETE) {
+            const FlatFbV7CodeOperand *path_op = &code->operands[in->first_operand];
+            const FlatFbV7CodeConstant *path_k = &code->constants[path_op->value];
+            if (path_k->length) memcpy(payload, path_k->data, path_k->length);
+            payload[path_k->length] = 0;
         } else if (in->opcode == FB7_OP_ASSIGN) {
             const FlatFbV7CodeOperand *line_op = &code->operands[in->first_operand];
             const FlatFbV7CodeOperand *mod_op = &code->operands[in->first_operand + 1u];

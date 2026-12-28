@@ -261,6 +261,19 @@ x[>] = 2        # PANIC — x is not LIST (typically obj.set.path)
 
 Details and examples: [natives/list.md](./natives/list.md) § List edge assign. Regression: suite **`list`** cases **#6–#10**.
 
+#### 1.2.5 List path delete (`[<]-` / `[>]-` / `[i]-`)
+
+A standalone instruction line (no **`=`**) whose lvalue path ends in **`]-`** deletes one list element (DBLM **`delPath`** parity on heap values).
+
+| Source | Effect |
+|--------|--------|
+| `xs[<]-` | Remove first element |
+| `xs[>]-` | Remove last |
+| `xs[2]-` | `remove_at` at index **2** |
+| `stock.locations[>]-` | Same on nested LIST; OBJECT root updated (COW) |
+
+The target must be a **LIST** with a valid index / non-empty for edge deletes. Empty list or out-of-range index → panic (**`obj.path.index`** / **`obj.set.path`**). Regression: suite **`list`** **#11–#14**. Opcode **`OP_LIST_PATH_DELETE`** (see [natives/list.md](./natives/list.md)).
+
 ### 1.3 Panic addressing
 
 On an **infrastructure** fault at index *n* in block `#target`, the runtime routes to:

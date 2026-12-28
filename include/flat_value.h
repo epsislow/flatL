@@ -196,6 +196,9 @@ int flat_assign_lhs_has_path(const char *lhs);
 int flat_assign_path_build_expr(const char *lhs, char *path_expr, size_t path_sz, char *root_bind,
                                 size_t root_bind_sz);
 
+/* List delete sugar: strips trailing '-' from line_buf when valid; returns 1 if matched. */
+int flat_list_path_delete_normalize(char *line_buf);
+
 typedef enum {
     FLAT_IO_OK = 0,
     FLAT_IO_ERR = 1,

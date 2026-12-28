@@ -331,6 +331,78 @@ static int parse_bracket_edge_or_index(const char **p, FlatStringPool *pool, Fla
     return 0;
 }
 
+static int parse_bracket_delete_segment(const char **p, FlatStringPool *pool, FlatCollectionPool *coll,
+                                        FlatValue *vars, int var_count,
+                                        const char (*var_names)[64], FlatPathStep *out_step,
+                                        FlatPathErr *err_out) {
+    char buf[512];
+    const char *s;
+    const char *end;
+    FlatValue idx_v;
+    double n;
+    size_t seg_len;
+
+    if (err_out) {
+        *err_out = FLAT_PATH_OK;
+    }
+    if (!out_step) {
+        if (err_out) {
+            *err_out = FLAT_PATH_SYNTAX;
+        }
+        return -1;
+    }
+    s = skip_ws(*p);
+    if (*s == '<' && s[1] == ']') {
+        out_step->kind = FLAT_PATH_STEP_DELETE_EDGE_FIRST;
+        *p = s + 2;
+        return 0;
+    }
+    if (*s == '>' && s[1] == ']') {
+        out_step->kind = FLAT_PATH_STEP_DELETE_EDGE_LAST;
+        *p = s + 2;
+        return 0;
+    }
+    end = strchr(s, ']');
+    if (!end || (size_t)(end - s) >= sizeof buf) {
+        if (err_out) {
+            *err_out = FLAT_PATH_SYNTAX;
+        }
+        return -1;
+    }
+    seg_len = (size_t)(end - s);
+    memcpy(buf, s, seg_len);
+    buf[seg_len] = '\0';
+    if (!pool || !coll || !vars) {
+        if (err_out) {
+            *err_out = FLAT_PATH_SYNTAX;
+        }
+        return -1;
+    }
+    if (flat_value_parse_assign_rhs(buf, &idx_v, pool, coll, vars, var_count, var_names) != 0) {
+        if (err_out) {
+            *err_out = FLAT_PATH_SYNTAX;
+        }
+        return -1;
+    }
+    if (idx_v.tag != VAL_NUMBER) {
+        if (err_out) {
+            *err_out = FLAT_PATH_TYPE;
+        }
+        return -1;
+    }
+    n = floor(flat_number_as_f64(&idx_v));
+    if (n < 0) {
+        if (err_out) {
+            *err_out = FLAT_PATH_INDEX;
+        }
+        return -1;
+    }
+    out_step->kind = FLAT_PATH_STEP_DELETE_INDEX;
+    out_step->index = (int)n;
+    *p = end + 1;
+    return 0;
+}
+
 static int parse_bracket_index(const char **p, FlatStringPool *pool, FlatCollectionPool *coll,
                                FlatValue *vars, int var_count, const char (*var_names)[64],
                                int *out_index, FlatPathErr *err_out) {
@@ -680,10 +752,92 @@ static int write_at_step(FlatCollectionPool *pool, FlatStringPool *str_pool, Fla
     return -1;
 }
 
+static int delete_list_at_index(FlatCollectionPool *pool, FlatStringPool *str_pool, FlatValue cur,
+                                int index, FlatValue *out_cur) {
+    uint32_t new_id;
+
+    if (cur.tag != VAL_LIST) {
+        return -2;
+    }
+    if (flat_list_remove_at_copy(pool, str_pool, cur.u.coll_id, index, &new_id) != 0) {
+        return -3;
+    }
+    return flat_value_set_list(out_cur, new_id);
+}
+
+static int delete_at_step(FlatCollectionPool *pool, FlatStringPool *str_pool, FlatValue cur,
+                          const FlatPathStep *steps, int step_i, int nsteps, FlatValue *out_cur) {
+    if (step_i == nsteps - 1) {
+        if (steps[step_i].kind == FLAT_PATH_STEP_DELETE_INDEX) {
+            return delete_list_at_index(pool, str_pool, cur, steps[step_i].index, out_cur);
+        }
+        if (steps[step_i].kind == FLAT_PATH_STEP_DELETE_EDGE_FIRST) {
+            return delete_list_at_index(pool, str_pool, cur, 0, out_cur);
+        }
+        if (steps[step_i].kind == FLAT_PATH_STEP_DELETE_EDGE_LAST) {
+            int len = 0;
+
+            if (cur.tag != VAL_LIST) {
+                return -2;
+            }
+            if (flat_list_len(pool, cur.u.coll_id, &len) != 0 || len <= 0) {
+                return -3;
+            }
+            return delete_list_at_index(pool, str_pool, cur, len - 1, out_cur);
+        }
+        return -1;
+    }
+    if (steps[step_i].kind == FLAT_PATH_STEP_FIELD) {
+        FlatValue child;
+        FlatValue child_new;
+        uint32_t parent_new;
+        int rc;
+
+        if (cur.tag != VAL_OBJECT) {
+            return -2;
+        }
+        if (flat_obj_get(pool, cur.u.coll_id, steps[step_i].key, &child) != 0) {
+            return -2;
+        }
+        rc = delete_at_step(pool, str_pool, child, steps, step_i + 1, nsteps, &child_new);
+        if (rc != 0) {
+            return rc;
+        }
+        if (flat_obj_set_copy(pool, str_pool, cur.u.coll_id, steps[step_i].key, &child_new,
+                              &parent_new) != 0) {
+            return -1;
+        }
+        return flat_value_set_object(out_cur, parent_new);
+    }
+    if (steps[step_i].kind == FLAT_PATH_STEP_INDEX) {
+        FlatValue elem;
+        FlatValue elem_new;
+        uint32_t list_new;
+        int rc;
+
+        if (cur.tag != VAL_LIST) {
+            return -2;
+        }
+        if (flat_list_get(pool, cur.u.coll_id, steps[step_i].index, &elem) != 0) {
+            return -3;
+        }
+        rc = delete_at_step(pool, str_pool, elem, steps, step_i + 1, nsteps, &elem_new);
+        if (rc != 0) {
+            return rc;
+        }
+        if (flat_list_set_copy(pool, str_pool, cur.u.coll_id, steps[step_i].index, &elem_new,
+                               &list_new) != 0) {
+            return -1;
+        }
+        return flat_value_set_list(out_cur, list_new);
+    }
+    return -1;
+}
+
 static int parse_slot_path_steps(const char *expr, FlatStringPool *pool, FlatCollectionPool *coll,
                                  FlatValue *vars, int var_count, const char (*var_names)[64],
                                  int *out_root_vi, FlatPathStep *steps, int *out_nsteps,
-                                 FlatPathErr *err_out) {
+                                 FlatPathErr *err_out, int for_delete, int require_var) {
     char ident[64];
     const char *p;
     int n = 0;
@@ -699,14 +853,18 @@ static int parse_slot_path_steps(const char *expr, FlatStringPool *pool, FlatCol
         }
         return -1;
     }
-    vi = find_var_index(ident, var_count, var_names);
-    if (vi < 0) {
-        if (err_out) {
-            *err_out = FLAT_PATH_MISSING;
+    if (require_var) {
+        vi = find_var_index(ident, var_count, var_names);
+        if (vi < 0) {
+            if (err_out) {
+                *err_out = FLAT_PATH_MISSING;
+            }
+            return -1;
         }
-        return -1;
+        *out_root_vi = vi;
+    } else {
+        *out_root_vi = -1;
     }
-    *out_root_vi = vi;
     for (;;) {
         p = skip_ws(p);
         if (*p == '\0') {
@@ -738,8 +896,13 @@ static int parse_slot_path_steps(const char *expr, FlatStringPool *pool, FlatCol
                 }
                 return -1;
             }
-            if (parse_bracket_edge_or_index(&p, pool, coll, vars, var_count, var_names, &steps[n],
-                                            err_out) != 0) {
+            if (for_delete) {
+                if (parse_bracket_delete_segment(&p, pool, coll, vars, var_count, var_names,
+                                                 &steps[n], err_out) != 0) {
+                    return -1;
+                }
+            } else if (parse_bracket_edge_or_index(&p, pool, coll, vars, var_count, var_names,
+                                                    &steps[n], err_out) != 0) {
                 return -1;
             }
             n++;
@@ -869,7 +1032,7 @@ int flat_path_resolve_slot_lvalue(const char *expr, FlatStringPool *pool, FlatCo
     flat_slot_type_clear(out_contract);
     *out_has_contract = 0;
     if (parse_slot_path_steps(expr, pool, coll, vars, var_count, var_names, &root_vi, steps,
-                              &nsteps, &perr) != 0) {
+                              &nsteps, &perr, 0, 1) != 0) {
         if (err_out) {
             *err_out = perr == FLAT_PATH_MISSING ? FLAT_SLOT_LOC_MISSING : FLAT_SLOT_LOC_PATH;
         }
@@ -935,7 +1098,7 @@ int flat_path_set2(FlatCollectionPool *coll, FlatStringPool *pool, FlatValue *va
         return -1;
     }
     if (parse_slot_path_steps(path_expr, pool, coll, vars, var_count, var_names, &root_vi, steps,
-                              &nsteps, err_out) != 0) {
+                              &nsteps, err_out, 0, 1) != 0) {
         return -1;
     }
     root = vars[root_vi];
@@ -956,6 +1119,65 @@ int flat_path_set2(FlatCollectionPool *coll, FlatStringPool *pool, FlatValue *va
     if (rc == -4) {
         return -1;
     }
+    if (rc == -2) {
+        if (err_out) {
+            *err_out = FLAT_PATH_SET;
+        }
+        return -1;
+    }
+    if (rc == -3) {
+        if (err_out) {
+            *err_out = FLAT_PATH_INDEX;
+        }
+        return -1;
+    }
+    if (rc != 0) {
+        if (err_out) {
+            *err_out = FLAT_PATH_SET;
+        }
+        return -1;
+    }
+    if (new_root.tag != VAL_OBJECT && new_root.tag != VAL_LIST) {
+        if (err_out) {
+            *err_out = FLAT_PATH_SET;
+        }
+        return -1;
+    }
+    *out_new_root = new_root;
+    return 0;
+}
+
+int flat_path_delete2(FlatCollectionPool *coll, FlatStringPool *pool, FlatValue *vars, int var_count,
+                      const char (*var_names)[64], const char *path_expr, FlatValue *out_new_root,
+                      FlatPathErr *err_out) {
+    FlatPathStep steps[FLAT_OBJ_PATH_MAX_SEG];
+    int nsteps = 0;
+    int root_vi;
+    FlatValue root;
+    FlatValue new_root;
+    int rc;
+
+    if (err_out) {
+        *err_out = FLAT_PATH_OK;
+    }
+    if (!coll || !pool || !vars || !path_expr || !out_new_root) {
+        if (err_out) {
+            *err_out = FLAT_PATH_SYNTAX;
+        }
+        return -1;
+    }
+    if (parse_slot_path_steps(path_expr, pool, coll, vars, var_count, var_names, &root_vi, steps,
+                              &nsteps, err_out, 1, 1) != 0) {
+        return -1;
+    }
+    if (nsteps <= 0) {
+        if (err_out) {
+            *err_out = FLAT_PATH_SYNTAX;
+        }
+        return -1;
+    }
+    root = vars[root_vi];
+    rc = delete_at_step(coll, pool, root, steps, 0, nsteps, &new_root);
     if (rc == -2) {
         if (err_out) {
             *err_out = FLAT_PATH_SET;

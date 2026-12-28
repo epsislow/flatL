@@ -55,6 +55,8 @@ static const char *disasm_opcode_name(uint8_t opcode) {
         return "JUMP";
     case OP_CALL_FUNCTION:
         return "CALL_FUNCTION";
+    case OP_LIST_PATH_DELETE:
+        return "LIST_PATH_DELETE";
     default:
         return "UNKNOWN";
     }
@@ -125,6 +127,11 @@ static void print_payload(FILE *out, uint8_t opcode, const uint8_t *payload, uin
             if (mod == FLAT_LINE_MOD_TILDE && psz >= 1 + strlen(line) + 1 + 4) {
                 fprintf(out, " or_ip=%" PRIu32, read_u32_le(payload + 1 + strlen(line) + 1));
             }
+        }
+        break;
+    case OP_LIST_PATH_DELETE:
+        if (psz > 0 && payload[0] != '\0') {
+            fprintf(out, " %s", (const char *)payload);
         }
         break;
     case OP_NATIVE:

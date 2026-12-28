@@ -86,6 +86,7 @@ typedef enum {
     FGIR_RETURN,
     FGIR_NEXT,
     FGIR_ASSIGN,
+    FGIR_LIST_PATH_DELETE,
     FGIR_GUARD,
     FGIR_CALL,
     FGIR_CALL_BLOCK,
