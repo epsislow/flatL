@@ -73,6 +73,16 @@ queued keys using `nextKey()` and acknowledge the input edge using
 | `uibash.clearScreen(termId)` | Term ID | BOOL | Clears the screen and homes the cursor. |
 | `uibash.cursor(termId, visible)` | Term ID, BOOL | BOOL | Shows (`true`) or hides (`false`) the terminal cursor. |
 | `uibash.flush(termId)` | Term ID | NUMBER — bytes written | Attempts a nonblocking flush of buffered terminal output and returns the number of bytes written. |
+| `uibash.setFg(termId, color)` | Term ID, color | BOOL | Sets foreground using an ANSI name, a 0–255 palette index, or RGB `[r,g,b]`. |
+| `uibash.setBg(termId, color)` | Term ID, color | BOOL | Sets background using an ANSI name, a 0–255 palette index, or RGB `[r,g,b]`. |
+| `uibash.resetFg(termId)` | Term ID | BOOL | Restores the terminal default foreground. |
+| `uibash.resetBg(termId)` | Term ID | BOOL | Restores the terminal default background. |
+| `uibash.resetColors(termId)` | Term ID | BOOL | Restores both default colors. |
+| `uibash.setStyle(termId, style)` | Term ID, style or list | BOOL | Enables `bold`, `dim`, `italic`, `underline`, `blink`, `reverse`, `hidden`, or `strikethrough`. |
+| `uibash.unsetStyle(termId, style)` | Term ID, style or list | BOOL | Disables the specified style or styles. |
+| `uibash.resetStyle(termId)` | Term ID | BOOL | Disables all supported text styles without resetting colors. |
+| `uibash.setColors(termId, fg, bg)` | Term ID, foreground, background | BOOL | Sets both colors in one call. |
+
 
 Term IDs and subscription IDs are runtime-local numeric handles, not OS file
 descriptors. Invalid arguments, unknown sessions, unavailable terminal leases,
@@ -253,3 +263,26 @@ terminal; they are reference examples and cannot run in FLEditor's WASM runtime.
 - [Native modules overview](./README.md)
 - [Native channel](./channel.md) — shared state used by event handlers
 - [Native task](./task.md) — cooperative task execution and event handlers
+
+
+## Colors and text styles (UIBASH-v44)
+
+Colors accept a standard name (`"red"`, `"green"`, `"brightcyan"`, etc.), an
+ANSI 256-color palette index from 0 through 255, or an RGB list containing
+exactly three integer components from 0 through 255. RGB is always expressed
+as `[r, g, b]`; separate RGB arguments are not supported.
+
+```flat
+uibash.setFg(term, [255, 140, 0])
+uibash.setBg(term, [30, 30, 30])
+uibash.setStyle(term, ["bold", "underline"])
+uibash.write(term, "Orange highlighted text")
+uibash.unsetStyle(term, "underline")
+uibash.resetStyle(term)
+uibash.resetColors(term)
+```
+
+Style calls accept either one style name or a list of style names. `resetStyle`
+leaves foreground and background colors unchanged; `resetColors` leaves text
+styles unchanged. These functions emit ANSI SGR sequences, so support depends
+on the terminal's ANSI/VT capabilities.

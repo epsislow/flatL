@@ -701,6 +701,15 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("uibash", "cursor", "uibash.cursor(termId, visible) -> BOOL"),
     META_SIG("uibash", "flush", "uibash.flush(termId) -> bytesWritten (nonblocking)"),
     META_SIG("uibash", "moveCursorBy", "uibash.moveCursorBy(termId, dx, dy) -> BOOL (relative columns and rows; negative values move left/up)"),
+    META_SIG("uibash", "setFg", "uibash.setFg(termId, color) -> BOOL; color: ANSI name, 0..255 palette index, or [r,g,b]"),
+    META_SIG("uibash", "setBg", "uibash.setBg(termId, color) -> BOOL; color: ANSI name, 0..255 palette index, or [r,g,b]"),
+    META_SIG("uibash", "resetFg", "uibash.resetFg(termId) -> BOOL"),
+    META_SIG("uibash", "resetBg", "uibash.resetBg(termId) -> BOOL"),
+    META_SIG("uibash", "resetColors", "uibash.resetColors(termId) -> BOOL"),
+    META_SIG("uibash", "setStyle", "uibash.setStyle(termId, style|string-list) -> BOOL; bold, dim, italic, underline, blink, reverse, hidden, strikethrough"),
+    META_SIG("uibash", "unsetStyle", "uibash.unsetStyle(termId, style|string-list) -> BOOL"),
+    META_SIG("uibash", "resetStyle", "uibash.resetStyle(termId) -> BOOL"),
+    META_SIG("uibash", "setColors", "uibash.setColors(termId, foreground, background) -> BOOL"),
 };
 
 int flat_native_is_core_module(const char *mod) {

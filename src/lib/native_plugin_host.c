@@ -143,6 +143,15 @@ static void register_embedded_uibash(void) {
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_CLEAR_SCREEN, flat_native_uibash_clear_screen);
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_CURSOR, flat_native_uibash_cursor);
     flat_native_plugin_register(FLAT_NATIVE_UIBASH_FLUSH, flat_native_uibash_flush);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_SET_FG, flat_native_uibash_set_fg);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_SET_BG, flat_native_uibash_set_bg);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_RESET_FG, flat_native_uibash_reset_fg);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_RESET_BG, flat_native_uibash_reset_bg);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_RESET_COLORS, flat_native_uibash_reset_colors);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_SET_STYLE, flat_native_uibash_set_style);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_UNSET_STYLE, flat_native_uibash_unset_style);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_RESET_STYLE, flat_native_uibash_reset_style);
+    flat_native_plugin_register(FLAT_NATIVE_UIBASH_SET_COLORS, flat_native_uibash_set_colors);
 }
 #endif
 

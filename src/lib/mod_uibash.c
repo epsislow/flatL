@@ -897,3 +897,124 @@ int flat_native_uibash_flush(FlatNativeCtx *ctx) {
     *ctx->io_status = FLAT_IO_OK;
     return flat_value_set_number(ctx->out, (double)written);
 }
+
+/* UIBASH-v44: terminal SGR colors and text styles. */
+static int uibash_color_code(FlatNativeCtx *ctx, const char *expr, int background,
+                             char *out, size_t out_size) {
+    FlatValue v, item;
+    double n;
+    int len = 0, i, rgb[3];
+    char name[32];
+    static const char *names[] = {"black","red","green","yellow","blue","magenta","cyan","white",
+                                  "brightblack","brightred","brightgreen","brightyellow","brightblue","brightmagenta","brightcyan","brightwhite"};
+    memset(&v, 0, sizeof v);
+    if (flat_native_parse_expr(ctx, expr, &v) != 0) return -1;
+    if (v.tag == VAL_STR_INLINE || v.tag == VAL_STR_REF) {
+        if (flat_value_get_cstr(&v, ctx->pool, name, sizeof name) != 0) goto fail;
+        for (i = 0; i < 16; ++i) if (strcmp(name, names[i]) == 0) break;
+        if (i == 16) goto fail;
+        if (i < 8) len = snprintf(out, out_size, "\033[%dm", (background ? 40 : 30) + i);
+        else len = snprintf(out, out_size, "\033[%dm", (background ? 100 : 90) + i - 8);
+    } else if (v.tag == VAL_NUMBER) {
+        n = flat_number_as_f64(&v);
+        if (n < 0 || n > 255 || n != (double)(int)n) goto fail;
+        len = snprintf(out, out_size, "\033[%d;5;%dm", background ? 48 : 38, (int)n);
+    } else if (v.tag == VAL_LIST) {
+        if (flat_list_len(ctx->coll, v.u.coll_id, &len) != 0 || len != 3) goto fail;
+        for (i = 0; i < 3; ++i) {
+            if (flat_list_get(ctx->coll, v.u.coll_id, i, &item) != 0 || item.tag != VAL_NUMBER) goto fail;
+            n = flat_number_as_f64(&item);
+            if (n < 0 || n > 255 || n != (double)(int)n) goto fail;
+            rgb[i] = (int)n;
+        }
+        len = snprintf(out, out_size, "\033[%d;2;%d;%d;%dm", background ? 48 : 38, rgb[0], rgb[1], rgb[2]);
+    } else goto fail;
+    flat_value_release(ctx->coll, ctx->pool, &v);
+    return len >= 0 && (size_t)len < out_size ? len : -1;
+fail:
+    flat_value_release(ctx->coll, ctx->pool, &v);
+    return -1;
+}
+
+static int uibash_style_code(const char *style, int enable) {
+    static const char *names[] = {"bold","dim","italic","underline","blink","reverse","hidden","strikethrough"};
+    static const int on[] = {1,2,3,4,5,7,8,9};
+    static const int off[] = {22,22,23,24,25,27,28,29};
+    int i;
+    for (i = 0; i < 8; ++i) if (strcmp(style, names[i]) == 0) return enable ? on[i] : off[i];
+    return -1;
+}
+
+static int uibash_emit_sgr(FlatNativeCtx *ctx, FlatRuntime *runtime, FlatUibashCore *core,
+                           uint32_t term_id, const char *seq, size_t n) {
+    if (uibash_output_append_checked(ctx, runtime, core, term_id, seq, n) != 0) return -1;
+    *ctx->io_status = FLAT_IO_OK;
+    return flat_value_set_bool(ctx->out, 1);
+}
+
+static int uibash_color_native(FlatNativeCtx *ctx, int mode) {
+    FlatRuntime *runtime; FlatUibashCore *core;
+    char raw[FGIR_MAX_LINE], *parts[3], seq[96]; uint32_t term; int count, n;
+    static const char *reset[] = {"\033[39m","\033[49m","\033[39;49m"};
+    if (uibash_prepare(ctx,&runtime,&core)!=0 || !ctx->inner) return uibash_fail(ctx,"uibash.color.args");
+    snprintf(raw,sizeof raw,"%s",ctx->inner);
+    if (mode < 3) {
+        if (uibash_split_args(raw,parts,3,&count)!=0 || count!=2 || uibash_parse_term_id(ctx,parts[0],&term)!=0 ||
+            (n=uibash_color_code(ctx,parts[1],mode==1,seq,sizeof seq))<0) return uibash_fail(ctx,"uibash.color.value");
+    } else {
+        if (uibash_parse_term_id(ctx,raw,&term)!=0) return uibash_fail(ctx,"uibash.color.args");
+        n=(int)strlen(reset[mode-3]); memcpy(seq,reset[mode-3],(size_t)n);
+    }
+    return uibash_emit_sgr(ctx,runtime,core,term,seq,(size_t)n);
+}
+int flat_native_uibash_set_fg(FlatNativeCtx *c){return uibash_color_native(c,0);}
+int flat_native_uibash_set_bg(FlatNativeCtx *c){return uibash_color_native(c,1);}
+int flat_native_uibash_reset_fg(FlatNativeCtx *c){return uibash_color_native(c,3);}
+int flat_native_uibash_reset_bg(FlatNativeCtx *c){return uibash_color_native(c,4);}
+int flat_native_uibash_reset_colors(FlatNativeCtx *c){return uibash_color_native(c,5);}
+
+static int uibash_style_native(FlatNativeCtx *ctx, int mode) {
+    FlatRuntime *runtime; FlatUibashCore *core; char raw[FGIR_MAX_LINE], *parts[2], seq[256];
+    uint32_t term; int count, n=0, i, len, code, rc; FlatValue v, item; char style[32];
+    if (uibash_prepare(ctx,&runtime,&core)!=0 || !ctx->inner) return uibash_fail(ctx,"uibash.style.args");
+    snprintf(raw,sizeof raw,"%s",ctx->inner);
+    if (mode==2) {
+        if (uibash_parse_term_id(ctx,raw,&term)!=0) return uibash_fail(ctx,"uibash.style.args");
+        return uibash_emit_sgr(ctx,runtime,core,term,"\033[22;23;24;25;27;28;29m",23);
+    }
+    if (uibash_split_args(raw,parts,2,&count)!=0 || count!=2 || uibash_parse_term_id(ctx,parts[0],&term)!=0 ||
+        flat_native_parse_expr(ctx,parts[1],&v)!=0) return uibash_fail(ctx,"uibash.style.args");
+    len=1;
+    if (v.tag==VAL_LIST) { if(flat_list_len(ctx->coll,v.u.coll_id,&len)!=0 || len<1 || len>8) goto bad; }
+    else if(v.tag!=VAL_STR_INLINE && v.tag!=VAL_STR_REF) goto bad;
+    for(i=0;i<len;i++) {
+        if(v.tag==VAL_LIST) { if(flat_list_get(ctx->coll,v.u.coll_id,i,&item)!=0 || flat_value_get_cstr(&item,ctx->pool,style,sizeof style)!=0) goto bad; }
+        else if(flat_value_get_cstr(&v,ctx->pool,style,sizeof style)!=0) goto bad;
+        code=uibash_style_code(style,mode==0); if(code<0) goto bad;
+        rc=snprintf(seq+n,sizeof seq-(size_t)n,"%s%d",i?";":"\033[",code);
+        if (rc < 0 || (size_t)rc >= sizeof seq - (size_t)n) goto bad;
+        n += rc;
+    }
+    if (n + 1 >= (int)sizeof seq) goto bad;
+    seq[n++] = 'm';
+    flat_value_release(ctx->coll,ctx->pool,&v);
+    return uibash_emit_sgr(ctx,runtime,core,term,seq,(size_t)n);
+bad:
+    flat_value_release(ctx->coll,ctx->pool,&v);
+    return uibash_fail(ctx,"uibash.style.value");
+}
+int flat_native_uibash_set_style(FlatNativeCtx *c){return uibash_style_native(c,0);}
+int flat_native_uibash_unset_style(FlatNativeCtx *c){return uibash_style_native(c,1);}
+int flat_native_uibash_reset_style(FlatNativeCtx *c){return uibash_style_native(c,2);}
+
+int flat_native_uibash_set_colors(FlatNativeCtx *ctx) {
+    FlatRuntime *runtime; FlatUibashCore *core; char raw[FGIR_MAX_LINE], *parts[3], fg[96], bg[96], seq[196];
+    uint32_t term; int count,n1,n2;
+    if(uibash_prepare(ctx,&runtime,&core)!=0 || !ctx->inner) return uibash_fail(ctx,"uibash.setColors.args");
+    snprintf(raw,sizeof raw,"%s",ctx->inner);
+    if(uibash_split_args(raw,parts,3,&count)!=0 || count!=3 || uibash_parse_term_id(ctx,parts[0],&term)!=0 ||
+       (n1=uibash_color_code(ctx,parts[1],0,fg,sizeof fg))<0 || (n2=uibash_color_code(ctx,parts[2],1,bg,sizeof bg))<0)
+       return uibash_fail(ctx,"uibash.setColors.value");
+    memcpy(seq,fg,(size_t)n1); memcpy(seq+n1,bg,(size_t)n2);
+    return uibash_emit_sgr(ctx,runtime,core,term,seq,(size_t)(n1+n2));
+}
