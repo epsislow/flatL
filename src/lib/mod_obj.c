@@ -5,6 +5,7 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int split_two_args(char *inner, char **left, char **right) {
@@ -473,32 +474,43 @@ int flat_native_obj_set2(FlatNativeCtx *ctx) {
 
 static int build_key_value_lists(FlatNativeCtx *ctx, uint32_t obj_id, int keys_not_values,
                                  uint32_t *out_list_id) {
-    FlatValue items[FLAT_OBJ_MAX_KEYS];
+    FlatValue *items = NULL;
     int len;
     int i;
+    int rc = -1;
     const char *k;
     FlatValue v;
 
     if (flat_obj_len(ctx->coll, obj_id, &len) != 0) {
         return -1;
     }
+    if (len == 0) {
+        return flat_list_empty(ctx->coll, ctx->pool, out_list_id);
+    }
+    if ((size_t)len > SIZE_MAX / sizeof(*items)) {
+        return -1;
+    }
+    items = (FlatValue *)malloc((size_t)len * sizeof(*items));
+    if (!items) {
+        return -1;
+    }
     for (i = 0; i < len; i++) {
         if (flat_obj_entry_at(ctx->coll, obj_id, i, &k, &v) != 0 || !k) {
-            return -1;
+            goto out;
         }
         if (keys_not_values) {
             size_t klen = strlen(k);
             if (flat_value_set_str_inline(&items[i], k, klen) != 0) {
-                return -1;
+                goto out;
             }
         } else {
             items[i] = v;
         }
     }
-    if (len == 0) {
-        return flat_list_empty(ctx->coll, ctx->pool, out_list_id);
-    }
-    return flat_list_build(ctx->coll, ctx->pool, items, len, out_list_id);
+    rc = flat_list_build(ctx->coll, ctx->pool, items, len, out_list_id);
+out:
+    free(items);
+    return rc;
 }
 
 int flat_native_obj_keys(FlatNativeCtx *ctx) {
@@ -547,8 +559,8 @@ int flat_native_obj_from_kvs(FlatNativeCtx *ctx) {
     char *vals_s;
     FlatValue keys_v;
     FlatValue vals_v;
-    char keys_buf[FLAT_OBJ_MAX_KEYS][FLAT_OBJ_KEY_MAX + 1];
-    FlatValue vals_arr[FLAT_OBJ_MAX_KEYS];
+    char (*keys_buf)[FLAT_OBJ_KEY_MAX + 1] = NULL;
+    FlatValue *vals_arr = NULL;
     uint32_t obj_id;
     int n_keys;
     int n_vals;
@@ -581,9 +593,22 @@ int flat_native_obj_from_kvs(FlatNativeCtx *ctx) {
         obj_fail(ctx, "obj.from_kvs.len");
         goto out_release;
     }
-    if (n_keys > FLAT_OBJ_MAX_KEYS) {
+    if (n_keys > flat_coll_limit_obj_fields(ctx->coll)) {
         obj_fail(ctx, "obj.full");
         goto out_release;
+    }
+    if (n_keys > 0) {
+        if ((size_t)n_keys > SIZE_MAX / sizeof(*keys_buf) ||
+            (size_t)n_keys > SIZE_MAX / sizeof(*vals_arr)) {
+            obj_fail(ctx, "obj.full");
+            goto out_release;
+        }
+        keys_buf = (char (*)[FLAT_OBJ_KEY_MAX + 1])calloc((size_t)n_keys, sizeof(*keys_buf));
+        vals_arr = (FlatValue *)malloc((size_t)n_keys * sizeof(*vals_arr));
+        if (!keys_buf || !vals_arr) {
+            obj_fail(ctx, "obj.full");
+            goto out_release;
+        }
     }
     for (i = 0; i < n_keys; i++) {
         FlatValue key_v;
@@ -614,6 +639,8 @@ int flat_native_obj_from_kvs(FlatNativeCtx *ctx) {
     }
     rc = 0;
 out_release:
+    free(keys_buf);
+    free(vals_arr);
     flat_native_parse_rhs_release(ctx, &keys_v);
     flat_native_parse_rhs_release(ctx, &vals_v);
     return rc;
