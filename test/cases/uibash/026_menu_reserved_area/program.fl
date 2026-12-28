@@ -3,7 +3,7 @@ use native channel
 use native math
 
 #main
-  term = uibash.createTerm()
+  term = uibash.createTerm({redrawInterval: 300})
   state = channel.create()
   channel.set(state, 'selected', 0)
   sub = uibash.on(term, 'key', #onKey, state)

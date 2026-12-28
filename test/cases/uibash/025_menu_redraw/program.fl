@@ -3,7 +3,7 @@ use native channel
 use native math
 
 #main
-  term = uibash.createTerm()
+  term = uibash.createTerm({redrawInterval: 300})
   state = channel.create()
   channel.set(state, 'selected', 0)
   sub = uibash.on(term, 'key', #onKey, state)
@@ -14,7 +14,7 @@ use native math
   uibash.writeAt(term, 1, 1, 'Chose:') == true
   uibash.writeAt(term, 3, 2, 'Alfa [x]') == true
   uibash.writeAt(term, 3, 3, 'Beta [ ]') == true
-  uibash.writeAt(term, 3, 4, 'Gamma [ ]') == true
+  uibash.writeAt(term, 3, 4, 'Gamma[ ]') == true
   uibash.writeAt(term, 1, 6, 'use w:up, s:down, q:quit, enter:select') == true
 
   uibash.wait(term) == true
