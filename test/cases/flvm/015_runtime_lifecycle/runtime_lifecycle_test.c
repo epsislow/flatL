@@ -1,4 +1,5 @@
 #include "flat_runtime.h"
+#include "flat_native.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -16,6 +17,12 @@ int flat_runtime_udp_close_all(FlatRuntime *runtime) {
     (void)runtime;
     return 0;
 }
+
+/* flat_runtime_destroy() participates in proc shutdown; this test does not link mod_proc.c. */
+void flat_native_proc_owner_destroy(void *owner) { (void)owner; }
+int flat_native_proc_runtime_drain(void *runtime) { (void)runtime; return 0; }
+int flat_native_proc_runtime_cancel(void *runtime) { (void)runtime; return 0; }
+int flat_native_proc_runtime_poll(void *runtime) { (void)runtime; return 0; }
 
 static atomic_int g_vm_started = ATOMIC_VAR_INIT(0);
 static atomic_int g_vm_release = ATOMIC_VAR_INIT(0);

@@ -344,7 +344,9 @@ int flat_uibash_terminal_poll(FlatUibashCore *core, uint32_t term_id,
     return rc;
 }
 
-#elif defined(FLAT_WASM_BUILD) || defined(__EMSCRIPTEN__)
+/* Real WASM only (emcc + FLAT_WASM_BUILD). Host "wasm branch" tests use -D__EMSCRIPTEN__
+ * without Emscripten headers and fall through to the stub backend below. */
+#elif defined(FLAT_WASM_BUILD)
 #include "flat_wasm_io.h"
 #include <emscripten.h>
 #include <string.h>
