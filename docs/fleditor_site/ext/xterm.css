@@ -90,7 +90,8 @@
     display: block;
 }
 
-/* UIBASH owns terminal input: keep IME composition functional but hide its overlay. */
+/* UIBASH owns terminal input: hide the composition overlay; fleditor.js forwards
+   compositionupdate to WASM incrementally so mobile IME does not need Enter. */
 .xterm.uibash-input-active .composition-view {
     display: none !important;
 }

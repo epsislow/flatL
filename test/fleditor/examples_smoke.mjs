@@ -24,6 +24,9 @@ for (const [label, condition] of [
   ['WASM cancellation is observed by scheduled runtime', runtimeSource.includes('flat_wasm_cancel_requested()')],
   ['WASM cancellation request is rejected when idle', wasmSource.includes('if (!g_run_active) return -1;')],
   ['terminal input is woken on Stop', editorSource.includes('if (ioPendingWake) finishIoWake(\'\', IO_PANIC_CANCEL)')],
+  ['UIBASH live IME compositionupdate forwarding', editorSource.includes('uibashImeFlushCompositionData') &&
+    editorSource.includes("'compositionupdate'")],
+  ['UIBASH onData dedupes after incremental IME', editorSource.includes('uibashImeDedupeOnData')],
 ]) {
   if (!condition) throw new Error('missing execution cancellation behavior: ' + label);
 }

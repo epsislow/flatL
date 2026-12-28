@@ -5031,6 +5031,91 @@
   }
 
   let uibashWasmTerminalLease = 0;
+  /** UTF-8 already forwarded during the active IME composition (prefix of e.data). */
+  let uibashImeSent = '';
+  /** Full IME string xterm may resend via onData after compositionend; dedupe once. */
+  let uibashImeDedupeOnData = '';
+  let uibashImeHooksInstalled = false;
+
+  function uibashResetImeState() {
+    uibashImeSent = '';
+    uibashImeDedupeOnData = '';
+  }
+
+  function uibashForwardInputToWasm(data) {
+    if (!data || !uibashWasmTerminalLease || !wasmModule || !wasmModule.HEAPU8 ||
+        typeof wasmModule._flat_wasm_uibash_input !== 'function') {
+      return;
+    }
+    const bytes = new TextEncoder().encode(data);
+    if (!bytes.length) return;
+    const ptr = wasmModule._malloc(bytes.length);
+    if (!ptr) return;
+    try {
+      wasmModule.HEAPU8.set(bytes, ptr);
+      wasmModule._flat_wasm_uibash_input(uibashWasmTerminalLease, ptr, bytes.length);
+    } finally {
+      wasmModule._free(ptr);
+    }
+  }
+
+  function uibashImeFlushCompositionData(composed) {
+    if (!uibashWasmTerminalLease) return;
+    if (composed == null) composed = '';
+    let delta;
+    if (composed.startsWith(uibashImeSent)) {
+      delta = composed.slice(uibashImeSent.length);
+    } else {
+      let common = 0;
+      const n = Math.min(composed.length, uibashImeSent.length);
+      while (common < n && composed.charCodeAt(common) === uibashImeSent.charCodeAt(common)) {
+        common += 1;
+      }
+      delta = composed.slice(common);
+    }
+    uibashImeSent = composed;
+    if (delta) uibashForwardInputToWasm(delta);
+  }
+
+  function uibashHandleWasmTerminalData(data) {
+    if (!uibashWasmTerminalLease) return false;
+    let chunk = data;
+    if (uibashImeDedupeOnData) {
+      if (chunk === uibashImeDedupeOnData) {
+        uibashImeDedupeOnData = '';
+        return true;
+      }
+      if (chunk.startsWith(uibashImeDedupeOnData)) {
+        chunk = chunk.slice(uibashImeDedupeOnData.length);
+        uibashImeDedupeOnData = '';
+      } else {
+        uibashImeDedupeOnData = '';
+      }
+    }
+    if (chunk) uibashForwardInputToWasm(chunk);
+    return true;
+  }
+
+  function uibashInstallImeHooks() {
+    if (!term || !term.textarea || uibashImeHooksInstalled) return;
+    const ta = term.textarea;
+    const capture = { capture: true };
+    ta.addEventListener('compositionstart', function () {
+      if (!uibashWasmTerminalLease) return;
+      uibashResetImeState();
+    }, capture);
+    ta.addEventListener('compositionupdate', function (e) {
+      if (!uibashWasmTerminalLease) return;
+      uibashImeFlushCompositionData(e.data || '');
+    }, capture);
+    ta.addEventListener('compositionend', function (e) {
+      if (!uibashWasmTerminalLease) return;
+      uibashImeFlushCompositionData(e.data || '');
+      if (uibashImeSent) uibashImeDedupeOnData = uibashImeSent;
+      uibashImeSent = '';
+    }, capture);
+    uibashImeHooksInstalled = true;
+  }
 
   function handleTerminalIoData(data) {
     if (!programInputUsesTerminal() || !ioPendingWake || !term) {
@@ -5377,21 +5462,10 @@
       term.focus();
     });
     term.onData(function (data) {
-      if (uibashWasmTerminalLease && wasmModule && wasmModule.HEAPU8 &&
-          typeof wasmModule._flat_wasm_uibash_input === 'function') {
-        const bytes = new TextEncoder().encode(data);
-        const ptr = wasmModule._malloc(bytes.length);
-        if (!ptr) return;
-        try {
-          wasmModule.HEAPU8.set(bytes, ptr);
-          wasmModule._flat_wasm_uibash_input(uibashWasmTerminalLease, ptr, bytes.length);
-        } finally {
-          wasmModule._free(ptr);
-        }
-        return;
-      }
+      if (uibashHandleWasmTerminalData(data)) return;
       handleTerminalIoData(data);
     });
+    uibashInstallImeHooks();
     scheduleLayoutRefresh();
   }
 
@@ -5427,6 +5501,8 @@
       flatWasmUibashAcquire: function (termId) {
         if (!term || uibashWasmTerminalLease) return 0;
         uibashWasmTerminalLease = termId | 0;
+        uibashResetImeState();
+        uibashInstallImeHooks();
         if (term.element) term.element.classList.add('uibash-input-active');
         return 1;
       },
@@ -5434,6 +5510,7 @@
         if (!term || !uibashWasmTerminalLease || uibashWasmTerminalLease !== (termId | 0)) return 0;
         term.write('\x1b[0m');
         uibashWasmTerminalLease = 0;
+        uibashResetImeState();
         if (term.element) term.element.classList.remove('uibash-input-active');
         return 1;
       },
@@ -7086,6 +7163,8 @@
     if (running || runStarting || fbDumping) return;
     // Clear stale UIBASH IME styling before starting a new run.
     if (term && term.element) term.element.classList.remove('uibash-input-active');
+    uibashWasmTerminalLease = 0;
+    uibashResetImeState();
     if (projectMutationCount > 0) {
       await showAlert('Wait for the current Project Explorer operation to finish before starting the runtime.', 'Run');
       return;

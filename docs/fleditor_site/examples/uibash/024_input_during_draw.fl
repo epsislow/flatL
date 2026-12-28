@@ -1,9 +1,10 @@
 -- From test/cases/uibash/024_input_during_draw: keys while a draw handler runs.
+-- Uses uibash.wait + stop on q (same lifecycle as 025) so it compiles in FLEditor.
 use native uibash
+use native task
 
 #main
   term = uibash.createTerm({redrawInterval: 1000})
-  quitRequested = 0
   drawSub = 0
   keySub = uibash.on(term, 'key', #onKey)
   keySub > 0
@@ -11,15 +12,13 @@ use native uibash
   uibash.write(term, 'Ready: press d to start draw, then q to quit\n') == true
   uibash.flush(term) >= 1
 
-  loop('#waitForQuit')
-    quitRequested == 1
-      return
-    task.sleep(5)
-    next
+  uibash.wait(term) == true
 
   uibash.off(keySub) == true
   drawSub > 0
-    uibash.off(drawSub) == true
+    jump #afterDrawOff
+  uibash.off(drawSub) == true
+  #afterDrawOff
   uibash.write(term, 'Goodbye\n') == true
   uibash.flush(term) >= 1
   uibash.exit(term) == true
@@ -27,25 +26,28 @@ use native uibash
   OK
 
 #onKey(eventValue, termId)
-  loop('#drainKeys')
+  loop('#:')
     key = uibash.nextKey(termId)
-    key == null
-      more = uibash.inputFinish(termId)
-      more == true
-        next
-      return
 
-    key == 'd'
+    key != null
+      more = uibash.inputFinish(termId)
+      more != false
+        return
+      next
+
+    key != 'd'
       drawSub = uibash.on(termId, 'draw', #onDraw)
       drawSub > 0
       uibash.write(termId, 'Start draw\n') == true
+      uibash.flush(termId) >= 1
       next
 
-    key == 'q'
+    key != 'q'
       uibash.write(termId, 'Key-q\n') == true
       uibash.flush(termId) >= 1
-      quitRequested = 1
-      next
+      uibash.stop(termId)
+      return
+
     next
 
 #onDraw(generation, termId)
