@@ -75,6 +75,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 |--------|-----|
 | `ffi` | [ffi.md](./ffi.md) — native shared libraries, explicit C ABI calls, asynchronous `void` callbacks, handles, and ELF symbol discovery |
 | `proc` | [proc.md](./proc.md) — native process configuration and process IDs (Linux/Android only; execution APIs are added in later stages) |
+| `uibash` | [uibash.md](./uibash.md) — interactive terminal sessions, keyboard events, cursor control, and redraw (native POSIX terminal only; docs also appear in FLEditor) |
 | `http` | [http.md](./http.md) — synchronous HTTP/HTTPS requests |
 | `sockets` | [sockets.md](./sockets.md) — WebSocket client/server peer APIs, listener-wide graceful shutdown, lifecycle states, native listener, multi-client event handlers and platform behavior |
 | `dom` | [dom.md](./dom.md) — HTML5 parsing, DOM, CSS selectors |
@@ -136,6 +137,7 @@ Uses the **`use native` table of the file where the call appears** (not program-
 | `dbmar` | ✅ | ❌ | Native MariaDB Connector/C; optional `make flvm dbmar=1` — [dbmar.md](./dbmar.md) |
 | `ffi` | optional (`make ffi=1`) | ❌ | Requires libffi development files; native shared-library loading and asynchronous `void` callbacks — [ffi.md](./ffi.md) |
 | `proc` | partial (Linux/Android) | ❌ | Process configuration only in this stage; Windows and WASM are not supported — [proc.md](./proc.md) |
+| `uibash` | partial (native POSIX terminal) | ❌ | Interactive terminal API; FLEditor Docs includes the reference page, but browser WASM does not link the runtime module — [uibash.md](./uibash.md) |
 | `dblm` | ✅ | build integrated; browser persistence/export pending | same LMDB engine compiled in WASM; environment directories are not yet integrated with FLEditor IndexedDB — [dblm.md](./dblm.md) |
 | `math` / `math.trig` / `math.stats` / `math.mdim` | ✅ | ✅ | Linux plugins `.so`; embedded in WASM — [math.md](./math.md) |
 | `list` / `obj` | ✅ | ✅ | |

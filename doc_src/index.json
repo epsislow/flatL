@@ -447,6 +447,14 @@
       "searchExtra": "Native proc POSIX process creation configuration process ID executable argv working directory environment stdin stdout stderr Linux Android Termux"
     },
     {
+      "id": "uibash-native",
+      "label": "Native uibash",
+      "file": "natives/uibash.md",
+      "group": "Native & system",
+      "searchPrimary": "uibash",
+      "searchExtra": "Native uibash terminal UI interactive terminal keyboard input key events cursor redraw writeAt moveCursor moveCursorBy FLEditor documentation"
+    },
+    {
       "id": "http-native",
       "label": "Native http",
       "file": "natives/http.md",
