@@ -1,0 +1,44 @@
+-- UIBASH keyboard drain in FLEditor (xterm.js). Press any key; q quits.
+-- Drain pattern matches uibash/025_menu_redraw.fl (guard on empty FIFO).
+use native uibash
+
+#main
+  term = uibash.createTerm()
+  sub = uibash.on(term, 'key', #onKey)
+  sub > 0
+  uibash.enter(term) == true
+
+  uibash.write(term, 'UIBASH WASM input test\r\n') == true
+  uibash.write(term, 'Apasa orice tasta. q = quit\r\n') == true
+  uibash.flush(term) >= 1
+
+  uibash.wait(term) == true
+
+  uibash.off(sub) == true
+  uibash.write(term, 'Goodbye\r\n') == true
+  uibash.flush(term) >= 1
+  uibash.exit(term) == true
+  uibash.destroyTerm(term) == true
+  OK
+
+#onKey(eventValue, termId)
+  loop('#:')
+    key = uibash.nextKey(termId)
+
+    key != null
+      more = uibash.inputFinish(termId)
+      more != false
+        return
+      next
+
+    io.outln(key)
+    uibash.write(termId, 'Key: ') == true
+    uibash.write(termId, key) == true
+    uibash.write(termId, '\r\n') == true
+    uibash.flush(termId) >= 1
+
+    key != 'q'
+      uibash.stop(termId)
+      return
+
+    next

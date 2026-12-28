@@ -50,6 +50,9 @@ Curated `.fl` samples shipped with the browser playground. Paths in the editor p
 | `virtual_udp_request_reply.fl` | in-memory UDP request/reply using `sockets.udp*` and Channel; works in FLEditor WASM without a gateway |
 | `native_only/raw_udp_server_reply.fl` + `native_only/raw_udp_client_request.fl` | native-runtime UDP request/reply source references; not runnable in browser WASM (see `native_only/README.md`) |
 | `dbmar/*.fl` | MariaDB/MySQL teaching copies (`connect`, CRUD, binds, `rowObj`+`while`, MySQL DSN); **native `flvm` only** — see `dbmar/README.md`; not in WASM |
+| `uibash/wasm_input_keys.fl` | UIBASH terminal key echo and quit (`q`); WASM/mobile-friendly input drain |
+| `uibash/024_input_during_draw.fl` | UIBASH keys + `draw` callback while `task.sleep` runs (from test `024`) |
+| `uibash/025_menu_redraw.fl` | UIBASH menu (`w`/`s`/`enter`/`q`) with `channel` + `writeAt` (from test `025`) |
 
 **Reset project** reloads `main.fl` plus all files listed in `manifest.json`.
 

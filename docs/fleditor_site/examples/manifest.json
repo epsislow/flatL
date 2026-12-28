@@ -103,6 +103,10 @@
     "dblm/30_resize_events.fl",
     "dblm/31_wait_resize.fl",
     "dblm/products.jsonl",
-    "dblm/README.MD"
+    "dblm/README.MD",
+    "uibash/README.md",
+    "uibash/wasm_input_keys.fl",
+    "uibash/024_input_during_draw.fl",
+    "uibash/025_menu_redraw.fl"
   ]
 }
