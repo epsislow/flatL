@@ -37,9 +37,13 @@ that the session has successfully entered its terminal lease.
 A terminal session is created with `createTerm()`, activated with `enter()`,
 used while the program waits for input, then exited and destroyed. `enter()`
 acquires the process terminal and saves the state needed for restoration.
-`exit()` restores that state. `destroyTerm()` releases the session and cancels
-its subscriptions; it waits cooperatively for already-running handlers to
-finish. Do not destroy a session from one of its own active event handlers.
+`exit()` restores that state and emits an ANSI SGR reset (`ESC[0m`) so the
+terminal's foreground, background, and text attributes return to their defaults.
+`destroyTerm()` performs the same terminal cleanup if the session is still
+entered, then cancels its subscriptions; it waits cooperatively for
+already-running handlers to finish. Programs do not need to call
+`resetColors()` or `resetStyle()` before closing a session. Do not destroy a
+session from one of its own active event handlers.
 
 `wait()` is cooperative: it yields while the session is running and returns
 when `stop(termId)` has been requested. It is not a blocking OS read. The
@@ -53,9 +57,9 @@ queued keys using `nextKey()` and acknowledge the input edge using
 |---|---|---|---|
 | `uibash.createTerm([options])` | Optional object; currently `redrawInterval` (integer milliseconds, default `1000`) | NUMBER — term ID | Creates a runtime-local terminal session. `redrawInterval: 100` selects a 100 ms redraw interval. |
 | `uibash.termExists(termId)` | Term ID | BOOL | Checks whether the session exists. |
-| `uibash.destroyTerm(termId)` | Term ID | BOOL | Releases terminal state, cancels owned subscriptions, waits for active handlers, and destroys the session. Returns false if the ID does not exist. |
+| `uibash.destroyTerm(termId)` | Term ID | BOOL | Resets terminal SGR state and releases terminal state if entered, cancels owned subscriptions, waits for active handlers, and destroys the session. Returns false if the ID does not exist. |
 | `uibash.enter(termId)` | Term ID | BOOL | Acquires the terminal lease and enters interactive mode. |
-| `uibash.exit(termId)` | Term ID | BOOL | Releases the terminal lease and restores terminal state. |
+| `uibash.exit(termId)` | Term ID | BOOL | Emits ANSI SGR reset (`ESC[0m`), releases the terminal lease, and restores terminal settings. |
 | `uibash.wait(termId)` | Term ID | BOOL | Cooperatively waits until `stop()` marks the session stopped. |
 | `uibash.stop(termId)` | Term ID | BOOL | Requests that `wait()` return. Safe to call from an event handler. |
 | `uibash.pollInput(termId)` | Term ID | NUMBER — event flags | Performs one nonblocking input poll. Flags: `1` data, `2` resize, `4` EOF. Normally driven by the host/UI input pump. |
@@ -256,7 +260,8 @@ terminal; they are reference examples and cannot run in FLEditor's WASM runtime.
 5. On normal completion, call `stop()` so `wait()` can return.
 6. Call `off()` to cancel and settle subscriptions.
 7. Call `exit()` to restore terminal settings, then `destroyTerm()`.
-8. Ensure error and early-exit paths also restore the cursor and terminal lease.
+8. `exit()` and an entered session's `destroyTerm()` automatically reset ANSI colors and styles; explicit reset calls are only needed while the session remains open.
+9. Ensure error and early-exit paths also restore the cursor and terminal lease.
 
 ## Related
 

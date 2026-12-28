@@ -1,0 +1,70 @@
+use native uibash
+
+#main
+  term = uibash.createTerm()
+  uibash.enter(term) == true
+
+  uibash.clearScreen(term)
+  uibash.setStyle(term, 'bold')
+  uibash.setFg(term, 'brightcyan')
+  uibash.write(term, 'UIBASH v44 - ANSI colors and styles demo')
+  uibash.write(term, '\n')
+
+  uibash.resetStyle(term)
+  uibash.setFg(term, 'white')
+  uibash.write(term, 'Named foreground colors: ')
+  uibash.setFg(term, 'red')
+  uibash.write(term, ' red ')
+  uibash.setFg(term, 'green')
+  uibash.write(term, ' green ')
+  uibash.setFg(term, 'yellow')
+  uibash.write(term, ' yellow ')
+  uibash.setFg(term, 'blue')
+  uibash.write(term, ' blue ')
+  uibash.setFg(term, 'magenta')
+  uibash.write(term, ' magenta ')
+  uibash.setFg(term, 'cyan')
+  uibash.write(term, ' cyan')
+  uibash.resetFg(term)
+  uibash.write(term, '\n')
+
+  uibash.setFg(term, [255, 120, 20])
+  uibash.setBg(term, [35, 40, 55])
+  uibash.write(term, ' RGB foreground + RGB background ')
+  uibash.resetColors(term)
+  uibash.write(term, '\n')
+
+  uibash.setBg(term, 24)
+  uibash.setFg(term, 231)
+  uibash.write(term, ' 256-color palette foreground/background ')
+  uibash.resetColors(term)
+  uibash.write(term, '\n')
+
+  uibash.setStyle(term, 'bold')
+  uibash.write(term, 'bold  ')
+  uibash.resetStyle(term)
+  uibash.setStyle(term, 'dim')
+  uibash.write(term, 'dim  ')
+  uibash.resetStyle(term)
+  uibash.setStyle(term, 'italic')
+  uibash.write(term, 'italic  ')
+  uibash.resetStyle(term)
+  uibash.setStyle(term, 'underline')
+  uibash.write(term, 'underline  ')
+  uibash.resetStyle(term)
+  uibash.setStyle(term, 'reverse')
+  uibash.write(term, 'reverse')
+  uibash.resetStyle(term)
+  uibash.write(term, '\n')
+
+  uibash.setFg(term, [80, 220, 160])
+  uibash.setBg(term, [30, 45, 40])
+  uibash.setStyle(term, ['bold', 'underline'])
+  uibash.write(term, ' Combined RGB + bold + underline')
+  uibash.write(term, '\n')
+  uibash.flush(term)
+
+  # Deliberately do not call resetFg/resetBg/resetColors/resetStyle here.
+  # destroyTerm() must restore the terminal SGR state automatically.
+  uibash.destroyTerm(term) == true
+  OK

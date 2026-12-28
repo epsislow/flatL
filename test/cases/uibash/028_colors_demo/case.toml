@@ -1,0 +1,8 @@
+suite = "uibash"
+mods = "uibash"
+id = 28
+desc = "UIBASH visual ANSI foreground/background, RGB colors and text styles demo; exit automatically resets terminal SGR state"
+kind = "command"
+show_output = true
+cmd = "cd {root} && case \"$(uname -s)\" in Linux*|Darwin*|FreeBSD*) ;; *) exit 0 ;; esac && cc -std=c11 -Wall -Wextra -Werror test/cases/uibash/028_colors_demo/run_with_pty.c -o {tmp}/uibash_colors_demo_pty && bin/flc -o {tmp}/uibash_colors_demo.fb test/cases/uibash/028_colors_demo/program.fl && {tmp}/uibash_colors_demo_pty bin/flvm -r {tmp}/uibash_colors_demo.fb"
+expect_exit = 0

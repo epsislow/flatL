@@ -20,7 +20,8 @@ static const unsigned char expected[] =
     "\033[22;23;24;25;27;28;29m"
     "\033[39m"
     "\033[49m"
-    "\033[39;49m";
+    "\033[39;49m"
+    "\033[0m";
 
 int main(int argc, char **argv) {
     int master_fd = -1, slave_fd = -1, status = 0;

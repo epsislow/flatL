@@ -45,8 +45,26 @@ static void uibash_terminal_dimensions(int fd, unsigned *rows, unsigned *columns
 }
 
 static int uibash_terminal_restore(void) {
+    static const char reset_sequence[] = "\033[0m";
+    size_t reset_offset = 0;
     int term_rc, term_errno = 0;
     int flags_rc;
+
+    /* SGR state belongs to the terminal, not to the FlatL process. Always
+     * restore default foreground/background and text attributes before the
+     * terminal lease is released, including runtime/destroy cleanup paths. */
+    while (reset_offset < sizeof reset_sequence - 1u) {
+        ssize_t written = write(uibash_terminal_lease.terminal_fd,
+                                reset_sequence + reset_offset,
+                                sizeof reset_sequence - 1u - reset_offset);
+        if (written > 0) {
+            reset_offset += (size_t)written;
+            continue;
+        }
+        if (written < 0 && errno == EINTR) continue;
+        break; /* Terminal restoration must still proceed if output is gone. */
+    }
+
     term_rc = tcsetattr(uibash_terminal_lease.terminal_fd, TCSANOW,
                         &uibash_terminal_lease.original);
     if (term_rc != 0) term_errno = errno;
