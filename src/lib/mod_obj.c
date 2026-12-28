@@ -76,6 +76,33 @@ static int parse_obj_arg(FlatNativeCtx *ctx, const char *expr, FlatValue *out) {
     return 0;
 }
 
+static int parse_list_arg(FlatNativeCtx *ctx, const char *expr, FlatValue *out) {
+    if (flat_native_parse_rhs(ctx, expr, out) != 0 || out->tag != VAL_LIST) {
+        return -1;
+    }
+    return 0;
+}
+
+static int key_string_from_value(FlatNativeCtx *ctx, const FlatValue *v, char *key,
+                                 size_t key_sz) {
+    size_t len;
+
+    if (!v || !key || key_sz == 0) {
+        return -1;
+    }
+    if (v->tag != VAL_STR_INLINE && v->tag != VAL_STR_REF) {
+        return -1;
+    }
+    if (flat_value_get_cstr(v, ctx->pool, key, key_sz) != 0) {
+        return -1;
+    }
+    len = strlen(key);
+    if (len == 0 || len > FLAT_OBJ_KEY_MAX) {
+        return -1;
+    }
+    return 0;
+}
+
 static int is_simple_ident(const char *s) {
     size_t i;
     if (!s || !s[0]) {
@@ -512,4 +539,82 @@ int flat_native_obj_values(FlatNativeCtx *ctx) {
     }
     flat_native_parse_rhs_release(ctx, &obj_v);
     return flat_value_set_list(ctx->out, list_id);
+}
+
+int flat_native_obj_from_kvs(FlatNativeCtx *ctx) {
+    char inner_buf[4096];
+    char *keys_s;
+    char *vals_s;
+    FlatValue keys_v;
+    FlatValue vals_v;
+    char keys_buf[FLAT_OBJ_MAX_KEYS][FLAT_OBJ_KEY_MAX + 1];
+    FlatValue vals_arr[FLAT_OBJ_MAX_KEYS];
+    uint32_t obj_id;
+    int n_keys;
+    int n_vals;
+    int i;
+    int j;
+    int rc = -1;
+
+    if (!ctx || !ctx->out || !ctx->io_status || !ctx->coll) {
+        return obj_fail(ctx, "obj.from_kvs");
+    }
+    ctx->panic_detail[0] = '\0';
+    io_ok(ctx);
+    memset(&keys_v, 0, sizeof keys_v);
+    memset(&vals_v, 0, sizeof vals_v);
+    if (!ctx->inner || ctx->inner[0] == '\0') {
+        return obj_fail(ctx, "obj.from_kvs.args");
+    }
+    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    if (split_two_args(inner_buf, &keys_s, &vals_s) != 0) {
+        return obj_fail(ctx, "obj.from_kvs.args");
+    }
+    if (parse_list_arg(ctx, keys_s, &keys_v) != 0 || parse_list_arg(ctx, vals_s, &vals_v) != 0) {
+        return obj_fail(ctx, "obj.from_kvs.type");
+    }
+    if (flat_list_len(ctx->coll, keys_v.u.coll_id, &n_keys) != 0 ||
+        flat_list_len(ctx->coll, vals_v.u.coll_id, &n_vals) != 0) {
+        goto out_release;
+    }
+    if (n_keys != n_vals) {
+        obj_fail(ctx, "obj.from_kvs.len");
+        goto out_release;
+    }
+    if (n_keys > FLAT_OBJ_MAX_KEYS) {
+        obj_fail(ctx, "obj.full");
+        goto out_release;
+    }
+    for (i = 0; i < n_keys; i++) {
+        FlatValue key_v;
+        if (flat_list_get(ctx->coll, keys_v.u.coll_id, i, &key_v) != 0) {
+            goto out_release;
+        }
+        if (key_string_from_value(ctx, &key_v, keys_buf[i], sizeof keys_buf[i]) != 0) {
+            obj_fail(ctx, "obj.from_kvs.key");
+            goto out_release;
+        }
+        for (j = 0; j < i; j++) {
+            if (strcmp(keys_buf[i], keys_buf[j]) == 0) {
+                obj_fail(ctx, "obj.from_kvs.duplicate");
+                goto out_release;
+            }
+        }
+        if (flat_list_get(ctx->coll, vals_v.u.coll_id, i, &vals_arr[i]) != 0) {
+            goto out_release;
+        }
+    }
+    if (flat_obj_build(ctx->coll, ctx->pool, keys_buf, vals_arr, n_keys, &obj_id) != 0) {
+        obj_fail(ctx, "obj.full");
+        goto out_release;
+    }
+    if (flat_value_set_object(ctx->out, obj_id) != 0) {
+        obj_fail(ctx, "obj.from_kvs");
+        goto out_release;
+    }
+    rc = 0;
+out_release:
+    flat_native_parse_rhs_release(ctx, &keys_v);
+    flat_native_parse_rhs_release(ctx, &vals_v);
+    return rc;
 }

@@ -60,6 +60,7 @@ Prints **`42`** — **`sentinel`** was not updated.
 | `remove(obj, pathString)` | OBJECT | **`obj.remove.type`** / **`.args`** / **`obj.remove.path`** — missing leaf → copy, no panic |
 | `keys(obj)` | LIST | **`obj.keys.type`** |
 | `values(obj)` | LIST | **`obj.values.type`** |
+| `from_kvs(keys, values)` | OBJECT | **`obj.from_kvs.args`** / **`obj.from_kvs.type`** / **`obj.from_kvs.len`** / **`obj.from_kvs.key`** / **`obj.from_kvs.duplicate`** / **`obj.full`** |
 | `set2(pathExpr, val)` | OBJECT | **`obj.set2.args`** / **`obj.set2.root`** / **`obj.set2.path`** |
 
 ### Path argument (STRING) — `get` / `set` / `has` / `remove`
@@ -140,6 +141,22 @@ use native list with L
   io.outln(n)
   io.outln(ks)
   io.outln(vs)
+  OK
+```
+
+### `from_kvs` — zip header strings with values
+
+Builds a new OBJECT from two LISTs of equal length. Every element of **`keys`** must be a **STRING** (inline or ref); anything else → **`obj.from_kvs.key`**. Empty or too-long key names → **`obj.from_kvs.key`**. Duplicate keys → **`obj.from_kvs.duplicate`**. Length mismatch → **`obj.from_kvs.len`**. Values may be any type.
+
+```text
+use native obj with O
+
+#main
+  headers = ['a', 'b', 'c', 'd']
+  values = [1, 'x', true, null]
+  O.from_kvs(headers, values) -> payload
+  O.get(payload, 'b') -> x
+  io.outln(x)
   OK
 ```
 

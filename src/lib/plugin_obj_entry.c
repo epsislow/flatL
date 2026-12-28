@@ -15,6 +15,7 @@ int flat_native_plugin_init(FlatNativePluginRegisterFn reg) {
     reg(FLAT_NATIVE_OBJ_KEYS, flat_native_obj_keys);
     reg(FLAT_NATIVE_OBJ_VALUES, flat_native_obj_values);
     reg(FLAT_NATIVE_OBJ_SET2, flat_native_obj_set2);
+    reg(FLAT_NATIVE_OBJ_FROM_KVS, flat_native_obj_from_kvs);
     return 0;
 }
 
