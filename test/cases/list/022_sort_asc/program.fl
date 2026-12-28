@@ -1,0 +1,10 @@
+use native list with L
+
+#main
+  xs = [3, 1, 2]
+  L.sort(xs) -> ys
+  L.get(ys, 0) -> a
+  L.get(ys, 2) -> c
+  io.outln(a)
+  io.outln(c)
+  OK

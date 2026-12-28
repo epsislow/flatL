@@ -1,0 +1,6 @@
+use native list with L
+
+#main
+  xs = [1, 'x']
+  L.sort(xs) -> ys
+  OK

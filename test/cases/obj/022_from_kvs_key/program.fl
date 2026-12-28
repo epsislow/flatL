@@ -1,0 +1,7 @@
+use native obj with O
+use native list with L
+
+#main
+  L.pack(1) -> headers
+  O.from_kvs(headers, [10]) -> payload
+  OK

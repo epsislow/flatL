@@ -1,0 +1,7 @@
+use native list with L
+
+#main
+  a = [1]
+  b = [2, 3]
+  L.sort_multi(a, b) -> cols
+  OK

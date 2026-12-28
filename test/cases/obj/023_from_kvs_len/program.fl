@@ -1,0 +1,5 @@
+use native obj with O
+
+#main
+  O.from_kvs(['only'], [1, 2]) -> payload
+  OK
