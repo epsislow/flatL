@@ -7137,7 +7137,11 @@
       } else {
         P.syncToMemfs(wasmModule, project.files);
       }
-      if (storageAdapter && globalThis.FleditorDbslStorage) {
+      // Project SQLite assets and persistent named memory are available only
+      // when this WASM build includes DBSL. A dbsl=0 build must leave the
+      // project's SQLite files untouched and must not run prepare/persist.
+      const dbslAvailable = typeof wasmModule._flat_dbsl_set_path_prefix === 'function';
+      if (storageAdapter && dbslAvailable && globalThis.FleditorDbslStorage) {
         sqliteSession = await globalThis.FleditorDbslStorage.prepare(wasmModule, project, storageAdapter);
         const dbslPrefs = FleditorSettings && FleditorSettings.getDbslPrefs ? FleditorSettings.getDbslPrefs() : { persistentMemory: false };
         namedMemorySession = await globalThis.FleditorDbslStorage.prepareNamedMemory(wasmModule, storageAdapter, dbslPrefs.persistentMemory === true);
