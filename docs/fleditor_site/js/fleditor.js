@@ -5030,6 +5030,8 @@
     finishIoWake('', IO_PANIC_CANCEL);
   }
 
+  let uibashWasmTerminalLease = 0;
+
   function handleTerminalIoData(data) {
     if (!programInputUsesTerminal() || !ioPendingWake || !term) {
       return;
@@ -5409,6 +5411,22 @@
           wake: io.wake,
         });
       },
+      flatWasmUibashAcquire: function (termId) {
+        if (!term || uibashWasmTerminalLease) return 0;
+        uibashWasmTerminalLease = termId | 0;
+        term.focus();
+        return 1;
+      },
+      flatWasmUibashRelease: function (termId) {
+        if (!term || !uibashWasmTerminalLease || uibashWasmTerminalLease !== (termId | 0)) return 0;
+        term.write('\x1b[0m');
+        uibashWasmTerminalLease = 0;
+        return 1;
+      },
+      flatWasmUibashGetSize: function (termId) {
+        if (!term || !uibashWasmTerminalLease || uibashWasmTerminalLease !== (termId | 0)) return null;
+        return { rows: term.rows | 0, columns: term.cols | 0 };
+      },
     };
   }
 
@@ -5428,6 +5446,9 @@
     Module.flatWasmOnStderr = cfg.flatWasmOnStderr;
     Module.flatWasmOnNeedLine = cfg.flatWasmOnNeedLine;
     Module.flatWasmOnNeedChar = cfg.flatWasmOnNeedChar;
+    Module.flatWasmUibashAcquire = cfg.flatWasmUibashAcquire;
+    Module.flatWasmUibashRelease = cfg.flatWasmUibashRelease;
+    Module.flatWasmUibashGetSize = cfg.flatWasmUibashGetSize;
     Module.locateFile = cfg.locateFile;
     return Module;
   }

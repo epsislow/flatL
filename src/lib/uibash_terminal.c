@@ -344,6 +344,165 @@ int flat_uibash_terminal_poll(FlatUibashCore *core, uint32_t term_id,
     return rc;
 }
 
+#elif defined(FLAT_WASM_BUILD) || defined(__EMSCRIPTEN__)
+#include "flat_wasm_io.h"
+#include <emscripten.h>
+#include <string.h>
+
+static FlatMutex uibash_wasm_terminal_mutex = FLAT_MUTEX_INITIALIZER;
+static FlatUibashCore *uibash_wasm_terminal_core = NULL;
+static uint32_t uibash_wasm_terminal_id = 0;
+static unsigned uibash_wasm_terminal_rows = 0;
+static unsigned uibash_wasm_terminal_columns = 0;
+
+EM_JS(int, flat_uibash_wasm_js_acquire, (int term_id), {
+  var fn = (typeof Module !== 'undefined') ? Module['flatWasmUibashAcquire'] : null;
+  return fn ? (fn(term_id | 0) | 0) : 0;
+});
+EM_JS(int, flat_uibash_wasm_js_release, (int term_id), {
+  var fn = (typeof Module !== 'undefined') ? Module['flatWasmUibashRelease'] : null;
+  return fn ? (fn(term_id | 0) | 0) : 0;
+});
+EM_JS(void, flat_uibash_wasm_js_get_size, (int term_id, int *rows, int *columns), {
+  var fn = (typeof Module !== 'undefined') ? Module['flatWasmUibashGetSize'] : null;
+  var size = fn ? fn(term_id | 0) : null;
+  setValue(rows, size && size.rows ? size.rows | 0 : 0, 'i32');
+  setValue(columns, size && size.columns ? size.columns | 0 : 0, 'i32');
+});
+
+int flat_uibash_terminal_acquire(FlatUibashCore *core, uint32_t term_id) {
+    int rc;
+    int rows = 0, columns = 0;
+    if (!core || !term_id) return -1;
+    if (flat_mutex_lock(&uibash_wasm_terminal_mutex) != 0) return -1;
+    if (uibash_wasm_terminal_core) {
+        (void)flat_mutex_unlock(&uibash_wasm_terminal_mutex);
+        return -1;
+    }
+    rc = flat_uibash_wasm_js_acquire((int)term_id);
+    if (rc <= 0) {
+        (void)flat_mutex_unlock(&uibash_wasm_terminal_mutex);
+        return -1;
+    }
+    flat_uibash_wasm_js_get_size((int)term_id, &rows, &columns);
+    uibash_wasm_terminal_core = core;
+    uibash_wasm_terminal_id = term_id;
+    uibash_wasm_terminal_rows = rows > 0 ? (unsigned)rows : 0;
+    uibash_wasm_terminal_columns = columns > 0 ? (unsigned)columns : 0;
+    (void)flat_mutex_unlock(&uibash_wasm_terminal_mutex);
+    return 0;
+}
+
+int flat_uibash_terminal_release(FlatUibashCore *core, uint32_t term_id) {
+    int rc = 0;
+    if (!core || !term_id) return -1;
+    if (flat_mutex_lock(&uibash_wasm_terminal_mutex) != 0) return -1;
+    if (uibash_wasm_terminal_core == core && uibash_wasm_terminal_id == term_id) {
+        if (flat_uibash_wasm_js_release((int)term_id) <= 0) rc = -1;
+        else {
+            uibash_wasm_terminal_core = NULL;
+            uibash_wasm_terminal_id = 0;
+            uibash_wasm_terminal_rows = 0;
+            uibash_wasm_terminal_columns = 0;
+            rc = 1;
+        }
+    }
+    (void)flat_mutex_unlock(&uibash_wasm_terminal_mutex);
+    return rc;
+}
+
+int flat_uibash_terminal_release_core(FlatUibashCore *core) {
+    int rc = 0;
+    if (!core) return -1;
+    if (flat_mutex_lock(&uibash_wasm_terminal_mutex) != 0) return -1;
+    if (uibash_wasm_terminal_core == core) {
+        if (flat_uibash_wasm_js_release((int)uibash_wasm_terminal_id) <= 0) rc = -1;
+        else {
+            uibash_wasm_terminal_core = NULL;
+            uibash_wasm_terminal_id = 0;
+            uibash_wasm_terminal_rows = 0;
+            uibash_wasm_terminal_columns = 0;
+        }
+    }
+    (void)flat_mutex_unlock(&uibash_wasm_terminal_mutex);
+    return rc;
+}
+
+int flat_uibash_terminal_active(FlatUibashCore *core, uint32_t *out_term_id) {
+    int active;
+    if (!core || !out_term_id) return -1;
+    *out_term_id = 0;
+    if (flat_mutex_lock(&uibash_wasm_terminal_mutex) != 0) return -1;
+    active = uibash_wasm_terminal_core == core;
+    if (active) *out_term_id = uibash_wasm_terminal_id;
+    (void)flat_mutex_unlock(&uibash_wasm_terminal_mutex);
+    return active;
+}
+
+int flat_uibash_terminal_get_size(FlatUibashCore *core, uint32_t term_id,
+                                  unsigned *out_rows, unsigned *out_columns) {
+    int rc = -1;
+    if (!core || !term_id || !out_rows || !out_columns) return -1;
+    *out_rows = 0;
+    *out_columns = 0;
+    if (flat_mutex_lock(&uibash_wasm_terminal_mutex) != 0) return -1;
+    if (uibash_wasm_terminal_core == core && uibash_wasm_terminal_id == term_id) {
+        *out_rows = uibash_wasm_terminal_rows;
+        *out_columns = uibash_wasm_terminal_columns;
+        rc = (*out_rows && *out_columns) ? 1 : 0;
+    }
+    (void)flat_mutex_unlock(&uibash_wasm_terminal_mutex);
+    return rc;
+}
+
+int flat_uibash_terminal_write(FlatUibashCore *core, uint32_t term_id,
+                               const void *bytes, size_t length, size_t *out_written) {
+    int active;
+    if (!core || !term_id || (!bytes && length) || !out_written) return -1;
+    *out_written = 0;
+    if (!length) return 0;
+    if (flat_mutex_lock(&uibash_wasm_terminal_mutex) != 0) return -1;
+    active = uibash_wasm_terminal_core == core && uibash_wasm_terminal_id == term_id;
+    (void)flat_mutex_unlock(&uibash_wasm_terminal_mutex);
+    if (!active) return -1;
+    flat_wasm_io_write_stdout((const char *)bytes, length);
+    *out_written = length;
+    return 0;
+}
+
+int flat_uibash_terminal_poll(FlatUibashCore *core, uint32_t term_id,
+                              int timeout_ms, unsigned char *buffer,
+                              size_t capacity, size_t *out_count,
+                              unsigned *out_events, unsigned *out_rows,
+                              unsigned *out_columns) {
+    int rows = 0, columns = 0;
+    unsigned events = 0;
+    if (!core || !term_id || timeout_ms < 0 || !buffer || !capacity ||
+        !out_count || !out_events || !out_rows || !out_columns) return -1;
+    *out_count = 0;
+    *out_events = 0;
+    *out_rows = 0;
+    *out_columns = 0;
+    if (flat_mutex_lock(&uibash_wasm_terminal_mutex) != 0) return -1;
+    if (uibash_wasm_terminal_core != core || uibash_wasm_terminal_id != term_id) {
+        (void)flat_mutex_unlock(&uibash_wasm_terminal_mutex);
+        return -1;
+    }
+    flat_uibash_wasm_js_get_size((int)term_id, &rows, &columns);
+    if (rows > 0 && columns > 0 &&
+        ((unsigned)rows != uibash_wasm_terminal_rows ||
+         (unsigned)columns != uibash_wasm_terminal_columns)) {
+        uibash_wasm_terminal_rows = (unsigned)rows;
+        uibash_wasm_terminal_columns = (unsigned)columns;
+        events |= FLAT_UIBASH_INPUT_RESIZE;
+    }
+    *out_rows = uibash_wasm_terminal_rows;
+    *out_columns = uibash_wasm_terminal_columns;
+    *out_events = events;
+    (void)flat_mutex_unlock(&uibash_wasm_terminal_mutex);
+    return 0;
+}
+
 #else
 int flat_uibash_terminal_acquire(FlatUibashCore *core, uint32_t term_id) {
     (void)core; (void)term_id; return -1;
