@@ -513,6 +513,17 @@ static size_t skip_schema_angle_token(const char *line, size_t i) {
     return i;
 }
 
+/* Assign sugar `[<]` / `[>]` (list prepend/append); skip inside guard scan. */
+static size_t skip_list_edge_bracket(const char *line, size_t i) {
+    if (!line[i] || line[i] != '[') {
+        return i;
+    }
+    if ((line[i + 1] == '<' || line[i + 1] == '>') && line[i + 2] == ']') {
+        return i + 3;
+    }
+    return i;
+}
+
 /* Comparison guards: ==, !=, <, >, <=, >= (outside quotes / ^…^ blobs). */
 static int line_is_comparison_guard(const char *line) {
     size_t i;
@@ -536,6 +547,11 @@ static int line_is_comparison_guard(const char *line) {
         } else if (line[i] == '"' && !in_s) {
             in_d = !in_d;
         } else if (!in_s && !in_d) {
+            size_t after_edge = skip_list_edge_bracket(line, i);
+            if (after_edge > i) {
+                i = after_edge - 1;
+                continue;
+            }
             size_t after = skip_schema_angle_token(line, i);
             if (after > i) {
                 i = after - 1;

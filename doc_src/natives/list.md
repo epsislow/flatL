@@ -21,6 +21,52 @@ List literals **`[]`** and **`[1, 2, 3]`** in source remain the primary way to w
 
 Native calls on the **right-hand side** of **`=`** use the same handlers as **`->`** (including **`with`** aliases such as **`L.*`**).
 
+## List edge assign (language sugar)
+
+Assign lines may use **`[<]`** / **`[>]`** as the final path segment instead of calling **`L.prepend`** / **`L.push`** explicitly. See [SPECIFICATION.md](../SPECIFICATION.md) §1.2.4.
+
+| Sugar | Equivalent (conceptual) |
+|-------|------------------------|
+| `xs[<] = v` | `xs = L.prepend(xs, v)` |
+| `xs[>] = v` | `xs = L.push(xs, v)` |
+| `doc.items[>] = v` | Append to LIST at **`doc.items`**; rebind OBJECT **`doc`** (COW) |
+
+**Requirements:**
+
+- The path must resolve to a **LIST** at runtime. **`x = 1`** then **`x[>] = 2`** is wrong and panics — initialize a list first, e.g. **`x = [1]`** then **`x[>] = 2`** → **`[1, 2]`**.
+- Only **assign** (**`=`**); not read, not guard.
+- **`[<]`** / **`[>]`** only at the **end** of the path (`stock.containers[<] = c`, not chained after another edge).
+
+**Copy-on-write:** After **`xs[>] = v`**, any other variable still bound to the previous list value is unchanged. After **`stock.locations[>] = v`**, a saved copy of **`stock`** keeps the old **`locations`** list.
+
+**Panics:** Same as the underlying mutators when the operand is not LIST (**`list.push.type`** / path **`obj.set.path`**), list caps (**`list.elems`** / **`list.full`**), or typed-slot mismatch (**`type.assign.*`**).
+
+```text
+use native list with L
+
+#main
+  xs = [10]
+  xs[<] = 5
+  xs[>] = 20
+  L.get(xs, 0) -> head
+  L.get(xs, 2) -> tail
+  io.outln(head)
+  io.outln(tail)
+  OK
+```
+
+Nested OBJECT field (expression path assign — [natives/obj.md](./obj.md)):
+
+```text
+#main
+  stock = { locations: [1] }
+  stock.locations[>] = 2
+  # stock is a new object; locations is [1, 2]
+  OK
+```
+
+Notation matches DBLM **`dblm.setPath(..., '$.path[>]', ...)`** on stored JSON; heap sugar does not use LMDB.
+
 ## Copy-on-write
 
 Mutators (**`push`**, **`prepend`**, **`insert`**, **`set`**, **`remove_at`**, **`slice`**, **`splice`**) return a **new** LIST. Older bindings keep the previous list until you reassign them or use the **`free(var)`** keyword.

@@ -3653,3 +3653,7 @@ Fix the Android/Termux Clang build failure caused by the `mdb_env_close_active` 
 ## Stage1055 (optional) — DBLM Text `getPath` Missing-Key Semantics
 
 Align text `dblm.getPath` with `dblm.getPathVal` by panicking on missing primary keys or paths instead of returning `null`. Breaking change for cases #227/#228; defer until callers migrate or explicit version policy allows it.
+
+## Stage1115 — List Edge Assign Sugar (`[<]` / `[>]`)
+
+Implemented assign-only list edge sugar (`xs[<]` / `xs[>]`, nested `stock.locations[>]`, …) on the expression-path assign path; tests `list` #6–#10. See [Stage1115 plan](stage1115-list-edge-assign-sugar.md).

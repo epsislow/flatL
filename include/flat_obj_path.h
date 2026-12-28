@@ -28,7 +28,9 @@ typedef struct {
 
 typedef enum {
     FLAT_PATH_STEP_FIELD,
-    FLAT_PATH_STEP_INDEX
+    FLAT_PATH_STEP_INDEX,
+    FLAT_PATH_STEP_EDGE_PREPEND,
+    FLAT_PATH_STEP_EDGE_APPEND
 } FlatPathStepKind;
 
 typedef struct {

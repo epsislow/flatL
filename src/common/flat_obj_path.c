@@ -265,19 +265,37 @@ static int find_var_index(const char *name, int var_count, const char (*names)[6
     return -1;
 }
 
-static int parse_bracket_index(const char **p, FlatStringPool *pool, FlatCollectionPool *coll,
-                               FlatValue *vars, int var_count, const char (*var_names)[64],
-                               int *out_index, FlatPathErr *err_out) {
+static int parse_bracket_edge_or_index(const char **p, FlatStringPool *pool, FlatCollectionPool *coll,
+                                       FlatValue *vars, int var_count,
+                                       const char (*var_names)[64], FlatPathStep *out_step,
+                                       FlatPathErr *err_out) {
     char buf[512];
     const char *s;
     const char *end;
     FlatValue idx_v;
     double n;
+    size_t seg_len;
 
     if (err_out) {
         *err_out = FLAT_PATH_OK;
     }
+    if (!out_step) {
+        if (err_out) {
+            *err_out = FLAT_PATH_SYNTAX;
+        }
+        return -1;
+    }
     s = skip_ws(*p);
+    if (*s == '<' && s[1] == ']') {
+        out_step->kind = FLAT_PATH_STEP_EDGE_PREPEND;
+        *p = s + 2;
+        return 0;
+    }
+    if (*s == '>' && s[1] == ']') {
+        out_step->kind = FLAT_PATH_STEP_EDGE_APPEND;
+        *p = s + 2;
+        return 0;
+    }
     end = strchr(s, ']');
     if (!end || (size_t)(end - s) >= sizeof buf) {
         if (err_out) {
@@ -285,8 +303,9 @@ static int parse_bracket_index(const char **p, FlatStringPool *pool, FlatCollect
         }
         return -1;
     }
-    memcpy(buf, s, (size_t)(end - s));
-    buf[end - s] = '\0';
+    seg_len = (size_t)(end - s);
+    memcpy(buf, s, seg_len);
+    buf[seg_len] = '\0';
     if (flat_value_parse_assign_rhs(buf, &idx_v, pool, coll, vars, var_count, var_names) != 0) {
         if (err_out) {
             *err_out = FLAT_PATH_SYNTAX;
@@ -306,8 +325,27 @@ static int parse_bracket_index(const char **p, FlatStringPool *pool, FlatCollect
         }
         return -1;
     }
-    *out_index = (int)n;
+    out_step->kind = FLAT_PATH_STEP_INDEX;
+    out_step->index = (int)n;
     *p = end + 1;
+    return 0;
+}
+
+static int parse_bracket_index(const char **p, FlatStringPool *pool, FlatCollectionPool *coll,
+                               FlatValue *vars, int var_count, const char (*var_names)[64],
+                               int *out_index, FlatPathErr *err_out) {
+    FlatPathStep step;
+
+    if (parse_bracket_edge_or_index(p, pool, coll, vars, var_count, var_names, &step, err_out) != 0) {
+        return -1;
+    }
+    if (step.kind != FLAT_PATH_STEP_INDEX) {
+        if (err_out) {
+            *err_out = FLAT_PATH_SYNTAX;
+        }
+        return -1;
+    }
+    *out_index = step.index;
     return 0;
 }
 
@@ -506,6 +544,44 @@ static int write_at_step(FlatCollectionPool *pool, FlatStringPool *str_pool, Fla
             }
             return flat_value_set_list(out_cur, new_id);
         }
+        if (steps[step_i].kind == FLAT_PATH_STEP_EDGE_PREPEND ||
+            steps[step_i].kind == FLAT_PATH_STEP_EDGE_APPEND) {
+            uint32_t new_id;
+            FlatValue checked = *val;
+            const FlatValue *write_val_edge = val;
+            char panic[64];
+            FlatSlotType leaf_contract;
+            const FlatSlotType *check_contract = cur_contract;
+
+            if (cur.tag != VAL_LIST) {
+                return -2;
+            }
+            flat_slot_type_clear(&leaf_contract);
+            if (cur_contract && cur_contract->list_rank > 0 &&
+                flat_slot_type_list_index_contract(cur_contract, &leaf_contract) == 0) {
+                check_contract = &leaf_contract;
+            }
+            if (check_contract && check_contract->kind != FLAT_SLOT_TYPE_NONE &&
+                flat_slot_type_check_value(
+                    check_contract, val, str_pool, pool,
+                    typed && typed->schemas ? (const FlatSchemaCatalog *)typed->schemas : NULL,
+                    &checked, panic, sizeof panic) != 0) {
+                return type_panic_write(typed, panic[0] ? panic : "type.assign.incompatible");
+            }
+            if (check_contract && check_contract->kind != FLAT_SLOT_TYPE_NONE) {
+                write_val_edge = &checked;
+            }
+            if (steps[step_i].kind == FLAT_PATH_STEP_EDGE_PREPEND) {
+                if (flat_list_prepend_copy(pool, str_pool, cur.u.coll_id, write_val_edge, &new_id) !=
+                    0) {
+                    return -1;
+                }
+            } else if (flat_list_push_copy(pool, str_pool, cur.u.coll_id, write_val_edge,
+                                           &new_id) != 0) {
+                return -1;
+            }
+            return flat_value_set_list(out_cur, new_id);
+        }
         return -1;
     }
     if (steps[step_i].kind == FLAT_PATH_STEP_FIELD) {
@@ -662,9 +738,8 @@ static int parse_slot_path_steps(const char *expr, FlatStringPool *pool, FlatCol
                 }
                 return -1;
             }
-            steps[n].kind = FLAT_PATH_STEP_INDEX;
-            if (parse_bracket_index(&p, pool, coll, vars, var_count, var_names, &steps[n].index,
-                                    err_out) != 0) {
+            if (parse_bracket_edge_or_index(&p, pool, coll, vars, var_count, var_names, &steps[n],
+                                            err_out) != 0) {
                 return -1;
             }
             n++;
@@ -744,6 +819,25 @@ static int resolve_path_contract(const FlatPathStep *steps, int step_i, int nste
             }
         }
         return resolve_path_contract(steps, step_i + 1, nsteps, cur_contract, cat, out, typed);
+    }
+    if (steps[step_i].kind == FLAT_PATH_STEP_EDGE_PREPEND ||
+        steps[step_i].kind == FLAT_PATH_STEP_EDGE_APPEND) {
+        if (step_i != nsteps - 1) {
+            return type_panic_write(typed, "obj.path.syntax");
+        }
+        if (cur_contract && cur_contract->list_rank > 0) {
+            FlatSlotType inner;
+            if (flat_slot_type_list_index_contract(cur_contract, &inner) == 0) {
+                *out = inner;
+                return 0;
+            }
+        }
+        if (cur_contract) {
+            *out = *cur_contract;
+        } else {
+            flat_slot_type_clear(out);
+        }
+        return 0;
     }
     return -1;
 }

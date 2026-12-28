@@ -230,6 +230,37 @@ Temporaries use prefix `__guardL` / `__guardR` plus a serial (compiler-generated
 
 Regression tests: suite **`guard_sugar`**.
 
+#### 1.2.4 List edge assign (`[<]` / `[>]`)
+
+On an **assign** line only, a path that ends in **`[<]`** or **`[>]`** prepends or appends to an existing **LIST** (same edge tokens as DBLM `setPath`, but on in-memory values — see [natives/dblm.md](./natives/dblm.md)).
+
+| Source | Effect |
+|--------|--------|
+| `xs[<] = v` | Prepend **`v`** to list **`xs`** (rebind **`xs`** to the new LIST) |
+| `xs[>] = v` | Append **`v`** |
+| `stock.locations[>] = v` | Append on nested LIST field; **OBJECT** root (**`stock`**) is updated copy-on-write |
+
+**The operand at the path must already be a LIST** at runtime. A scalar bind is invalid sugar:
+
+```flat
+x = [1]
+x[>] = 2        # OK — x is a LIST; result [1, 2]
+
+x = 1
+x[>] = 2        # PANIC — x is not LIST (typically obj.set.path)
+```
+
+| Topic | Rule |
+|-------|------|
+| Forms | **`=`** only (not **`->`**); `[<]` / `[>]` must be the **final** path segment |
+| vs index | **`xs[3] = v`** replaces index **3** (`L.set` / path index write), not append |
+| vs guard | **`[<]`** / **`[>]`** are skipped when classifying comparison guards so **`xs[>] = v`** is assign, not guard |
+| COW | Older bindings to the same list or object stay unchanged until reassigned |
+| Missing path | Intermediate OBJECT fields and the target LIST must **exist**; no auto-create of **`[]`** |
+| Natives | Lowers to **`list.prepend`** / **`list.push`** plus **`obj.set2`** path write when the root is OBJECT |
+
+Details and examples: [natives/list.md](./natives/list.md) § List edge assign. Regression: suite **`list`** cases **#6–#10**.
+
 ### 1.3 Panic addressing
 
 On an **infrastructure** fault at index *n* in block `#target`, the runtime routes to:

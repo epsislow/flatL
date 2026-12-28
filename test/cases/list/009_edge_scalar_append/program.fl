@@ -1,0 +1,10 @@
+use native list with L
+
+#main
+  x = [1]
+  x[>] = 2
+  L.len(x) -> n
+  L.get(x, 1) -> tail
+  io.outln(n)
+  io.outln(tail)
+  OK

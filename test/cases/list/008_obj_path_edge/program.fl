@@ -1,0 +1,18 @@
+use native list with L
+use native obj with O
+
+#main
+  stock = { locations: [10], containers: [100] }
+  saved = stock
+  stock.locations[>] = 20
+  stock.containers[<] = 50
+  O.get(saved, 'locations') -> old_loc
+  L.len(stock.locations) -> n_loc
+  L.get(stock.locations, 1) -> mid
+  L.get(stock.containers, 0) -> first_c
+  L.len(old_loc) -> old_n
+  io.outln(old_n)
+  io.outln(n_loc)
+  io.outln(mid)
+  io.outln(first_c)
+  OK

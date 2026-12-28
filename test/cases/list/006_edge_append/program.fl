@@ -1,0 +1,13 @@
+use native list with L
+
+#main
+  xs = [1, 2]
+  shadow = xs
+  xs[>] = 3
+  L.len(shadow) -> n_old
+  L.len(xs) -> n_new
+  L.get(xs, 2) -> last
+  io.outln(n_old)
+  io.outln(n_new)
+  io.outln(last)
+  OK

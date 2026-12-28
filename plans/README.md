@@ -579,6 +579,8 @@ Validation in this archive: `make fleditor-networking-smoke` and
 
 - [Stage1029 — DBLM format-independent JSON Path API](stage1029-dblm-json-path-api.md): standardizes getPath/setPath/delPath across JSON storage formats, including `[<]` and `[>]` array-edge operations.
 
+- [Stage1115 — List edge assign sugar (`[<]` / `[>]`)](stage1115-list-edge-assign-sugar.md): assign-only prepend/append on LIST variables and OBJECT expression paths; runtime via `flat_path_set2` edge steps; tests `list` #6–#10.
+
 - [Stage1030 — DBLM JSON Path regression tests](stage1030-dblm-json-path-regression-tests.md): hardens format-0/format-1 transaction, snapshot, index, unique-constraint and path-boundary coverage; fixes collection-lifetime corruption and FLJ1 NUL-byte handling found by regression tests.
 - [Stage1031 — DBLM JSON format and JSON Path performance baseline](stage1031-dblm-json-path-performance-baseline.md): benchmarks format-0/format-1 path operations, index build/rebuild/check, map growth/storage telemetry, and the existing indexCache 0/1 comparison while preserving default durability and autocommit.
 - [Stage1032 — DBLM JSON Path benchmark warm-up accounting fix and results](stage1032-dblm-json-path-benchmark-warmup-fix-and-results.md): fixes POSIX warm-up exclusion in the JSON Path benchmark and records the first 2,000-row Termux measurements; no DBLM runtime changes.
