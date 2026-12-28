@@ -407,6 +407,7 @@ static int uibash_term_transition(FlatNativeCtx *ctx, int entering) {
     FlatUibashCore *core;
     uint32_t term_id;
     int rc;
+    int entered = 0;
 
     if (uibash_prepare(ctx, &runtime, &core) != 0) return -1;
     if (!ctx->inner || uibash_parse_term_id(ctx, ctx->inner, &term_id) != 0) {
@@ -418,25 +419,35 @@ static int uibash_term_transition(FlatNativeCtx *ctx, int entering) {
         unsigned rows = 0, columns = 0;
         rc = flat_uibash_terminal_acquire(core, term_id);
         if (rc == 0) {
-            /* Publish the backend's initial dimensions before enter() returns,
-             * so getSize() works without waiting for the first input poll. */
-            rc = flat_uibash_terminal_get_size(core, term_id, &rows, &columns);
-            if (rc > 0 && flat_uibash_term_set_size(core, term_id, rows, columns) == 0)
-                rc = 0;
-            else if (rc == 0) {
-                /* A terminal may report its dimensions on the first poll. */
-                rc = 0;
-            } else {
-                rc = -1;
+            /* Enter starts a fresh observation epoch and clears cached size. */
+            rc = flat_uibash_term_enter(core, term_id);
+            if (rc == 0) {
+                entered = 1;
+                /* Read dimensions only after enter(), otherwise its reset above
+                 * would erase the size published by the backend. */
+                rc = flat_uibash_terminal_get_size(core, term_id, &rows, &columns);
+                if (rc > 0) {
+                    rc = flat_uibash_term_set_size(core, term_id, rows, columns);
+                } else if (rc == 0) {
+                    /* The first scheduler poll will publish a late xterm size. */
+                    rc = 0;
+                }
+            }
+            if (rc != 0) {
+                if (entered) (void)flat_uibash_term_exit(core, term_id);
+                (void)flat_uibash_terminal_release(core, term_id);
             }
         }
-        if (rc == 0) {
-            rc = flat_uibash_term_enter(core, term_id);
-            if (rc != 0) (void)flat_uibash_terminal_release(core, term_id);
-        } else if (rc < 0) {
-            (void)flat_uibash_terminal_release(core, term_id);
-        }
     } else {
+        /* Preserve buffered output on normal exit. flush() remains available
+         * for interactive programs that need immediate output. */
+        while (flat_uibash_output_pending(core, term_id) != 0) {
+            size_t written = 0;
+            if (flat_uibash_output_flush(core, term_id, &written) != 0 || written == 0) {
+                flat_runtime_scheduler_unlock(runtime);
+                return uibash_fail(ctx, "uibash.exit.output_flush");
+            }
+        }
         rc = flat_uibash_terminal_release(core, term_id);
         if (rc < 0) {
             flat_runtime_scheduler_unlock(runtime);
