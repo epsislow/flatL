@@ -54,15 +54,20 @@ static int str_bytes(const FlatValue *v, FlatStringPool *pool, const uint8_t **b
     return -1;
 }
 
-static int str_token_buf(FlatStringPool *pool, const FlatValue *v, char *buf, size_t buf_sz) {
+static char *str_token_alloc(FlatStringPool *pool, const FlatValue *v) {
     const uint8_t *bp;
     size_t len;
-    if (str_bytes(v, pool, &bp, &len) != 0 || len + 1 > buf_sz) {
-        return -1;
+    char *buf;
+    if (str_bytes(v, pool, &bp, &len) != 0 || len == SIZE_MAX) {
+        return NULL;
+    }
+    buf = (char *)malloc(len + 1);
+    if (!buf) {
+        return NULL;
     }
     memcpy(buf, bp, len);
     buf[len] = '\0';
-    return 0;
+    return buf;
 }
 
 static int emit_pool_str(FlatStringPool *pool, FlatValue *out, const void *data, size_t len) {
@@ -142,7 +147,7 @@ static int convert_leaf(ValuesToState *st, const FlatValue *src, FlatValue *out)
     int changed = 0;
     const FlatSchemaCatalog *cat;
     char panic[96];
-    char tok[512];
+    char *tok;
     int rc;
 
     if (!src || !out) {
@@ -181,10 +186,13 @@ static int convert_leaf(ValuesToState *st, const FlatValue *src, FlatValue *out)
         }
         if (src->tag == VAL_STR_INLINE || src->tag == VAL_STR_REF) {
             int b;
-            if (str_token_buf(st->ctx->pool, src, tok, sizeof tok) != 0) {
+            tok = str_token_alloc(st->ctx->pool, src);
+            if (!tok) {
                 return values_to_fail(st, NULL);
             }
-            if (flat_parse_bool_token(flat_native_trim(tok), &b) != 0) {
+            rc = flat_parse_bool_token(flat_native_trim(tok), &b);
+            free(tok);
+            if (rc != 0) {
                 return values_to_fail(st, NULL);
             }
             st->changed = 1;
@@ -217,11 +225,14 @@ static int convert_leaf(ValuesToState *st, const FlatValue *src, FlatValue *out)
             return 0;
         }
         if (src->tag == VAL_STR_INLINE || src->tag == VAL_STR_REF) {
-            if (str_token_buf(st->ctx->pool, src, tok, sizeof tok) != 0) {
+            tok = str_token_alloc(st->ctx->pool, src);
+            if (!tok) {
                 return values_to_fail(st, NULL);
             }
-            if (flat_number_parse_for_slot_kind(flat_native_trim(tok), st->target.kind, out, panic,
-                                                sizeof panic) != 0) {
+            rc = flat_number_parse_for_slot_kind(flat_native_trim(tok), st->target.kind, out,
+                                                 panic, sizeof panic);
+            free(tok);
+            if (rc != 0) {
                 return values_to_fail(st, panic[0] ? panic : NULL);
             }
             if (flat_slot_type_is_numeric(&st->target) &&
