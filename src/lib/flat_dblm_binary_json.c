@@ -64,22 +64,25 @@ static int node_encode(Buf*b,const FlatValue*v,const FlatStringPool*sp,const Fla
     } break;
     case VAL_OBJECT: {
         uint64_t count; size_t dir, key_at, child_at;
-        uint16_t order[FLAT_OBJ_MAX_KEYS];
+        size_t *order=NULL;
         type=BN_OBJECT;
-        if(flat_obj_len(cp,v->u.coll_id,&n)||n<0||n>FLAT_OBJ_MAX_KEYS)return -1;
+        if(flat_obj_len(cp,v->u.coll_id,&n)||n<0||n>flat_coll_limit_obj_fields(cp))return -1;
         count=(uint64_t)n;
+        if ((size_t)n > (SIZE_MAX - 8u) / OBJ_ENTRY ||
+            (n && ((size_t)n > SIZE_MAX / sizeof(*order) ||
+                   !(order=(size_t*)malloc((size_t)n * sizeof(*order)))))) return -1;
         /* Store members in JSON's canonical bytewise key order. This moves
          * sorting from every get() to the single set()/encode operation. */
-        for(i=0;i<n;i++) order[i]=(uint16_t)i;
+        for(i=0;i<n;i++) order[i]=(size_t)i;
         for(i=1;i<n;i++) {
-            uint16_t item=order[i]; int j=i;
+            size_t item=order[i]; int j=i;
             const char *item_key; FlatValue ignored;
             size_t item_len;
-            if(flat_obj_entry_at(cp,v->u.coll_id,item,&item_key,&ignored))return -1;
+            if(flat_obj_entry_at(cp,v->u.coll_id,(int)item,&item_key,&ignored)){free(order);return -1;}
             item_len=strlen(item_key);
             while(j>0) {
                 const char *prev_key; size_t prev_len; int cmp;
-                if(flat_obj_entry_at(cp,v->u.coll_id,order[j-1],&prev_key,&ignored))return -1;
+                if(flat_obj_entry_at(cp,v->u.coll_id,(int)order[j-1],&prev_key,&ignored)){free(order);return -1;}
                 prev_len=strlen(prev_key);
                 { size_t common=prev_len<item_len?prev_len:item_len;
                   cmp=common?memcmp(prev_key,item_key,common):0;
@@ -89,17 +92,18 @@ static int node_encode(Buf*b,const FlatValue*v,const FlatStringPool*sp,const Fla
             }
             order[j]=item;
         }
-        if(zeros(b,8+(size_t)n*OBJ_ENTRY))return -1;
+        if(zeros(b,8+(size_t)n*OBJ_ENTRY)){free(order);return -1;}
         w64(b->p+start+NODE_HEADER,count); dir=start+NODE_HEADER+8;
         for(i=0;i<n;i++){
             const char*k;FlatValue child;size_t child_len;
-            if(flat_obj_entry_at(cp,v->u.coll_id,order[i],&k,&child))return -1;
-            key_at=b->n;if(append(b,k,strlen(k)))return -1;
-            if(node_encode(b,&child,sp,cp,depth+1,&child_at))return -1;
+            if(flat_obj_entry_at(cp,v->u.coll_id,(int)order[i],&k,&child)){free(order);return -1;}
+            key_at=b->n;if(append(b,k,strlen(k))){free(order);return -1;}
+            if(node_encode(b,&child,sp,cp,depth+1,&child_at)){free(order);return -1;}
             child_len=b->n-child_at;
             w64(b->p+dir+(size_t)i*OBJ_ENTRY,(uint64_t)key_at);w32(b->p+dir+(size_t)i*OBJ_ENTRY+8,(uint32_t)strlen(k));
             w64(b->p+dir+(size_t)i*OBJ_ENTRY+16,(uint64_t)child_at);w64(b->p+dir+(size_t)i*OBJ_ENTRY+24,(uint64_t)child_len);
         }
+        free(order);
     } break;
     case VAL_LIST: {
         uint64_t count;size_t dir,child_at;type=BN_ARRAY;
@@ -136,7 +140,8 @@ static int node_decode(const uint8_t*b,size_t len,size_t off,size_t node_len,Fla
         size_t pinned=0;
         if(plen<8)return -1;
         count=r64(p+NODE_HEADER);
-        if(count>FLAT_OBJ_MAX_KEYS||count>(plen-8)/OBJ_ENTRY||count>SIZE_MAX/sizeof(*values)||count>SIZE_MAX/sizeof(*keys))return -1;
+        if(count>(uint64_t)flat_coll_limit_obj_fields(cp)||count>INT_MAX||
+           count>(plen-8)/OBJ_ENTRY||count>SIZE_MAX/sizeof(*values)||count>SIZE_MAX/sizeof(*keys))return -1;
         d=off+NODE_HEADER+8;
         /* flat_obj_build() requires non-NULL key/value arrays even when
          * count is zero. Construct empty objects directly instead. */
@@ -346,7 +351,7 @@ static int bjson_text_value(const FlatJsonBinaryValue *view,
     case FLAT_JSON_BINARY_OBJECT: {
         uint64_t count, i;
         if (profile) profile->objects++;
-        if (flat_json_binary_object_count(view, &count) != 0 || count > FLAT_OBJ_MAX_KEYS)
+        if (flat_json_binary_object_count(view, &count) != 0 || count > SIZE_MAX)
             return -1;
         if (text_char(writer, '{') != 0) return -1;
         if (profile) profile->object_members += count;

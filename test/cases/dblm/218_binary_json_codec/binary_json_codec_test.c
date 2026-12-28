@@ -1,5 +1,6 @@
 #include "flat_dblm_binary_json.h"
 #include "flat_value.h"
+#include "flat_runtime_limits.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,6 +37,53 @@ done:
     free(bytes);if(cp)flat_coll_destroy(cp);if(cp2)flat_coll_destroy(cp2);if(sp)flat_pool_destroy(sp);if(sp2)flat_pool_destroy(sp2);return rc;
 }
 
+static int many_object_fields(void) {
+    enum { FIELD_COUNT = 129 };
+    FlatStringPool *sp = flat_pool_create(), *sp2 = flat_pool_create();
+    FlatCollectionPool *cp = flat_coll_create(), *cp2 = flat_coll_create();
+    FlatRuntimeLimits limits;
+    FlatValue value, decoded;
+    FlatJsonBinaryDoc doc;
+    FlatJsonBinaryValue root;
+    uint8_t *bytes = NULL;
+    size_t bytes_len = 0, used = 0, i;
+    uint64_t count = 0;
+    char *json = (char*)malloc(8192);
+    char output[8192];
+    int rc = -1;
+    if (!sp || !sp2 || !cp || !cp2 || !json) goto done;
+    flat_runtime_limits_clear(&limits);
+    limits.obj_max_fields = FLAT_RUNTIME_LIMIT_UNLIMITED;
+    flat_coll_apply_runtime_limits(cp, &limits, FLAT_RLIMIT_OBJ_MAX_FIELDS);
+    flat_coll_apply_runtime_limits(cp2, &limits, FLAT_RLIMIT_OBJ_MAX_FIELDS);
+    used += (size_t)snprintf(json + used, 8192 - used, "{");
+    for (i = 0; i < FIELD_COUNT; ++i)
+        used += (size_t)snprintf(json + used, 8192 - used,
+            "%s\"k%03lu\":%lu", i ? "," : "", (unsigned long)i,
+            (unsigned long)i);
+    used += (size_t)snprintf(json + used, 8192 - used, "}");
+    if (flat_json_parse(json, &value, sp, cp) != 0 ||
+        flat_dblm_bjson_encode(&value, sp, cp, &bytes, &bytes_len) != 0 ||
+        flat_dblm_bjson_decode(bytes, bytes_len, sp2, cp2, &decoded) != 0 ||
+        flat_json_stringify(&decoded, sp2, cp2, output, sizeof(output)) != 0 ||
+        strcmp(json, output) != 0)
+        goto done;
+    if (flat_json_binary_open(&doc, bytes, bytes_len) != 0 ||
+        flat_json_binary_root(&doc, &root) != 0 ||
+        flat_json_binary_object_count(&root, &count) != 0 || count != FIELD_COUNT)
+        goto done;
+    flat_json_binary_close(&doc);
+    rc = 0;
+done:
+    if (rc) fprintf(stderr, "codec diagnostic: 129-field object roundtrip failed\n");
+    free(json); free(bytes);
+    if (cp) flat_coll_destroy(cp);
+    if (cp2) flat_coll_destroy(cp2);
+    if (sp) flat_pool_destroy(sp);
+    if (sp2) flat_pool_destroy(sp2);
+    return rc;
+}
+
 int main(void) {
     static const char *cases[]={
         "null","true","false","0","-9223372036854775807","18446744073709551615",
@@ -45,5 +93,6 @@ int main(void) {
         "{\"emptyObject\":{},\"emptyArray\":[],\"nested\":[{},[{}],{\"again\":{}}]}"
     };
     size_t i;for(i=0;i<sizeof(cases)/sizeof(cases[0]);i++)if(one(cases[i])){fprintf(stderr,"case %lu failed: %s\n",(unsigned long)i,cases[i]);return 1;}
+    if (many_object_fields()) return 1;
     puts("dblm-binary-json-codec-ok");return 0;
 }
