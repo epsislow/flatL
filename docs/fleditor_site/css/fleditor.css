@@ -359,14 +359,14 @@ body {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  max-height: 65%;
+  max-height: 92%;
   overflow: hidden;
   border-top: 1px solid var(--fl-border);
   background: var(--fl-xterm-bg, var(--fl-surface));
 }
 
 .fleditor-fbviewer-wrap {
-  max-height: 65%;
+  max-height: 92%;
   border-top: 1px solid var(--fl-border);
   background: var(--fl-surface);
 }
@@ -586,6 +586,22 @@ button.fleditor-fbviewer-line--linked:not(:disabled):hover {
 .fleditor-panel-label--resize-ns {
   touch-action: none;
   user-select: none;
+  -webkit-user-select: none;
+}
+
+.fleditor-terminal-wrap .fleditor-panel-label--resize-ns {
+  min-height: 28px;
+}
+
+.fleditor-terminal-wrap .fleditor-panel-label--resize-ns::before {
+  content: "";
+  display: block;
+  width: 42px;
+  height: 4px;
+  margin: 0 auto 4px;
+  border-radius: 999px;
+  background: var(--fl-text-muted);
+  opacity: 0.7;
 }
 
 .fleditor-layout--stack .fleditor-editor-head .fleditor-panel-label--resize-ns {

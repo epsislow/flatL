@@ -20,7 +20,7 @@
     if (typeof n !== 'number' || Number.isNaN(n)) {
       return DEFAULT_LAYOUT.terminalFraction;
     }
-    return Math.min(0.6, Math.max(0.2, n));
+    return Math.min(0.92, Math.max(0.08, n));
   }
 
   function clampProjectWidthPx(n) {
@@ -41,7 +41,7 @@
   function clampStackTerminalHeightPx(px, workHeight) {
     const work = typeof workHeight === 'number' && workHeight > 0 ? workHeight : 480;
     const minH = 72;
-    const maxH = Math.max(minH, Math.floor(work * 0.65));
+    const maxH = Math.max(minH, Math.floor(work * 0.92));
     if (typeof px !== 'number' || Number.isNaN(px)) {
       return Math.round(Math.min(maxH, Math.max(minH, work * DEFAULT_LAYOUT.terminalFraction)));
     }
