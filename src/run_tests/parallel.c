@@ -20,6 +20,7 @@
 #define RUN_TESTS_MAX_SUITES 128
 #define RUN_TESTS_EVT_LINE 8192
 #define RUN_TESTS_MAX_WORKERS RUN_TESTS_PARALLEL_MAX
+#define PAR_PSTYLE3_INTERVAL_MS 20000.0
 #define BUILT_MODS_MAX 64
 #define BUILT_MOD_LEN 32
 
@@ -718,25 +719,60 @@ static void worker_stats_note_case(WorkerSlotStats *st, const char *suite, int i
     }
 }
 
-static void par_print_pstyle2_summary(const WorkerProc *workers, int nw, int W, int parallel_pstyle,
-                                      int with_fill) {
+static void par_print_worker_stats_lines(const WorkerProc *workers, int nw, int W, int with_fill,
+                                         int live_suffix) {
     int i;
 
-    if (parallel_pstyle != 2) {
-        return;
-    }
     for (i = 0; i < nw; i++) {
         const WorkerProc *w = &workers[i];
         const WorkerSlotStats *st = &w->stats;
+        const char *state = w->active ? "working" : "end";
 
         if (with_fill) {
-            printf("-%d/%d: %d suites (%d cases + %d steal)\n", w->slot, W, st->suite_n,
-                   st->cases_owned, st->cases_steal);
+            if (live_suffix) {
+                printf("-%d/%d: %d suites (%d cases + %d steal) %s\n", w->slot, W, st->suite_n,
+                       st->cases_owned, st->cases_steal, state);
+            } else {
+                printf("-%d/%d: %d suites (%d cases + %d steal)\n", w->slot, W, st->suite_n,
+                       st->cases_owned, st->cases_steal);
+            }
+        } else if (live_suffix) {
+            printf("-%d/%d: %d suites (%d cases) %s\n", w->slot, W, st->suite_n, st->cases_owned,
+                   state);
         } else {
             printf("-%d/%d: %d suites (%d cases)\n", w->slot, W, st->suite_n, st->cases_owned);
         }
     }
     fflush(stdout);
+}
+
+static void par_print_pstyle_final_summary(const WorkerProc *workers, int nw, int W,
+                                           int parallel_pstyle, int with_fill) {
+    if (parallel_pstyle != 2 && parallel_pstyle != 3) {
+        return;
+    }
+    par_print_worker_stats_lines(workers, nw, W, with_fill, 0);
+}
+
+static int par_pstyle_poll_timeout_ms(int parallel_pstyle, double next_tick_ms) {
+    double now;
+    double remain;
+
+    if (parallel_pstyle != 3) {
+        return -1;
+    }
+    now = flat_time_monotonic_ms();
+    if (now >= next_tick_ms) {
+        return 0;
+    }
+    remain = next_tick_ms - now;
+    if (remain > 2147483000.0) {
+        remain = 2147483000.0;
+    }
+    if (remain < 1.0) {
+        return 1;
+    }
+    return (int)remain;
 }
 
 static void par_progress_finish_line(ParProgress *p) {
@@ -746,6 +782,12 @@ static void par_progress_finish_line(ParProgress *p) {
         fflush(stdout);
         par_pending_flush(&p->pending_slot);
     }
+}
+
+static void par_pstyle3_snapshot(ParProgress *prog, const WorkerProc *workers, int nw, int W,
+                                 int with_fill) {
+    par_progress_finish_line(prog);
+    par_print_worker_stats_lines(workers, nw, W, with_fill, 1);
 }
 
 static void par_progress_dot(ParProgress *p, const char *suite, const char *status, int dot_alt) {
@@ -1039,136 +1081,150 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
     printf("===\n");
     fflush(stdout);
 
-    while (active_workers > 0) {
-        struct pollfd pfds[RUN_TESTS_MAX_WORKERS];
-        int nfds = 0;
-        int pi;
-        char line[RUN_TESTS_EVT_LINE];
+    {
+        double pstyle3_next_ms = session_t0 + PAR_PSTYLE3_INTERVAL_MS;
 
-        for (i = 0; i < nw; i++) {
-            if (!workers[i].active) {
-                continue;
-            }
-            pfds[nfds].fd = workers[i].evt_rd;
-            pfds[nfds].events = POLLIN;
-            pfds[nfds].revents = 0;
-            nfds++;
-        }
-        if (nfds == 0) {
-            break;
-        }
-        pi = poll(pfds, (nfds_t)nfds, -1);
-        if (pi < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            break;
-        }
-        for (pi = 0; pi < nfds; pi++) {
-            WorkerProc *w = NULL;
-            int widx;
-            ssize_t ln;
-            char *tok;
-            char *p;
-            int dot_alt;
+        while (active_workers > 0) {
+            struct pollfd pfds[RUN_TESTS_MAX_WORKERS];
+            int nfds = 0;
+            int pi;
+            char line[RUN_TESTS_EVT_LINE];
 
-            if (!(pfds[pi].revents & POLLIN)) {
-                if (pfds[pi].revents & (POLLHUP | POLLERR)) {
-                    for (widx = 0; widx < nw; widx++) {
-                        if (workers[widx].evt_rd == pfds[pi].fd) {
-                            w = &workers[widx];
-                            break;
-                        }
-                    }
-                    if (w) {
-                        int st;
-                        waitpid(w->pid, &st, 0);
-                        if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
-                            any_child_fail = 1;
-                        }
-                        close_worker_pipes(w);
-                        w->active = 0;
-                        active_workers--;
-                    }
+            for (i = 0; i < nw; i++) {
+                if (!workers[i].active) {
+                    continue;
+                }
+                pfds[nfds].fd = workers[i].evt_rd;
+                pfds[nfds].events = POLLIN;
+                pfds[nfds].revents = 0;
+                nfds++;
+            }
+            if (nfds == 0) {
+                break;
+            }
+            pi = poll(pfds, (nfds_t)nfds,
+                      par_pstyle_poll_timeout_ms(parallel_pstyle, pstyle3_next_ms));
+            if (pi < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                break;
+            }
+            if (pi == 0 && parallel_pstyle == 3) {
+                double now = flat_time_monotonic_ms();
+
+                if (now >= pstyle3_next_ms) {
+                    par_pstyle3_snapshot(&prog, workers, nw, W, 0);
+                    pstyle3_next_ms += PAR_PSTYLE3_INTERVAL_MS;
                 }
                 continue;
             }
-            for (widx = 0; widx < nw; widx++) {
-                if (workers[widx].evt_rd == pfds[pi].fd) {
-                    w = &workers[widx];
-                    break;
-                }
-            }
-            if (!w) {
-                continue;
-            }
-            ln = read_evt_line(w->evt_rd, line, sizeof line);
-            if (ln <= 0) {
-                int st;
-                waitpid(w->pid, &st, 0);
-                if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
-                    any_child_fail = 1;
-                }
-                close_worker_pipes(w);
-                w->active = 0;
-                active_workers--;
-                continue;
-            }
-            dot_alt = (w->slot % 2) == 0;
-            if (strncmp(line, "each\t", 5) == 0) {
-                char suite[FLAT_CASE_SUITE_LEN];
-                int id;
-                int k;
-                int n;
-                char desc[FLAT_CASE_MAX_DESC];
-                if (sscanf(line + 5, "%63[^\t]\t%d\t%d\t%d\t%255[^\n]", suite, &id, &k, &n,
-                           desc) >= 5) {
-                    printf("-%d/%d: %s #%d (%d/%d) %s\n", w->slot, W, suite, id, k, n, desc);
-                    fflush(stdout);
-                }
-            } else if (strncmp(line, "fail\t", 5) == 0) {
-                char suite[FLAT_CASE_SUITE_LEN];
-                int id;
-                char msg[512];
-                if (sscanf(line + 5, "%63[^\t]\t%d\t%511[^\n]", suite, &id, msg) >= 3) {
-                    if (verbose) {
-                        par_progress_finish_line(&prog);
-                        printf("  FAIL %s#%d\n    %s\n", suite, id, msg);
-                        fflush(stdout);
-                    }
-                }
-            } else if (strncmp(line, "done\t", 5) == 0) {
-                char suite[FLAT_CASE_SUITE_LEN];
-                char status[16];
-                int id;
-                (void)id;
-                if (sscanf(line + 5, "%63[^\t]\t%15[^\t]\t%d", suite, status, &id) >= 2) {
-                    worker_stats_note_case(&w->stats, suite, 0);
-                    par_progress_dot(&prog, suite, status, dot_alt);
-                    if (strcmp(status, "ok") == 0) {
-                        passed++;
-                    } else if (strcmp(status, "fail") == 0) {
-                        const FlatCase *fc;
-                        failed++;
-                        if (!each) {
-                            fc = parallel_find_case(cases, ncases, suite, id);
-                            if (fc) {
-                                (void)par_fail_list_push(&fail_list, &fail_list_count,
-                                                         &fail_list_cap, fc);
+            for (pi = 0; pi < nfds; pi++) {
+                WorkerProc *w = NULL;
+                int widx;
+                ssize_t ln;
+                char *tok;
+                char *p;
+                int dot_alt;
+
+                if (!(pfds[pi].revents & POLLIN)) {
+                    if (pfds[pi].revents & (POLLHUP | POLLERR)) {
+                        for (widx = 0; widx < nw; widx++) {
+                            if (workers[widx].evt_rd == pfds[pi].fd) {
+                                w = &workers[widx];
+                                break;
                             }
                         }
-                    } else if (strcmp(status, "skip") == 0) {
-                        skipped++;
+                        if (w) {
+                            int st;
+                            waitpid(w->pid, &st, 0);
+                            if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+                                any_child_fail = 1;
+                            }
+                            close_worker_pipes(w);
+                            w->active = 0;
+                            active_workers--;
+                        }
+                    }
+                    continue;
+                }
+                for (widx = 0; widx < nw; widx++) {
+                    if (workers[widx].evt_rd == pfds[pi].fd) {
+                        w = &workers[widx];
+                        break;
                     }
                 }
-            } else if (strncmp(line, "suite_done\t", 11) == 0) {
-                p = line + 11;
-                if (dispatch_next_suite(w, W, suites, nsuites, &queue_idx, &prog, active_workers,
-                                        show_suites) != 0) {
-                    any_child_fail = 1;
+                if (!w) {
+                    continue;
                 }
-                tok = p;
-                (void)tok;
+                ln = read_evt_line(w->evt_rd, line, sizeof line);
+                if (ln <= 0) {
+                    int st;
+                    waitpid(w->pid, &st, 0);
+                    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+                        any_child_fail = 1;
+                    }
+                    close_worker_pipes(w);
+                    w->active = 0;
+                    active_workers--;
+                    continue;
+                }
+                dot_alt = (w->slot % 2) == 0;
+                if (strncmp(line, "each\t", 5) == 0) {
+                    char suite[FLAT_CASE_SUITE_LEN];
+                    int id;
+                    int k;
+                    int n;
+                    char desc[FLAT_CASE_MAX_DESC];
+                    if (sscanf(line + 5, "%63[^\t]\t%d\t%d\t%d\t%255[^\n]", suite, &id, &k, &n,
+                               desc) >= 5) {
+                        printf("-%d/%d: %s #%d (%d/%d) %s\n", w->slot, W, suite, id, k, n, desc);
+                        fflush(stdout);
+                    }
+                } else if (strncmp(line, "fail\t", 5) == 0) {
+                    char suite[FLAT_CASE_SUITE_LEN];
+                    int id;
+                    char msg[512];
+                    if (sscanf(line + 5, "%63[^\t]\t%d\t%511[^\n]", suite, &id, msg) >= 3) {
+                        if (verbose) {
+                            par_progress_finish_line(&prog);
+                            printf("  FAIL %s#%d\n    %s\n", suite, id, msg);
+                            fflush(stdout);
+                        }
+                    }
+                } else if (strncmp(line, "done\t", 5) == 0) {
+                    char suite[FLAT_CASE_SUITE_LEN];
+                    char status[16];
+                    int id;
+                    (void)id;
+                    if (sscanf(line + 5, "%63[^\t]\t%15[^\t]\t%d", suite, status, &id) >= 2) {
+                        worker_stats_note_case(&w->stats, suite, 0);
+                        par_progress_dot(&prog, suite, status, dot_alt);
+                        if (strcmp(status, "ok") == 0) {
+                            passed++;
+                        } else if (strcmp(status, "fail") == 0) {
+                            const FlatCase *fc;
+                            failed++;
+                            if (!each) {
+                                fc = parallel_find_case(cases, ncases, suite, id);
+                                if (fc) {
+                                    (void)par_fail_list_push(&fail_list, &fail_list_count,
+                                                             &fail_list_cap, fc);
+                                }
+                            }
+                        } else if (strcmp(status, "skip") == 0) {
+                            skipped++;
+                        }
+                    }
+                } else if (strncmp(line, "suite_done\t", 11) == 0) {
+                    p = line + 11;
+                    if (dispatch_next_suite(w, W, suites, nsuites, &queue_idx, &prog, active_workers,
+                                            show_suites) != 0) {
+                        any_child_fail = 1;
+                    }
+                    tok = p;
+                    (void)tok;
+                }
             }
         }
     }
@@ -1176,7 +1232,7 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
     par_progress_finish_line(&prog);
     par_pending_flush(&prog.pending_slot);
     par_pending_free(&prog.pending_slot);
-    par_print_pstyle2_summary(workers, nw, W, parallel_pstyle, 0);
+    par_print_pstyle_final_summary(workers, nw, W, parallel_pstyle, 0);
     printf("\n");
     printf("Passed: %s%d%s Failed: %s%d%s", ANSI_YELLOW, passed, ANSI_RESET, ANSI_YELLOW, failed,
            ANSI_RESET);
@@ -1315,117 +1371,132 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
     printf("===\n");
     fflush(stdout);
 
-    while (active_workers > 0) {
-        struct pollfd pfds[RUN_TESTS_MAX_WORKERS];
-        int nfds = 0;
-        int pi;
-        char line[RUN_TESTS_EVT_LINE];
+    {
+        double pstyle3_next_ms = session_t0 + PAR_PSTYLE3_INTERVAL_MS;
 
-        for (i = 0; i < nw; i++) {
-            if (!workers[i].active) {
+        while (active_workers > 0) {
+            struct pollfd pfds[RUN_TESTS_MAX_WORKERS];
+            int nfds = 0;
+            int pi;
+            char line[RUN_TESTS_EVT_LINE];
+
+            for (i = 0; i < nw; i++) {
+                if (!workers[i].active) {
+                    continue;
+                }
+                pfds[nfds].fd = workers[i].evt_rd;
+                pfds[nfds].events = POLLIN;
+                pfds[nfds].revents = 0;
+                nfds++;
+            }
+            if (nfds == 0) {
+                break;
+            }
+            pi = poll(pfds, (nfds_t)nfds,
+                      par_pstyle_poll_timeout_ms(parallel_pstyle, pstyle3_next_ms));
+            if (pi < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                break;
+            }
+            if (pi == 0 && parallel_pstyle == 3) {
+                double now = flat_time_monotonic_ms();
+
+                if (now >= pstyle3_next_ms) {
+                    par_pstyle3_snapshot(&prog, workers, nw, W, 1);
+                    pstyle3_next_ms += PAR_PSTYLE3_INTERVAL_MS;
+                }
                 continue;
             }
-            pfds[nfds].fd = workers[i].evt_rd;
-            pfds[nfds].events = POLLIN;
-            pfds[nfds].revents = 0;
-            nfds++;
-        }
-        if (nfds == 0) {
-            break;
-        }
-        pi = poll(pfds, (nfds_t)nfds, -1);
-        if (pi < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            break;
-        }
-        for (pi = 0; pi < nfds; pi++) {
-            WorkerProc *w = NULL;
-            int widx;
-            ssize_t ln;
-            int dot_alt;
-            int stole;
+            for (pi = 0; pi < nfds; pi++) {
+                WorkerProc *w = NULL;
+                int widx;
+                ssize_t ln;
+                int dot_alt;
+                int stole;
 
-            if (!(pfds[pi].revents & POLLIN)) {
-                if (pfds[pi].revents & (POLLHUP | POLLERR)) {
-                    for (widx = 0; widx < nw; widx++) {
-                        if (workers[widx].evt_rd == pfds[pi].fd) {
-                            w = &workers[widx];
-                            break;
+                if (!(pfds[pi].revents & POLLIN)) {
+                    if (pfds[pi].revents & (POLLHUP | POLLERR)) {
+                        for (widx = 0; widx < nw; widx++) {
+                            if (workers[widx].evt_rd == pfds[pi].fd) {
+                                w = &workers[widx];
+                                break;
+                            }
+                        }
+                        if (w) {
+                            int st;
+                            waitpid(w->pid, &st, 0);
+                            if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+                                any_child_fail = 1;
+                            }
+                            close_worker_pipes(w);
+                            w->active = 0;
+                            active_workers--;
                         }
                     }
-                    if (w) {
-                        int st;
-                        waitpid(w->pid, &st, 0);
-                        if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
-                            any_child_fail = 1;
+                    continue;
+                }
+                for (widx = 0; widx < nw; widx++) {
+                    if (workers[widx].evt_rd == pfds[pi].fd) {
+                        w = &workers[widx];
+                        break;
+                    }
+                }
+                if (!w) {
+                    continue;
+                }
+                ln = read_evt_line(w->evt_rd, line, sizeof line);
+                if (ln <= 0) {
+                    int st;
+                    waitpid(w->pid, &st, 0);
+                    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+                        any_child_fail = 1;
+                    }
+                    close_worker_pipes(w);
+                    w->active = 0;
+                    active_workers--;
+                    continue;
+                }
+                dot_alt = (w->slot % 2) == 0;
+                if (strcmp(line, "ready") == 0) {
+                    if (fill_dispatch_work(w, W, fill_suites, nsuites, &suite_q, &prog,
+                                           active_workers, show_suites, parallel_pstyle,
+                                           &stole) != 0) {
+                        any_child_fail = 1;
+                    }
+                    (void)stole;
+                } else if (strncmp(line, "fail\t", 5) == 0) {
+                    char suite[FLAT_CASE_SUITE_LEN];
+                    int id;
+                    char msg[512];
+                    if (sscanf(line + 5, "%63[^\t]\t%d\t%511[^\n]", suite, &id, msg) >= 3) {
+                        if (verbose) {
+                            par_progress_finish_line(&prog);
+                            printf("  FAIL %s#%d\n    %s\n", suite, id, msg);
+                            fflush(stdout);
                         }
-                        close_worker_pipes(w);
-                        w->active = 0;
-                        active_workers--;
                     }
-                }
-                continue;
-            }
-            for (widx = 0; widx < nw; widx++) {
-                if (workers[widx].evt_rd == pfds[pi].fd) {
-                    w = &workers[widx];
-                    break;
-                }
-            }
-            if (!w) {
-                continue;
-            }
-            ln = read_evt_line(w->evt_rd, line, sizeof line);
-            if (ln <= 0) {
-                int st;
-                waitpid(w->pid, &st, 0);
-                if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
-                    any_child_fail = 1;
-                }
-                close_worker_pipes(w);
-                w->active = 0;
-                active_workers--;
-                continue;
-            }
-            dot_alt = (w->slot % 2) == 0;
-            if (strcmp(line, "ready") == 0) {
-                if (fill_dispatch_work(w, W, fill_suites, nsuites, &suite_q, &prog, active_workers,
-                                       show_suites, parallel_pstyle, &stole) != 0) {
-                    any_child_fail = 1;
-                }
-                (void)stole;
-            } else if (strncmp(line, "fail\t", 5) == 0) {
-                char suite[FLAT_CASE_SUITE_LEN];
-                int id;
-                char msg[512];
-                if (sscanf(line + 5, "%63[^\t]\t%d\t%511[^\n]", suite, &id, msg) >= 3) {
-                    if (verbose) {
-                        par_progress_finish_line(&prog);
-                        printf("  FAIL %s#%d\n    %s\n", suite, id, msg);
-                        fflush(stdout);
-                    }
-                }
-            } else if (strncmp(line, "done\t", 5) == 0) {
-                char suite[FLAT_CASE_SUITE_LEN];
-                char status[16];
-                int id;
+                } else if (strncmp(line, "done\t", 5) == 0) {
+                    char suite[FLAT_CASE_SUITE_LEN];
+                    char status[16];
+                    int id;
 
-                if (sscanf(line + 5, "%63[^\t]\t%15[^\t]\t%d", suite, status, &id) >= 2) {
-                    par_progress_dot(&prog, suite, status, dot_alt);
-                    if (strcmp(status, "ok") == 0) {
-                        passed++;
-                    } else if (strcmp(status, "fail") == 0) {
-                        const FlatCase *fc;
-                        failed++;
-                        fc = parallel_find_case(cases, ncases, suite, id);
-                        if (fc) {
-                            (void)par_fail_list_push(&fail_list, &fail_list_count, &fail_list_cap,
-                                                     fc);
+                    if (sscanf(line + 5, "%63[^\t]\t%15[^\t]\t%d", suite, status, &id) >= 2) {
+                        par_progress_dot(&prog, suite, status, dot_alt);
+                        if (strcmp(status, "ok") == 0) {
+                            passed++;
+                        } else if (strcmp(status, "fail") == 0) {
+                            const FlatCase *fc;
+                            failed++;
+                            fc = parallel_find_case(cases, ncases, suite, id);
+                            if (fc) {
+                                (void)par_fail_list_push(&fail_list, &fail_list_count,
+                                                         &fail_list_cap, fc);
+                            }
+                        } else if (strcmp(status, "skip") == 0) {
+                            skipped++;
                         }
-                    } else if (strcmp(status, "skip") == 0) {
-                        skipped++;
                     }
                 }
             }
@@ -1436,7 +1507,7 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
     par_progress_finish_line(&prog);
     par_pending_flush(&prog.pending_slot);
     par_pending_free(&prog.pending_slot);
-    par_print_pstyle2_summary(workers, nw, W, parallel_pstyle, 1);
+    par_print_pstyle_final_summary(workers, nw, W, parallel_pstyle, 1);
     printf("\n");
     printf("Passed: %s%d%s Failed: %s%d%s", ANSI_YELLOW, passed, ANSI_RESET, ANSI_YELLOW, failed,
            ANSI_RESET);

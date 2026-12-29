@@ -125,7 +125,7 @@ Specificația completă (niveluri **0–3** planificate, CLI, contoare, snapshot
 | **0** | Fără **`(steal)`** live; fără footer pstyle2. |
 | **1** | Implementat: **`(steal)`** live la fiecare furat (`fill_dispatch_work`). |
 | **2** | Implementat: footer **`+ S steal`**; **`cases`** = owned, **`S`** independent de **`M`**. |
-| **3** | Plan: snapshot la **20 s** `… working` (+ **`+ S steal`**); run **< 20 s** → doar footer ca **2**; apoi footer static ca **2**. |
+| **3** | Implementat: snapshot la **20 s** `… working` (+ **`+ S steal`**, inclusiv **`+ 0 steal`**); run **< 20 s** → doar footer ca **2**. |
 
 **`-s`** nu controlează pstyle; **`-y1` / `-y2` / `-y3`** — un singur nivel per comandă (eroare dacă se combină).
 

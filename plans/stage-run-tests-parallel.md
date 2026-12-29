@@ -187,7 +187,7 @@ Stil **opțional** de output pentru **orice** **`-pN`** (paralel **suite-only** 
 | *(absent)*, **`-y0`**, **`--pstyle0`** | **0** | implementat | Output paralel normal (fără extra-uri pstyle). |
 | **`-y1`**, **`--pstyle1`** | **1** | implementat | Cu **`--pfill`**: linie live **`-%d/W: suite #id (steal)`** la fiecare claim furat. **Fără fill**: no-op. **Independent** de **`-s`**. |
 | **`-y2`**, **`--pstyle2`** | **2** | implementat | Rezumat per worker **înainte** de **`Passed:`** (vezi **`pstyle2`**). **Fără** steal live. |
-| **`-y3`**, **`--pstyle3`** | **3** | plan | Snapshot periodic (vezi **`pstyle3`**) + **același footer** ca **`pstyle2`**. **Fără** steal live **`pstyle1`**. |
+| **`-y3`**, **`--pstyle3`** | **3** | implementat | Snapshot la **20 s** (vezi **`pstyle3`**) + **același footer** ca **`pstyle2`**. **Fără** steal live **`pstyle1`**. |
 | **`-y4`…`9`**, **`--pstyle4`…`9`** | 4–9 | — | **Eroare** până la documentare + implementare. |
 | **`-y`** fără cifră | — | implementat | **Eroare**. |
 | **A doua** **`-yN`** sau **`--pstyleM`** în aceeași comandă | — | implementat | **Eroare** (ex. **`-y1 -y2`**, **`-y2 -y3`** interzise; nu „ultimul câștigă”). |
@@ -250,7 +250,7 @@ Verificare: **Σ (cases + steal)** pe toți workerii = **`Total`** din summary (
 - Părintele incrementează la fiecare **`run suite id`** (fill dispatch) sau la fiecare **`done`** (suite-only): **`cases_owned++`** / **`cases_steal++`**; **`suite` set** per worker.
 - **`pstyle1`** și **`pstyle2`** / **`pstyle3`** nu se combină pe aceeași comandă.
 
-#### `pstyle3` — snapshot periodic + footer `pstyle2` (plan)
+#### `pstyle3` — snapshot periodic + footer `pstyle2` (implementat)
 
 **Scop:** aceleași contoare ca **`pstyle2`**, afișate în timpul rulării la interval fix, plus footer static final identic cu **`pstyle2`**.
 
