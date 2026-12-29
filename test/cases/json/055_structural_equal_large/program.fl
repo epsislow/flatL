@@ -1,0 +1,9 @@
+#main
+  payload = str.repeat('x', 5000)
+  left_text = str.concat('{"a":"', payload, '","b":[1,2,3]}')
+  right_text = str.concat('{"b":[1,2,3],"a":"', payload, '"}')
+  left = json.parse(left_text)
+  right = json.parse(right_text)
+  left == right
+  io.outln('equal')
+  OK

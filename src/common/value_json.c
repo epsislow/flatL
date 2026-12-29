@@ -1089,27 +1089,62 @@ int flat_json_stringify(const FlatValue *v, FlatStringPool *pool, FlatCollection
     return 0;
 }
 
+static int json_values_equal_at(const FlatValue *a, const FlatValue *b,
+                                FlatStringPool *pool, FlatCollectionPool *coll,
+                                int depth) {
+    int a_len = 0;
+    int b_len = 0;
+    int i;
+
+    if (!a || !b || depth > FLAT_JSON_MAX_DEPTH || a->tag != b->tag) {
+        return 0;
+    }
+
+    if (a->tag == VAL_LIST) {
+        if (flat_list_len(coll, a->u.coll_id, &a_len) != 0 ||
+            flat_list_len(coll, b->u.coll_id, &b_len) != 0 || a_len != b_len) {
+            return 0;
+        }
+        for (i = 0; i < a_len; i++) {
+            FlatValue av;
+            FlatValue bv;
+            if (flat_list_get(coll, a->u.coll_id, i, &av) != 0 ||
+                flat_list_get(coll, b->u.coll_id, i, &bv) != 0 ||
+                !json_values_equal_at(&av, &bv, pool, coll, depth + 1)) {
+                return 0;
+            }
+        }
+        return 1;
+    }
+
+    if (a->tag == VAL_OBJECT) {
+        if (flat_obj_len(coll, a->u.coll_id, &a_len) != 0 ||
+            flat_obj_len(coll, b->u.coll_id, &b_len) != 0 || a_len != b_len) {
+            return 0;
+        }
+        for (i = 0; i < a_len; i++) {
+            const char *key = NULL;
+            FlatValue av;
+            FlatValue bv;
+            if (flat_obj_entry_at(coll, a->u.coll_id, i, &key, &av) != 0 ||
+                !key || flat_obj_get(coll, b->u.coll_id, key, &bv) != 0 ||
+                !json_values_equal_at(&av, &bv, pool, coll, depth + 1)) {
+                return 0;
+            }
+        }
+        return 1;
+    }
+
+    return flat_value_equals(a, b, pool);
+}
+
 int flat_json_values_structural_equal(const FlatValue *a, const FlatValue *b, FlatStringPool *pool,
                                       FlatCollectionPool *coll) {
-    char ja[4096];
-    char jb[4096];
-
-    if (!a || !b) {
+    if (!a || !b || (a->tag != VAL_LIST && a->tag != VAL_OBJECT) ||
+        (b->tag != VAL_LIST && b->tag != VAL_OBJECT)) {
         return 0;
     }
-    if (a->tag != VAL_LIST && a->tag != VAL_OBJECT) {
-        return 0;
-    }
-    if (b->tag != VAL_LIST && b->tag != VAL_OBJECT) {
-        return 0;
-    }
-    if (flat_json_stringify(a, pool, coll, ja, sizeof ja) != 0) {
-        return 0;
-    }
-    if (flat_json_stringify(b, pool, coll, jb, sizeof jb) != 0) {
-        return 0;
-    }
-    return strcmp(ja, jb) == 0;
+    return json_values_equal_at(a, b, pool, coll, 0);
 }
 
 int flat_json_list_is_homogeneous_numbers(const FlatCollectionPool *coll, uint32_t list_id) {
