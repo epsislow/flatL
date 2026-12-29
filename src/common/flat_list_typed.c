@@ -426,10 +426,23 @@ int flat_list_typed_check_value(const FlatSlotType *contract, const FlatValue *v
             return -1;
         }
     }
-    if (validate_level(contract, coll, pool, schemas, val->u.coll_id, 0, panic, panic_sz) != 0) {
+    /* Schema leaf validation may allocate normalized objects. Keep the source
+     * list alive through validation and subsequent normalization; callers can
+     * pass a temporary value whose collection has no owning container yet. */
+    if (contract->kind == FLAT_SLOT_TYPE_SCHEMA && schemas) {
+        flat_value_retain(coll, pool, val);
+    }
+    i = validate_level(contract, coll, pool, schemas, val->u.coll_id, 0, panic, panic_sz);
+    if (i != 0) {
+        if (contract->kind == FLAT_SLOT_TYPE_SCHEMA && schemas) {
+            flat_value_release(coll, pool, val);
+        }
         return -1;
     }
     if (!inout_val) {
+        if (contract->kind == FLAT_SLOT_TYPE_SCHEMA && schemas) {
+            flat_value_release(coll, pool, val);
+        }
         return 0;
     }
     if (contract->kind == FLAT_SLOT_TYPE_SCHEMA && schemas) {
@@ -444,7 +457,6 @@ int flat_list_typed_check_value(const FlatSlotType *contract, const FlatValue *v
                 snprintf(panic, panic_sz, "type.assign.list.len");
                 return -1;
             }
-            flat_value_retain(coll, pool, val);
             for (i = 0; i < len; i++) {
                 if (flat_list_get(coll, val->u.coll_id, i, &src[i]) != 0) {
                     flat_value_release(coll, pool, val);
@@ -483,8 +495,10 @@ int flat_list_typed_check_value(const FlatSlotType *contract, const FlatValue *v
         }
         {
             FlatValue rebuilt = *val;
-            if (rebuild_schema_list_rank_gt1(contract, &rebuilt, pool, coll, schemas, panic,
-                                             panic_sz) != 0) {
+            int rc = rebuild_schema_list_rank_gt1(contract, &rebuilt, pool, coll, schemas, panic,
+                                                  panic_sz);
+            flat_value_release(coll, pool, val);
+            if (rc != 0) {
                 return -1;
             }
             *inout_val = rebuilt;

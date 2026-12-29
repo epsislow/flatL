@@ -2324,7 +2324,7 @@ static int flat_compile_fgir_v7_executable(const FgirProgram *prog, const char *
     if (schemas && schemas->count > 0) {
         FILE *sf = tmpfile();
         long sz;
-        if (!sf || flat_fb_write_schm_section(sf, schemas) != 0 ||
+        if (!sf || flat_fb_write_schm_section(sf, schemas, FLAT_FB_V7_FORMAT_VERSION) != 0 ||
             (sz = ftell(sf)) < 0 || fseek(sf, 0, SEEK_SET) != 0) {
             if (sf) fclose(sf);
             snprintf(err, err_size, "failed to build FB7 SCHM section");
@@ -2783,7 +2783,7 @@ int flat_compile_fgir(const FgirProgram *prog, const char *out_path, char *err, 
         } else {
             ffun_off = (uint32_t)(labels_off + label_sec);
         }
-        schm_sz = flat_fb_schm_section_size(&schema_catalog);
+        schm_sz = flat_fb_schm_section_size(&schema_catalog, FLAT_FB_FORMAT_VERSION);
         schm_off = 0;
         bpar = calloc((size_t)prog->block_count, sizeof *bpar);
         if (!bpar) {
@@ -3007,7 +3007,7 @@ int flat_compile_fgir(const FgirProgram *prog, const char *out_path, char *err, 
             free(ftab);
         }
         schm_off = (uint32_t)ftell(f);
-        if (flat_fb_write_schm_section(f, &schema_catalog) != 0) {
+        if (flat_fb_write_schm_section(f, &schema_catalog, FLAT_FB_FORMAT_VERSION) != 0) {
             fclose(f);
             snprintf(err, err_size, "failed to write SCHM");
             free(offs);

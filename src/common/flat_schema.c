@@ -639,7 +639,7 @@ static int read_u16(const uint8_t *p, uint16_t *out) {
     return 0;
 }
 
-size_t flat_fb_schm_section_size(const FlatSchemaCatalog *cat) {
+size_t flat_fb_schm_section_size(const FlatSchemaCatalog *cat, int format_version) {
     size_t n = 6;
     int i, j;
     if (!cat) {
@@ -650,13 +650,16 @@ size_t flat_fb_schm_section_size(const FlatSchemaCatalog *cat) {
         n += 2;
         for (j = 0; j < cat->defs[i].field_count; j++) {
             const FlatSchemaField *f = &cat->defs[i].fields[j];
-            n += 2 + strlen(f->key) + 1 + 2 + 2 + 2 + 1;
+            n += 2 + strlen(f->key) + 1 + (format_version >= 8 ? 2 : 1) + 2 + 2 + 1;
+            if (format_version >= 15) {
+                n += 2 + FLAT_LIST_TYPED_MAX_RANK + 2 * FLAT_LIST_TYPED_MAX_RANK + 1;
+            }
         }
     }
     return n;
 }
 
-int flat_fb_write_schm_section(FILE *f, const FlatSchemaCatalog *cat) {
+int flat_fb_write_schm_section(FILE *f, const FlatSchemaCatalog *cat, int format_version) {
     uint32_t magic = FLAT_FB_SCHM_MAGIC;
     uint16_t count;
     int i, j;
@@ -687,10 +690,26 @@ int flat_fb_write_schm_section(FILE *f, const FlatSchemaCatalog *cat) {
             if (fwrite(&kl, 2, 1, f) != 1 || fwrite(fld->key, 1, kl, f) != kl) {
                 return -1;
             }
-            if (fwrite(&kind, 1, 1, f) != 1 || fwrite(&aux, 2, 1, f) != 1 ||
+            if (fwrite(&kind, 1, 1, f) != 1 ||
+                (format_version >= 8 ? fwrite(&aux, 2, 1, f) != 1 :
+                                       fwrite((const uint8_t *)&aux, 1, 1, f) != 1) ||
                 fwrite(&sid, 2, 1, f) != 1 || fwrite(&lmax, 2, 1, f) != 1 ||
                 fwrite(&flags, 1, 1, f) != 1) {
                 return -1;
+            }
+            if (format_version >= 15) {
+                uint8_t list_slot = fld->slot.list_slot;
+                uint8_t list_rank = fld->slot.list_rank;
+                uint8_t leaf_sublist = fld->slot.list_leaf_sublist;
+                if (fwrite(&list_slot, 1, 1, f) != 1 ||
+                    fwrite(&list_rank, 1, 1, f) != 1 ||
+                    fwrite(fld->slot.axis_mode, 1, FLAT_LIST_TYPED_MAX_RANK, f) !=
+                        FLAT_LIST_TYPED_MAX_RANK ||
+                    fwrite(fld->slot.axis_val, 2, FLAT_LIST_TYPED_MAX_RANK, f) !=
+                        FLAT_LIST_TYPED_MAX_RANK ||
+                    fwrite(&leaf_sublist, 1, 1, f) != 1) {
+                    return -1;
+                }
             }
         }
     }
@@ -777,6 +796,30 @@ static int schm_validate_catalog(const FlatSchemaCatalog *cat) {
             }
             if (fld->slot.kind == FLAT_SLOT_TYPE_SCHEMA &&
                 fld->slot.schema_id >= (uint16_t)cat->count) {
+                return -1;
+            }
+            if (fld->slot.list_slot > 1 || fld->slot.list_rank > FLAT_LIST_TYPED_MAX_RANK ||
+                fld->slot.list_leaf_sublist > 1) {
+                return -1;
+            }
+            if (fld->slot.list_rank > 0 && !fld->slot.list_slot) {
+                return -1;
+            }
+            for (k = 0; k < FLAT_LIST_TYPED_MAX_RANK; k++) {
+                if (fld->slot.axis_mode[k] > FLAT_AXIS_EXACT ||
+                    (k < fld->slot.list_rank &&
+                     fld->slot.axis_mode[k] == FLAT_AXIS_FREE && fld->slot.axis_val[k] != 0) ||
+                    (k >= fld->slot.list_rank &&
+                     (fld->slot.axis_mode[k] != FLAT_AXIS_FREE || fld->slot.axis_val[k] != 0))) {
+                    return -1;
+                }
+                if (k < fld->slot.list_rank && fld->slot.axis_mode[k] != FLAT_AXIS_FREE &&
+                    fld->slot.axis_val[k] == 0) {
+                    return -1;
+                }
+            }
+            if (fld->slot.list_leaf_sublist &&
+                (fld->slot.kind != FLAT_SLOT_TYPE_L || fld->slot.list_rank == 0)) {
                 return -1;
             }
             for (k = j + 1; k < def->field_count; k++) {
@@ -871,6 +914,22 @@ int flat_fb_parse_schm_section(const uint8_t *sec, size_t sec_len, int format_ve
             read_u16(sec + pos, &fld->slot.list_max);
             pos += 2;
             fld->flags = sec[pos++];
+            if (format_version >= 15) {
+                int ai;
+                if (pos + 2u + FLAT_LIST_TYPED_MAX_RANK +
+                    2u * FLAT_LIST_TYPED_MAX_RANK + 1u > sec_len) {
+                    return -1;
+                }
+                fld->slot.list_slot = sec[pos++];
+                fld->slot.list_rank = sec[pos++];
+                memcpy(fld->slot.axis_mode, sec + pos, FLAT_LIST_TYPED_MAX_RANK);
+                pos += FLAT_LIST_TYPED_MAX_RANK;
+                for (ai = 0; ai < FLAT_LIST_TYPED_MAX_RANK; ai++) {
+                    read_u16(sec + pos, &fld->slot.axis_val[ai]);
+                    pos += 2;
+                }
+                fld->slot.list_leaf_sublist = sec[pos++];
+            }
         }
     }
     if (pos != sec_len) {

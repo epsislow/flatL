@@ -1,0 +1,41 @@
+<all>:
+  obj: o
+  text: s
+  flag: b
+  u8v: u8
+  u16v: u16
+  u32v: u32
+  u64v: u64
+  s8v: s8
+  s16v: s16
+  s32v: s32
+  s64v: s64
+  f32v: f32
+  f64v: f64
+  label: t5
+  raw: t
+  nums: u64[]
+  matrix: f64[5][]
+  loose: l[]
+#main
+  v:<all> = {}
+  v.obj = {x: 1}
+  v.text = "abc"
+  v.flag = true
+  v.u8v = 8
+  v.u16v = 16
+  v.u32v = 32
+  v.u64v = 64
+  v.s8v = -8
+  v.s16v = -16
+  v.s32v = -32
+  v.s64v = -64
+  v.f32v = 1.5
+  v.f64v = 2.5
+  v.label = "hey"
+  v.raw = "ok"
+  v.nums = [1, 2]
+  v.matrix = [[1, 2], [3, 4]]
+  v.loose = [[1, 2]]
+  io.outln("schm-slottype-ok")
+  OK

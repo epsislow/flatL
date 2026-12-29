@@ -128,6 +128,10 @@ int main(int argc, char **argv) {
                     break;
                 }
                 pos += data[5] >= 8 ? 8u : 7u;
+                if (data[5] >= 15) {
+                    /* FB7 v15 appends list-slot/rank/axis metadata to each field. */
+                    pos += 15u;
+                }
             }
         }
         if (!found) { free(data); return 1; }
