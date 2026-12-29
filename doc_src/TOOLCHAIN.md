@@ -488,6 +488,23 @@ Progress prints `;` for the first successful test in each selected suite, then `
 
 Suite filters apply **after** the category filter (see below).
 
+**Include** filters are positional arguments **before** **`-x`** / **`--exclude`**. With no include filters, the run selects every case that passes **`--categ`** (same as today).
+
+**Exclude** (**`-x`**, **`--exclude`**, **`-x=…`**, **`--exclude=…`**):
+
+- After **`-x`** or **`--exclude`**, each following non-option argument is an exclude entry (same `suite` / `suite[id]` syntax) until the next flag (e.g. **`-v`**, **`-p`**).
+- **`-x=io dbmar_mysql`** or **`--exclude=types[1-30]`** adds one or more excludes from a single argument (whitespace-separated tokens inside the value).
+- A case runs only if it passes **categ**, matches **include** (or include is empty), and does **not** match **exclude**.
+
+```bash
+bin/run_tests -x io dbmar_mysql              # default categ, minus those suites
+bin/run_tests --categ=all -x io flvm         # all categories except io and flvm
+bin/run_tests json types -x types[1-30]      # json + types, minus types #1–30
+bin/run_tests -x=io[1-30]                    # default categ minus io cases #1–30
+```
+
+**`--list`**, **`--listcat`**, and **`-p`** use the same include/exclude selection as a normal run.
+
 ### Category (`categ` in `case.toml`)
 
 Each case may set **`categ = "…"`** (single tag). Omitted → **`default`**.
@@ -531,6 +548,7 @@ bin/run_tests bench --categ=bench   # suite + category
 | `-c` | Bypass native C object/launcher cache for selected tests |
 | `-pN` / `--parallel-suites=N` | Parallel suite workers (**2–16**); POSIX only; not with **`-o`** |
 | `-s` with **`-p`** | **`(done) => (start)`** on handoff (closes dot line first); **`(end/left)`** right after closing the dot line. Without **`-s`**, handoff is silent and **`(end/left)`** appears after the next **`(k/total)`** wrap |
+| **`-x`** / **`--exclude`** | Omit suites or `suite[id]` from the selection; include filters must appear before **`-x`** |
 | `--flatl` | Pipeline driver: **`[flatl]`** section or fallback (see **`make test-flatl`**) |
 
 **`make test` vs `make test-flatl`**

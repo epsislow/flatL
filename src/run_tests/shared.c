@@ -167,12 +167,14 @@ int run_tests_categ_match(const RunTestsCategFilter *cf, const FlatCase *c) {
 
 int run_tests_filter_match(const RunTestsFilterList *fl, const FlatCase *c) {
     int i;
-    if (fl->count == 0) {
-        return 1;
+
+    if (!fl || fl->count == 0) {
+        return 0;
     }
     for (i = 0; i < fl->count; i++) {
         const RunTestsSuiteFilter *sf = &fl->items[i];
         int j;
+
         if (strcmp(sf->suite, c->suite) != 0) {
             continue;
         }
@@ -188,16 +190,42 @@ int run_tests_filter_match(const RunTestsFilterList *fl, const FlatCase *c) {
     return 0;
 }
 
-int run_tests_count_filtered(const FlatCase *cases, int ncases, const RunTestsFilterList *fl,
-                             const RunTestsCategFilter *categ, const char *suite_only) {
+int run_tests_include_match(const RunTestsFilterList *fl, const FlatCase *c) {
+    if (!fl || fl->count == 0) {
+        return 1;
+    }
+    return run_tests_filter_match(fl, c);
+}
+
+int run_tests_exclude_match(const RunTestsFilterList *ex, const FlatCase *c) {
+    if (!ex || ex->count == 0) {
+        return 0;
+    }
+    return run_tests_filter_match(ex, c);
+}
+
+int run_tests_case_selected(const RunTestsFilterList *include, const RunTestsFilterList *exclude,
+                            const RunTestsCategFilter *categ, const FlatCase *c) {
+    if (!run_tests_categ_match(categ, c)) {
+        return 0;
+    }
+    if (!run_tests_include_match(include, c)) {
+        return 0;
+    }
+    if (run_tests_exclude_match(exclude, c)) {
+        return 0;
+    }
+    return 1;
+}
+
+int run_tests_count_filtered(const FlatCase *cases, int ncases, const RunTestsFilterList *include,
+                             const RunTestsFilterList *exclude, const RunTestsCategFilter *categ,
+                             const char *suite_only) {
     int i;
     int n = 0;
 
     for (i = 0; i < ncases; i++) {
-        if (!run_tests_categ_match(categ, &cases[i])) {
-            continue;
-        }
-        if (!run_tests_filter_match(fl, &cases[i])) {
+        if (!run_tests_case_selected(include, exclude, categ, &cases[i])) {
             continue;
         }
         if (suite_only && strcmp(cases[i].suite, suite_only) != 0) {
@@ -217,9 +245,9 @@ void run_tests_filters_free(RunTestsFilterList *fl) {
     memset(fl, 0, sizeof *fl);
 }
 
-int run_tests_collect_suites(const FlatCase *cases, int ncases, const RunTestsFilterList *fl,
-                             const RunTestsCategFilter *categ, char names[][FLAT_CASE_SUITE_LEN],
-                             int max_names) {
+int run_tests_collect_suites(const FlatCase *cases, int ncases, const RunTestsFilterList *include,
+                             const RunTestsFilterList *exclude, const RunTestsCategFilter *categ,
+                             char names[][FLAT_CASE_SUITE_LEN], int max_names) {
     int i;
     int n = 0;
     char prev[FLAT_CASE_SUITE_LEN] = "";
@@ -227,7 +255,7 @@ int run_tests_collect_suites(const FlatCase *cases, int ncases, const RunTestsFi
     prev[0] = '\0';
     for (i = 0; i < ncases; i++) {
         const FlatCase *c = &cases[i];
-        if (!run_tests_categ_match(categ, c) || !run_tests_filter_match(fl, c)) {
+        if (!run_tests_case_selected(include, exclude, categ, c)) {
             continue;
         }
         if (strcmp(c->suite, prev) == 0) {
@@ -252,19 +280,79 @@ static int parse_parallel_value(const char *s, int *out) {
     return 0;
 }
 
-int run_tests_parse_args(int argc, char **argv, RunTestsFilterList *fl, RunTestsCategFilter *categ,
-                         int *verbose, int *each, int *show_suites, int *help, int *progress_width,
-                         int *use_flatl, int *show_time, int *list_only, int *listcat_only,
-                         int *list_cases, int *no_fb_cache, int *no_cc_cache, int *live_output,
-                         int *parallel_jobs, int *worker_mode, int *worker_slot, int *worker_wtotal,
-                         int *worker_assign_fd, int *worker_evt_fd) {
+static int filter_push_arg(RunTestsFilterList *fl, const char *arg) {
+    const char *lb = strchr(arg, '[');
+
+    if (!lb) {
+        return filter_push(fl, arg, NULL);
+    }
+    {
+        char suite[FLAT_CASE_SUITE_LEN];
+        char spec[256];
+        size_t n = (size_t)(lb - arg);
+        const char *rb = strchr(lb, ']');
+
+        if (!rb || n >= sizeof suite) {
+            fprintf(stderr, "Invalid filter: %s\n", arg);
+            return -1;
+        }
+        memcpy(suite, arg, n);
+        suite[n] = '\0';
+        snprintf(spec, sizeof spec, "%.*s", (int)(rb - lb - 1), lb + 1);
+        if (filter_push(fl, suite, spec) != 0) {
+            fprintf(stderr, "Invalid id spec in: %s\n", arg);
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int filter_push_tokens(RunTestsFilterList *fl, const char *value) {
+    const char *p;
+
+    if (!value) {
+        return 0;
+    }
+    p = value;
+    while (*p) {
+        char tok[FLAT_CASE_SUITE_LEN + 64];
+        size_t n = 0;
+
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        while (p[n] && p[n] != ' ' && p[n] != '\t' && n + 1 < sizeof tok) {
+            tok[n] = p[n];
+            n++;
+        }
+        tok[n] = '\0';
+        p += n;
+        if (filter_push_arg(fl, tok) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int run_tests_parse_args(int argc, char **argv, RunTestsFilterList *fl, RunTestsFilterList *exclude,
+                         RunTestsCategFilter *categ, int *verbose, int *each, int *show_suites,
+                         int *help, int *progress_width, int *use_flatl, int *show_time,
+                         int *list_only, int *listcat_only, int *list_cases, int *no_fb_cache,
+                         int *no_cc_cache, int *live_output, int *parallel_jobs, int *worker_mode,
+                         int *worker_slot, int *worker_wtotal, int *worker_assign_fd,
+                         int *worker_evt_fd) {
     int i;
+    int exclude_mode = 0;
 
     *parallel_jobs = 0;
     *worker_mode = 0;
     for (i = 1; i < argc; i++) {
         const char *arg = argv[i];
         if (strcmp(arg, "--run-tests-worker") == 0) {
+            exclude_mode = 0;
             if (i + 4 >= argc) {
                 fprintf(stderr, "run_tests: --run-tests-worker requires slot wtotal assign_fd evt_fd\n");
                 return -1;
@@ -275,35 +363,61 @@ int run_tests_parse_args(int argc, char **argv, RunTestsFilterList *fl, RunTests
             *worker_assign_fd = atoi(argv[++i]);
             *worker_evt_fd = atoi(argv[++i]);
         } else if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
+            exclude_mode = 0;
             *help = 1;
         } else if (strcmp(arg, "--listcat") == 0) {
+            exclude_mode = 0;
             *listcat_only = 1;
         } else if (strcmp(arg, "--list") == 0) {
+            exclude_mode = 0;
             *list_only = 1;
         } else if (strcmp(arg, "--listcases") == 0) {
+            exclude_mode = 0;
             *list_cases = 1;
         } else if (strcmp(arg, "-v") == 0 || strcmp(arg, "--verbose") == 0) {
+            exclude_mode = 0;
             *verbose = 1;
         } else if (strcmp(arg, "-e") == 0 || strcmp(arg, "--each") == 0) {
+            exclude_mode = 0;
             *each = 1;
         } else if (strcmp(arg, "-s") == 0 || strcmp(arg, "--suites") == 0) {
+            exclude_mode = 0;
             *show_suites = 1;
         } else if (strcmp(arg, "-t") == 0 || strcmp(arg, "--time") == 0) {
+            exclude_mode = 0;
             *show_time = 1;
         } else if (strcmp(arg, "-b") == 0) {
+            exclude_mode = 0;
             *no_fb_cache = 1;
         } else if (strcmp(arg, "-c") == 0) {
+            exclude_mode = 0;
             *no_cc_cache = 1;
         } else if (strcmp(arg, "-o") == 0 || strcmp(arg, "--outlive") == 0) {
+            exclude_mode = 0;
             *live_output = 1;
         } else if (strcmp(arg, "--flatl") == 0) {
+            exclude_mode = 0;
             *use_flatl = 1;
+        } else if (strncmp(arg, "-x=", 3) == 0) {
+            if (filter_push_tokens(exclude, arg + 3) != 0) {
+                return -1;
+            }
+            exclude_mode = 1;
+        } else if (strncmp(arg, "--exclude=", 10) == 0) {
+            if (filter_push_tokens(exclude, arg + 10) != 0) {
+                return -1;
+            }
+            exclude_mode = 1;
+        } else if (strcmp(arg, "-x") == 0 || strcmp(arg, "--exclude") == 0) {
+            exclude_mode = 1;
         } else if (strncmp(arg, "-p", 2) == 0 && arg[2] != '\0' && isdigit((unsigned char)arg[2])) {
+            exclude_mode = 0;
             if (parse_parallel_value(arg + 2, parallel_jobs) != 0) {
                 fprintf(stderr, "Invalid -p value: %s\n", arg + 2);
                 return -1;
             }
         } else if (strcmp(arg, "-p") == 0 || strcmp(arg, "--parallel-suites") == 0) {
+            exclude_mode = 0;
             if (i + 1 >= argc) {
                 fprintf(stderr, "%s requires a number (%d–%d)\n", arg, RUN_TESTS_PARALLEL_MIN,
                         RUN_TESTS_PARALLEL_MAX);
@@ -314,50 +428,35 @@ int run_tests_parse_args(int argc, char **argv, RunTestsFilterList *fl, RunTests
                 return -1;
             }
         } else if (strncmp(arg, "--parallel-suites=", 18) == 0) {
+            exclude_mode = 0;
             if (parse_parallel_value(arg + 18, parallel_jobs) != 0) {
                 fprintf(stderr, "Invalid --parallel-suites value\n");
                 return -1;
             }
         } else if (strcmp(arg, "-w") == 0 || strcmp(arg, "--progress-width") == 0) {
+            exclude_mode = 0;
             if (i + 1 >= argc) {
                 fprintf(stderr, "%s requires a number\n", arg);
                 return -1;
             }
             *progress_width = parse_positive_int(argv[++i], *progress_width);
         } else if (strncmp(arg, "--progress-width=", 17) == 0) {
+            exclude_mode = 0;
             *progress_width = parse_positive_int(arg + 17, *progress_width);
         } else if (strncmp(arg, "--categ=", 8) == 0) {
+            exclude_mode = 0;
             if (categ_filter_parse_spec(categ, arg + 8) != 0) {
                 fprintf(stderr, "Invalid --categ: %s\n", arg + 8);
                 return -1;
             }
         } else if (arg[0] == '-' && arg[1] == 'w' && arg[2] != '\0' && isdigit((unsigned char)arg[2])) {
+            exclude_mode = 0;
             *progress_width = parse_positive_int(arg + 2, *progress_width);
         } else {
-            const char *lb = strchr(arg, '[');
-            if (!lb) {
-                if (filter_push(fl, arg, NULL) != 0) {
-                    fprintf(stderr, "Invalid filter: %s\n", arg);
-                    return -1;
-                }
-                continue;
-            }
-            {
-                char suite[FLAT_CASE_SUITE_LEN];
-                char spec[256];
-                size_t n = (size_t)(lb - arg);
-                const char *rb = strchr(lb, ']');
-                if (!rb || n >= sizeof suite) {
-                    fprintf(stderr, "Invalid filter: %s\n", arg);
-                    return -1;
-                }
-                memcpy(suite, arg, n);
-                suite[n] = '\0';
-                snprintf(spec, sizeof spec, "%.*s", (int)(rb - lb - 1), lb + 1);
-                if (filter_push(fl, suite, spec) != 0) {
-                    fprintf(stderr, "Invalid id spec in: %s\n", arg);
-                    return -1;
-                }
+            RunTestsFilterList *dest = exclude_mode ? exclude : fl;
+
+            if (filter_push_arg(dest, arg) != 0) {
+                return -1;
             }
         }
     }

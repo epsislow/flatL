@@ -258,12 +258,13 @@ static int assign_suite(int wr_fd, const char *suite) {
 
 static int run_one_suite_worker(const char *repo, FlatCase *cases, int ncases,
                                 const RunTestsFilterList *filters,
+                                const RunTestsFilterList *exclude,
                                 const RunTestsCategFilter *categ, const char *suite_only,
                                 const BuiltMods *built_mods, int evt_fd, int each, int use_flatl,
                                 int show_time, int no_fb_cache, int no_cc_cache, int *out_failed) {
     int i;
     int suite_run = 0;
-    int suite_total = run_tests_count_filtered(cases, ncases, filters, categ, suite_only);
+    int suite_total = run_tests_count_filtered(cases, ncases, filters, exclude, categ, suite_only);
     FlatCaseRunOptions run_opts = {0};
     char captured_output[4096];
     char err[512];
@@ -285,7 +286,7 @@ static int run_one_suite_worker(const char *repo, FlatCase *cases, int ncases,
         int run_rc;
         char desc_enc[FLAT_CASE_MAX_DESC * 2];
 
-        if (!run_tests_categ_match(categ, c) || !run_tests_filter_match(filters, c)) {
+        if (!run_tests_case_selected(filters, exclude, categ, c)) {
             continue;
         }
         if (strcmp(c->suite, suite_only) != 0) {
@@ -334,9 +335,10 @@ static int run_one_suite_worker(const char *repo, FlatCase *cases, int ncases,
 }
 
 int run_tests_worker_main(const char *repo, FlatCase *cases, int ncases,
-                          const RunTestsFilterList *filters, const RunTestsCategFilter *categ,
-                          int slot, int wtotal, int assign_fd, int evt_fd, int verbose, int each,
-                          int use_flatl, int show_time, int no_fb_cache, int no_cc_cache) {
+                          const RunTestsFilterList *filters, const RunTestsFilterList *exclude,
+                          const RunTestsCategFilter *categ, int slot, int wtotal, int assign_fd,
+                          int evt_fd, int verbose, int each, int use_flatl, int show_time,
+                          int no_fb_cache, int no_cc_cache) {
     BuiltMods built_mods = {0};
     char assign_buf[FLAT_CASE_SUITE_LEN];
     size_t assign_len = 0;
@@ -377,8 +379,9 @@ int run_tests_worker_main(const char *repo, FlatCase *cases, int ncases,
             return exit_fail ? 1 : 0;
         }
         snprintf(suite, sizeof suite, "%s", assign_buf);
-        if (run_one_suite_worker(repo, cases, ncases, filters, categ, suite, &built_mods, evt_fd,
-                                 each, use_flatl, show_time, no_fb_cache, no_cc_cache, &f) != 0) {
+        if (run_one_suite_worker(repo, cases, ncases, filters, exclude, categ, suite, &built_mods,
+                                 evt_fd, each, use_flatl, show_time, no_fb_cache, no_cc_cache,
+                                 &f) != 0) {
             exit_fail = 1;
         }
     }
@@ -575,10 +578,10 @@ static void close_worker_pipes(WorkerProc *w) {
 }
 
 int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
-                           const RunTestsFilterList *filters, const RunTestsCategFilter *categ,
-                           int parallel_jobs, int verbose, int each, int show_suites,
-                           int progress_width, int use_flatl, int show_time, int no_fb_cache,
-                           int no_cc_cache, int color_enabled) {
+                           const RunTestsFilterList *filters, const RunTestsFilterList *exclude,
+                           const RunTestsCategFilter *categ, int parallel_jobs, int verbose,
+                           int each, int show_suites, int progress_width, int use_flatl,
+                           int show_time, int no_fb_cache, int no_cc_cache, int color_enabled) {
     char suites[RUN_TESTS_MAX_SUITES][FLAT_CASE_SUITE_LEN];
     int nsuites;
     int W;
@@ -599,7 +602,7 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
 
     g_color = color_enabled;
 
-    nsuites = run_tests_collect_suites(cases, ncases, filters, categ, suites,
+    nsuites = run_tests_collect_suites(cases, ncases, filters, exclude, categ, suites,
                                        RUN_TESTS_MAX_SUITES);
     if (nsuites < 2) {
         fprintf(stderr, "run_tests: -p requires at least 2 suites in the selection\n");
@@ -621,7 +624,7 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
         W = nsuites;
     }
 
-    prog.total = run_tests_count_filtered(cases, ncases, filters, categ, NULL);
+    prog.total = run_tests_count_filtered(cases, ncases, filters, exclude, categ, NULL);
     prog.width = progress_width > 0 ? progress_width : 40;
 
     memset(workers, 0, sizeof workers);
@@ -659,7 +662,7 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
                 close(workers[wi].assign_wr);
                 close(workers[wi].evt_rd);
             }
-            exit(run_tests_worker_main(repo, cases, ncases, filters, categ, i + 1, W,
+            exit(run_tests_worker_main(repo, cases, ncases, filters, exclude, categ, i + 1, W,
                                        assign_pipe[0], evt_pipe[1], verbose, each, use_flatl,
                                        show_time, no_fb_cache, no_cc_cache));
         }
@@ -843,15 +846,16 @@ int run_tests_parallel_available(void) {
 }
 
 int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
-                           const RunTestsFilterList *filters, const RunTestsCategFilter *categ,
-                           int parallel_jobs, int verbose, int each, int show_suites,
-                           int progress_width, int use_flatl, int show_time, int no_fb_cache,
-                           int no_cc_cache, int color_enabled) {
+                           const RunTestsFilterList *filters, const RunTestsFilterList *exclude,
+                           const RunTestsCategFilter *categ, int parallel_jobs, int verbose,
+                           int each, int show_suites, int progress_width, int use_flatl,
+                           int show_time, int no_fb_cache, int no_cc_cache, int color_enabled) {
     (void)show_suites;
     (void)repo;
     (void)cases;
     (void)ncases;
     (void)filters;
+    (void)exclude;
     (void)categ;
     (void)parallel_jobs;
     (void)verbose;
@@ -866,13 +870,15 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
 }
 
 int run_tests_worker_main(const char *repo, FlatCase *cases, int ncases,
-                          const RunTestsFilterList *filters, const RunTestsCategFilter *categ,
-                          int slot, int wtotal, int assign_fd, int evt_fd, int verbose, int each,
-                          int use_flatl, int show_time, int no_fb_cache, int no_cc_cache) {
+                          const RunTestsFilterList *filters, const RunTestsFilterList *exclude,
+                          const RunTestsCategFilter *categ, int slot, int wtotal, int assign_fd,
+                          int evt_fd, int verbose, int each, int use_flatl, int show_time,
+                          int no_fb_cache, int no_cc_cache) {
     (void)repo;
     (void)cases;
     (void)ncases;
     (void)filters;
+    (void)exclude;
     (void)categ;
     (void)slot;
     (void)wtotal;
