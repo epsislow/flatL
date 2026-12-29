@@ -1,0 +1,20 @@
+use native list
+
+@list:maxElements -1
+
+#main
+  str.repeat('1,', 1100) -> number_prefix
+  str.concat(number_prefix, '1') -> numbers_text
+  json.parse_list(numbers_text) -> numbers
+  io.outln(list.len(numbers))
+
+  str.repeat('true,', 1100) -> bool_prefix
+  str.concat(bool_prefix, 'true') -> bools_text
+  json.parse_bools(bools_text) -> bools
+  io.outln(list.len(bools))
+
+  str.repeat('x', 5000) -> long_token
+  json.parse_list(long_token) -> parsed
+  list.get(parsed, 0) -> token
+  io.outln(str.len(token))
+  OK
