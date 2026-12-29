@@ -526,22 +526,30 @@ done:
 }
 
 /* Build OBJECT map name -> LIST of STRING from "name: value" header lines.
- * Grouping buffers are heap-allocated (FlatValue grid is ~1MB — too large for stack). */
+ * The grouping table grows from the actual response header count. */
+typedef struct FlatHttpHeaderGroup {
+    char key[FLAT_OBJ_KEY_MAX + 1];
+    FlatValue values[64];
+    int count;
+} FlatHttpHeaderGroup;
+
 static int build_headers_object(FlatNativeCtx *ctx, char **lines, size_t count, uint32_t *out_obj) {
-    FlatValue *lists_v = NULL;
-    char (*keys)[FLAT_OBJ_KEY_MAX + 1] = NULL;
-    FlatValue (*grouped)[64] = NULL;
-    int *counts = NULL;
-    int i, j, nkeys = 0, rc = -1;
+    FlatHttpHeaderGroup *groups = NULL;
+    size_t capacity, i;
+    int field_limit, nkeys = 0, j, rc = -1;
     uint32_t obj_id = 0;
     if (!ctx || !out_obj) return -1;
-    lists_v = (FlatValue *)calloc((size_t)FLAT_OBJ_MAX_KEYS, sizeof *lists_v);
-    keys = (char (*)[FLAT_OBJ_KEY_MAX + 1])calloc((size_t)FLAT_OBJ_MAX_KEYS, sizeof *keys);
-    grouped = (FlatValue (*)[64])calloc((size_t)FLAT_OBJ_MAX_KEYS, sizeof *grouped);
-    counts = (int *)calloc((size_t)FLAT_OBJ_MAX_KEYS, sizeof *counts);
-    if (!lists_v || !keys || !grouped || !counts) goto done;
-    for (i = 0; i < (int)count; ++i) {
-        char *line = lines[i], *colon;
+    field_limit = flat_coll_limit_obj_fields(ctx->coll);
+    if (field_limit <= 0) return -1;
+    capacity = count;
+    if (capacity > (size_t)field_limit) capacity = (size_t)field_limit;
+    if (capacity > SIZE_MAX / sizeof *groups) return -1;
+    if (capacity) {
+        groups = (FlatHttpHeaderGroup *)calloc(capacity, sizeof *groups);
+        if (!groups) return -1;
+    }
+    for (i = 0; i < count; ++i) {
+        char *line = lines ? lines[i] : NULL, *colon;
         char name[FLAT_OBJ_KEY_MAX + 1], *value;
         int found = -1;
         size_t k, nn;
@@ -555,32 +563,33 @@ static int build_headers_object(FlatNativeCtx *ctx, char **lines, size_t count, 
         name[nn] = '\0';
         value = colon + 1;
         while (*value == ' ' || *value == '\t') value++;
-        for (j = 0; j < nkeys; ++j) if (strcmp(keys[j], name) == 0) { found = j; break; }
-        if (found < 0) {
-            if (nkeys >= FLAT_OBJ_MAX_KEYS) continue;
-            found = nkeys++;
-            snprintf(keys[found], sizeof keys[found], "%s", name);
+        for (j = 0; j < nkeys; ++j) {
+            if (strcmp(groups[j].key, name) == 0) { found = j; break; }
         }
-        if (counts[found] >= 64) continue;
+        if (found < 0) {
+            if ((size_t)nkeys >= capacity) continue;
+            found = nkeys++;
+            memcpy(groups[found].key, name, nn + 1);
+        }
+        /* Preserve the existing per-name cap for repeated header values. */
+        if (groups[found].count >= 64) continue;
         if (make_string_value(ctx, value, strlen(value), &item) != 0) continue;
-        grouped[found][counts[found]++] = item;
+        groups[found].values[groups[found].count++] = item;
     }
     if (flat_obj_empty(ctx->coll, ctx->pool, &obj_id) != 0) goto done;
-    for (i = 0; i < nkeys; ++i) {
+    for (i = 0; i < (size_t)nkeys; ++i) {
         uint32_t list_id, next_obj;
-        if (flat_list_build(ctx->coll, ctx->pool, grouped[i], counts[i], &list_id) != 0 ||
-            flat_value_set_list(&lists_v[i], list_id) != 0 ||
-            flat_obj_set_copy(ctx->coll, ctx->pool, obj_id, keys[i], &lists_v[i], &next_obj) != 0)
+        FlatValue list_value;
+        if (flat_list_build(ctx->coll, ctx->pool, groups[i].values, groups[i].count, &list_id) != 0 ||
+            flat_value_set_list(&list_value, list_id) != 0 ||
+            flat_obj_set_copy(ctx->coll, ctx->pool, obj_id, groups[i].key, &list_value, &next_obj) != 0)
             goto done;
         obj_id = next_obj;
     }
     *out_obj = obj_id;
     rc = 0;
 done:
-    free(lists_v);
-    free(keys);
-    free(grouped);
-    free(counts);
+    free(groups);
     return rc;
 }
 
