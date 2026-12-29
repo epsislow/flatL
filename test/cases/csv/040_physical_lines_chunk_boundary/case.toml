@@ -1,0 +1,7 @@
+suite = "csv"
+id = 40
+desc = "CSV physical line counting treats CRLF across read chunks as one separator"
+kind = "exec"
+cmd = "cc -std=c99 -I{root}/include {root}/test/cases/csv/040_physical_lines_chunk_boundary/physical_lines_test.c {root}/src/common/flat_csv.c -o {tmp}/csv_physical_lines_test && {tmp}/csv_physical_lines_test"
+expect_exit = 0
+stdout_contains = "csv-physical-lines-chunk-boundary-ok"

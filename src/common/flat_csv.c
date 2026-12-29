@@ -426,6 +426,7 @@ int flat_csv_count_physical_lines_file(FILE *fp, long bookmark, FlatCsvLineEndin
     int lines = 0;
     int saw_any = 0;
     int trailing_le = 0;
+    int pending_cr = 0;
 
     if (!fp || !out_count) {
         return -1;
@@ -442,6 +443,14 @@ int flat_csv_count_physical_lines_file(FILE *fp, long bookmark, FlatCsvLineEndin
         saw_any = 1;
         for (i = 0; i < n; i++) {
             char c = chunk[i];
+            if (pending_cr) {
+                pending_cr = 0;
+                if (c == '\n') {
+                    /* A CR at the end of the previous chunk already counted
+                     * this CRLF physical line. */
+                    continue;
+                }
+            }
             if (in_quotes) {
                 if (c == quote) {
                     if (i + 1 < n && chunk[i + 1] == quote) {
@@ -459,8 +468,14 @@ int flat_csv_count_physical_lines_file(FILE *fp, long bookmark, FlatCsvLineEndin
             if (c == '\r' || c == '\n') {
                 lines++;
                 trailing_le = 1;
-                if (c == '\r' && i + 1 < n && chunk[i + 1] == '\n') {
-                    i++;
+                if (c == '\r') {
+                    if (i + 1 < n && chunk[i + 1] == '\n') {
+                        i++;
+                    } else if (i + 1 == n) {
+                        /* Defer recognition of a possible LF to the next
+                         * fread() chunk. */
+                        pending_cr = 1;
+                    }
                 }
                 continue;
             }
