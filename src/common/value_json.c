@@ -3,6 +3,7 @@
 #include "flat_value.h"
 
 #include "flat_number.h"
+#include <limits.h>
 #include <ctype.h>
 #include <errno.h>
 #include <stdio.h>
@@ -181,78 +182,102 @@ static int unescape_simple_token(const char *in, char *out, size_t out_max) {
     return 0;
 }
 
-#define SIMPLE_MAX_TOKENS 1024
-#define SIMPLE_TOKEN_MAX 4096
-
-static int split_simple_commas(const char *line, char tokens[][SIMPLE_TOKEN_MAX], int *out_count) {
-    int n = 0;
+static int split_simple_commas(const char *line, char ***out_tokens, int *out_count) {
+    char **tokens = NULL;
+    size_t count = 0;
+    size_t capacity = 0;
     size_t i = 0;
-    size_t len = strlen(line);
+    size_t len;
 
+    if (!line || !out_tokens || !out_count) return -1;
+    *out_tokens = NULL;
     *out_count = 0;
-    if (len == 0) {
-        return 0;
-    }
+    len = strlen(line);
+    if (len == 0) return 0;
+
     while (i <= len) {
         size_t start = i;
-        char raw[SIMPLE_TOKEN_MAX];
-        char decoded[SIMPLE_TOKEN_MAX];
-        size_t ri = 0;
+        size_t raw_len;
+        char *raw = NULL;
+        char *decoded = NULL;
+        char *trimmed;
+        size_t decoded_capacity;
 
         while (i < len) {
             if (line[i] == '\\' && i + 1 < len) {
-                if (ri + 2 >= sizeof raw) {
-                    return -1;
-                }
-                raw[ri++] = line[i++];
-                raw[ri++] = line[i++];
+                i += 2;
                 continue;
             }
-            if (line[i] == ',') {
-                break;
-            }
-            if (ri + 1 >= sizeof raw) {
-                return -1;
-            }
-            raw[ri++] = line[i++];
-        }
-        raw[ri] = '\0';
-        {
-            char *t = raw;
-            while (*t && isspace((unsigned char)*t)) {
-                t++;
-            }
-            {
-                char *e = t + strlen(t);
-                while (e > t && isspace((unsigned char)e[-1])) {
-                    e--;
-                }
-                *e = '\0';
-            }
-            if (unescape_simple_token(t, decoded, sizeof decoded) != 0) {
-                return -1;
-            }
-        }
-        if (n >= SIMPLE_MAX_TOKENS) {
-            return -1;
-        }
-        snprintf(tokens[n], SIMPLE_TOKEN_MAX, "%s", decoded);
-        n++;
-        if (i < len && line[i] == ',') {
+            if (line[i] == ',') break;
             i++;
-        } else if (i >= len) {
-            break;
         }
-        (void)start;
+        raw_len = i - start;
+        if (raw_len == SIZE_MAX) goto fail;
+        raw = malloc(raw_len + 1);
+        if (!raw) goto fail;
+        if (raw_len) memcpy(raw, line + start, raw_len);
+        raw[raw_len] = '\0';
+
+        trimmed = raw;
+        while (*trimmed && isspace((unsigned char)*trimmed)) trimmed++;
+        {
+            char *end = trimmed + strlen(trimmed);
+            while (end > trimmed && isspace((unsigned char)end[-1])) end--;
+            *end = '\0';
+        }
+        decoded_capacity = strlen(trimmed) + 1;
+        decoded = malloc(decoded_capacity);
+        if (!decoded || unescape_simple_token(trimmed, decoded, decoded_capacity) != 0) {
+            free(raw);
+            free(decoded);
+            goto fail;
+        }
+        free(raw);
+
+        if (count >= (size_t)INT_MAX) {
+            free(decoded);
+            goto fail;
+        }
+        if (count == capacity) {
+            size_t next = capacity ? capacity * 2 : 16;
+            char **grown;
+            if (next < capacity || next > SIZE_MAX / sizeof(*tokens)) {
+                free(decoded);
+                goto fail;
+            }
+            grown = realloc(tokens, next * sizeof(*tokens));
+            if (!grown) {
+                free(decoded);
+                goto fail;
+            }
+            tokens = grown;
+            capacity = next;
+        }
+        tokens[count++] = decoded;
+
+        if (i < len && line[i] == ',') i++;
+        else if (i >= len) break;
     }
-    *out_count = n;
+
+    *out_tokens = tokens;
+    *out_count = (int)count;
     return 0;
+
+fail:
+    while (count) free(tokens[--count]);
+    free(tokens);
+    return -1;
+}
+
+static void free_simple_tokens(char **tokens, int count) {
+    int i;
+    for (i = 0; i < count; i++) free(tokens[i]);
+    free(tokens);
 }
 
 static int parse_simple_list(const char *line, FlatValue *out, FlatStringPool *pool,
                              FlatCollectionPool *coll) {
-    /* ~4 MiB; must not live on stack (Windows default thread stack is ~1 MiB). */
-    char (*tokens)[SIMPLE_TOKEN_MAX] = calloc(SIMPLE_MAX_TOKENS, SIMPLE_TOKEN_MAX);
+    char **tokens = NULL;
     int count = 0;
     int all_num = 1;
     int i;
@@ -260,13 +285,7 @@ static int parse_simple_list(const char *line, FlatValue *out, FlatStringPool *p
     int rc = -1;
     uint32_t id;
 
-    (void)pool;
-    if (!tokens) {
-        return -1;
-    }
-    if (split_simple_commas(line, tokens, &count) != 0) {
-        goto done;
-    }
+    if (split_simple_commas(line, &tokens, &count) != 0) goto done;
     for (i = 0; i < count; i++) {
         if (tokens[i][0] != '\0') {
             double n;
@@ -276,64 +295,46 @@ static int parse_simple_list(const char *line, FlatValue *out, FlatStringPool *p
             }
         }
     }
-    items = calloc((size_t)count, sizeof(FlatValue));
-    if (!items && count > 0) {
-        goto done;
-    }
+    if ((size_t)count > SIZE_MAX / sizeof(*items)) goto done;
+    items = count ? calloc((size_t)count, sizeof(*items)) : NULL;
+    if (!items && count > 0) goto done;
     for (i = 0; i < count; i++) {
         if (all_num) {
             double n = 0;
-            if (tokens[i][0] != '\0') {
-                if (flat_parse_number_token(tokens[i], &n) != 0) {
-                    goto done;
-                }
-            }
-            if (flat_value_set_number(&items[i], n) != 0) {
+            if (tokens[i][0] != '\0' && flat_parse_number_token(tokens[i], &n) != 0)
                 goto done;
-            }
+            if (flat_value_set_number(&items[i], n) != 0) goto done;
         } else {
-            if (flat_value_set_str_inline(&items[i], tokens[i], strlen(tokens[i])) != 0) {
+            if (set_str_from_bytes(&items[i], pool, tokens[i], strlen(tokens[i])) != 0)
                 goto done;
-            }
         }
     }
     if (count == 0) {
-        if (flat_list_empty(coll, pool, &id) != 0) {
-            goto done;
-        }
+        if (flat_list_empty(coll, pool, &id) != 0) goto done;
         rc = flat_value_set_list(out, id);
         goto done;
     }
-    if (flat_list_build(coll, pool, items, count, &id) != 0) {
-        goto done;
-    }
+    if (flat_list_build(coll, pool, items, count, &id) != 0) goto done;
     rc = flat_value_set_list(out, id);
 done:
     free(items);
-    free(tokens);
+    free_simple_tokens(tokens, count);
     return rc;
 }
 
 static int parse_simple_bools(const char *line, FlatValue *out, FlatStringPool *pool,
                               FlatCollectionPool *coll, int io_panic_cancel) {
-    char (*tokens)[SIMPLE_TOKEN_MAX] = calloc(SIMPLE_MAX_TOKENS, SIMPLE_TOKEN_MAX);
+    char **tokens = NULL;
     int count = 0;
     int i;
     FlatValue *items = NULL;
     int rc = -1;
     uint32_t id;
 
-    (void)pool;
-    if (!tokens) {
-        return -1;
-    }
-    if (split_simple_commas(line, tokens, &count) != 0) {
-        goto done;
-    }
-    items = calloc((size_t)count, sizeof(FlatValue));
-    if (!items && count > 0) {
-        goto done;
-    }
+    if (split_simple_commas(line, &tokens, &count) != 0) goto done;
+    if ((size_t)count > SIZE_MAX / sizeof(*items)) goto done;
+    items = count ? calloc((size_t)count, sizeof(*items)) : NULL;
+    if (!items && count > 0) goto done;
     for (i = 0; i < count; i++) {
         int b = 0;
         if (tokens[i][0] == '\0') {
@@ -344,24 +345,18 @@ static int parse_simple_bools(const char *line, FlatValue *out, FlatStringPool *
         } else if (flat_parse_bool_token(tokens[i], &b) != 0) {
             goto done;
         }
-        if (flat_value_set_bool(&items[i], b) != 0) {
-            goto done;
-        }
+        if (flat_value_set_bool(&items[i], b) != 0) goto done;
     }
     if (count == 0) {
-        if (flat_list_empty(coll, pool, &id) != 0) {
-            goto done;
-        }
+        if (flat_list_empty(coll, pool, &id) != 0) goto done;
         rc = flat_value_set_list(out, id);
         goto done;
     }
-    if (flat_list_build(coll, pool, items, count, &id) != 0) {
-        goto done;
-    }
+    if (flat_list_build(coll, pool, items, count, &id) != 0) goto done;
     rc = flat_value_set_list(out, id);
 done:
     free(items);
-    free(tokens);
+    free_simple_tokens(tokens, count);
     return rc;
 }
 
