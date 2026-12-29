@@ -73,6 +73,25 @@ static int string_from_value(const FlatValue *v, FlatStringPool *pool, char *buf
     return -1;
 }
 
+static char *string_dup_from_value(const FlatValue *v, FlatStringPool *pool) {
+    const uint8_t *bytes = NULL;
+    size_t len = 0;
+    char *copy;
+    if (!v) return NULL;
+    if (v->tag == VAL_STR_INLINE) {
+        bytes = (const uint8_t *)v->u.ins.bytes;
+        len = strlen(v->u.ins.bytes);
+    } else if (v->tag == VAL_STR_REF) {
+        bytes = flat_pool_read(pool, v->u.ref_id, &len);
+    }
+    if (!bytes || len == SIZE_MAX) return NULL;
+    copy = (char *)malloc(len + 1u);
+    if (!copy) return NULL;
+    memcpy(copy, bytes, len);
+    copy[len] = '\0';
+    return copy;
+}
+
 static int emit_string(FlatNativeCtx *ctx, const char *s) {
     size_t len = strlen(s);
     uint32_t id;
@@ -249,51 +268,72 @@ int flat_native_date_today(FlatNativeCtx *ctx) {
 }
 
 int flat_native_date_add(FlatNativeCtx *ctx) {
-    char inner_buf[4096];
+    char *inner_buf = NULL;
     char *base;
     char *mod;
     FlatValue vb;
     int64_t sec;
     char out[64];
     FlatDateRunState *st = (ctx ? ctx->date : NULL);
+    int rc = -1;
 
     if (!ctx->out || !ctx->io_status) {
         return date_fail(ctx, "date.add");
     }
     io_ok(ctx);
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner ? ctx->inner : "");
+    {
+        const char *inner = ctx->inner ? ctx->inner : "";
+        size_t len = strlen(inner);
+        if (len == SIZE_MAX) return date_fail(ctx, "date.add.args");
+        inner_buf = (char *)malloc(len + 1u);
+        if (!inner_buf) return date_fail(ctx, "date.add.args");
+        memcpy(inner_buf, inner, len + 1u);
+    }
     if (split_two_args(inner_buf, &base, &mod) != 0) {
-        return date_fail(ctx, "date.add.args");
+        date_fail(ctx, "date.add.args");
+        goto done;
     }
     memset(&vb, 0, sizeof vb);
     if (flat_native_parse_rhs(ctx, base, &vb) != 0) {
-        return date_fail(ctx, "date.add.args");
+        date_fail(ctx, "date.add.args");
+        goto done;
     }
     if (flat_date_value_to_utc_sec(&vb, ctx->pool, &sec, st) != 0) {
         flat_native_parse_rhs_release(ctx, &vb);
-        return date_fail(ctx, "date.add.base");
+        date_fail(ctx, "date.add.base");
+        goto done;
     }
     {
         FlatValue vm;
-        char modtok[128];
-        if (flat_native_parse_expr(ctx, mod, &vm) != 0 ||
-            string_from_value(&vm, ctx->pool, modtok, sizeof modtok) != 0) {
+        char *modtok;
+        if (flat_native_parse_expr(ctx, mod, &vm) != 0) {
             flat_native_parse_rhs_release(ctx, &vb);
-            return date_fail(ctx, "date.add.mod");
+            date_fail(ctx, "date.add.mod");
+            goto done;
         }
-        if (flat_date_add_modifier(sec, modtok, &sec) != 0) {
+        modtok = string_dup_from_value(&vm, ctx->pool);
+        if (!modtok || flat_date_add_modifier(sec, modtok, &sec) != 0) {
+            free(modtok);
             flat_native_parse_rhs_release(ctx, &vb);
-            return date_fail(ctx, "date.add.mod");
+            date_fail(ctx, "date.add.mod");
+            goto done;
         }
+        free(modtok);
     }
     flat_native_parse_rhs_release(ctx, &vb);
     if (vb.tag == VAL_NUMBER) {
-        return flat_value_set_number(ctx->out, (double)sec);
+        rc = flat_value_set_number(ctx->out, (double)sec);
+        goto done;
     }
     if (flat_date_iso_z_from_sec(sec, out, sizeof out) != 0) {
-        return date_fail(ctx, "date.add");
+        date_fail(ctx, "date.add");
+        goto done;
     }
-    return emit_string(ctx, out);
+    rc = emit_string(ctx, out);
+
+done:
+    free(inner_buf);
+    return rc;
 }
 
 int flat_native_date_cmp(FlatNativeCtx *ctx) {

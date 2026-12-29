@@ -4,6 +4,7 @@
 #include "flat_value.h"
 
 #include <ctype.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -327,17 +328,45 @@ int64_t flat_date_now_sec(const FlatDateRunState *st) {
     return (int64_t)time(NULL);
 }
 
+static int date_add_i64_checked(int64_t a, int64_t b, int64_t *out) {
+    if (!out || (b > 0 && a > INT64_MAX - b) ||
+        (b < 0 && a < INT64_MIN - b)) {
+        return -1;
+    }
+    *out = a + b;
+    return 0;
+}
+
+static int date_mul_i64_checked(int64_t a, int64_t b, int64_t *out) {
+    if (!out) return -1;
+    if (a == 0 || b == 0) {
+        *out = 0;
+        return 0;
+    }
+    if ((a == -1 && b == INT64_MIN) || (b == -1 && a == INT64_MIN)) return -1;
+    if (a > 0) {
+        if ((b > 0 && a > INT64_MAX / b) || (b < 0 && b < INT64_MIN / a)) return -1;
+    } else {
+        if ((b > 0 && a < INT64_MIN / b) || (b < 0 && a < INT64_MAX / b)) return -1;
+    }
+    *out = a * b;
+    return 0;
+}
+
 static int apply_modifiers(const char *mod_str, int64_t *sec) {
     const char *p = mod_str;
-    int64_t t = *sec;
+    int64_t t;
+    if (!mod_str || !sec) return -1;
+    t = *sec;
     while (*p) {
         int sign = 1;
-        int val = 0;
+        int64_t val;
+        uint64_t magnitude = 0;
+        uint64_t limit;
         char unit[16];
-        int ui = 0;
-        while (*p && isspace((unsigned char)*p)) {
-            p++;
-        }
+        size_t ui = 0;
+        int has_digits = 0;
+        while (*p && isspace((unsigned char)*p)) p++;
         if (*p == '+') {
             p++;
         } else if (*p == '-') {
@@ -348,59 +377,70 @@ static int apply_modifiers(const char *mod_str, int64_t *sec) {
         } else {
             return -1;
         }
+        limit = sign < 0 ? (uint64_t)INT64_MAX + 1u : (uint64_t)INT64_MAX;
         while (isdigit((unsigned char)*p)) {
-            val = val * 10 + (*p - '0');
+            unsigned digit = (unsigned)(*p - '0');
+            has_digits = 1;
+            if (magnitude > (limit - digit) / 10u) return -1;
+            magnitude = magnitude * 10u + digit;
             p++;
         }
-        while (*p && isalpha((unsigned char)*p) && ui + 1 < (int)sizeof unit) {
-            unit[ui++] = (char)tolower((unsigned char)*p);
-            p++;
+        if (!has_digits) return -1;
+        if (sign < 0) {
+            val = magnitude == (uint64_t)INT64_MAX + 1u ? INT64_MIN : -(int64_t)magnitude;
+        } else {
+            val = (int64_t)magnitude;
+        }
+        while (*p && isalpha((unsigned char)*p)) {
+            if (ui + 1u >= sizeof unit) return -1;
+            unit[ui++] = (char)tolower((unsigned char)*p++);
         }
         unit[ui] = '\0';
-        val *= sign;
         if (strcmp(unit, "y") == 0 || strcmp(unit, "year") == 0 || strcmp(unit, "years") == 0) {
             int y, mo, d, h, mi, ss;
+            int64_t target_year;
+            if (val < INT_MIN || val > INT_MAX) return -1;
             utc_parts_from_sec(t, &y, &mo, &d, &h, &mi, &ss);
-            y += val;
-            t = sec_from_utc_parts(y, mo, d, h, mi, ss);
+            target_year = (int64_t)y + val;
+            if (target_year < INT_MIN || target_year > INT_MAX) return -1;
+            t = sec_from_utc_parts((int)target_year, mo, d, h, mi, ss);
         } else if (strcmp(unit, "month") == 0 || strcmp(unit, "months") == 0) {
             int y, mo, d, h, mi, ss;
+            int64_t total_months;
+            int64_t target_year;
+            int64_t rem;
             utc_parts_from_sec(t, &y, &mo, &d, &h, &mi, &ss);
-            mo += val;
-            while (mo > 12) {
-                mo -= 12;
-                y++;
+            if (date_add_i64_checked((int64_t)y * 12 + (mo - 1), val, &total_months) != 0) return -1;
+            target_year = total_months / 12;
+            rem = total_months % 12;
+            if (rem < 0) {
+                rem += 12;
+                target_year--;
             }
-            while (mo < 1) {
-                mo += 12;
-                y--;
-            }
-            if (d > days_in_month(y, mo)) {
-                d = days_in_month(y, mo);
-            }
-            t = sec_from_utc_parts(y, mo, d, h, mi, ss);
-        } else if (strcmp(unit, "d") == 0 || strcmp(unit, "day") == 0 || strcmp(unit, "days") == 0) {
-            t += (int64_t)val * SEC_PER_DAY;
-        } else if (strcmp(unit, "h") == 0 || strcmp(unit, "hour") == 0 || strcmp(unit, "hours") == 0) {
-            t += (int64_t)val * 3600;
-        } else if (strcmp(unit, "m") == 0 || strcmp(unit, "min") == 0 || strcmp(unit, "minute") == 0 ||
-                   strcmp(unit, "minutes") == 0) {
-            t += (int64_t)val * 60;
-        } else if (strcmp(unit, "s") == 0 || strcmp(unit, "sec") == 0 || strcmp(unit, "second") == 0 ||
-                   strcmp(unit, "seconds") == 0 || unit[0] == '\0') {
-            t += val;
+            if (target_year < INT_MIN || target_year > INT_MAX) return -1;
+            mo = (int)rem + 1;
+            if (d > days_in_month((int)target_year, mo)) d = days_in_month((int)target_year, mo);
+            t = sec_from_utc_parts((int)target_year, mo, d, h, mi, ss);
         } else {
-            return -1;
+            int64_t delta;
+            int64_t factor;
+            if (strcmp(unit, "d") == 0 || strcmp(unit, "day") == 0 || strcmp(unit, "days") == 0) {
+                factor = SEC_PER_DAY;
+            } else if (strcmp(unit, "h") == 0 || strcmp(unit, "hour") == 0 || strcmp(unit, "hours") == 0) {
+                factor = 3600;
+            } else if (strcmp(unit, "m") == 0 || strcmp(unit, "min") == 0 || strcmp(unit, "minute") == 0 ||
+                       strcmp(unit, "minutes") == 0) {
+                factor = 60;
+            } else if (strcmp(unit, "s") == 0 || strcmp(unit, "sec") == 0 || strcmp(unit, "second") == 0 ||
+                       strcmp(unit, "seconds") == 0 || unit[0] == '\0') {
+                factor = 1;
+            } else {
+                return -1;
+            }
+            if (date_mul_i64_checked(val, factor, &delta) != 0 ||
+                date_add_i64_checked(t, delta, &t) != 0) return -1;
         }
-        if (t == INT64_MIN) {
-            return -1;
-        }
-    }
-    while (*p && isspace((unsigned char)*p)) {
-        p++;
-    }
-    if (*p != '\0') {
-        return -1;
+        if (t == INT64_MIN) return -1;
     }
     *sec = t;
     return 0;

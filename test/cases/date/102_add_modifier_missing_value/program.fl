@@ -1,0 +1,3 @@
+#main
+  date.add(0, '+d') -> result
+  OK

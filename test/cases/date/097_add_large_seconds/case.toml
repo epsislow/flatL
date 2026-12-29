@@ -1,0 +1,7 @@
+suite = "date"
+id = 97
+desc = "date.add parses modifier values beyond 32-bit range"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"

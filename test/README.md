@@ -175,7 +175,7 @@ bin/run_tests clock -v
 
 ## Date suite (`cases/date/`)
 
-Ninety-five pipeline tests for **`date.*`** and **`str.to_date` / `to_time` / `to_datetime`** (format tokens, `parse_auto`, offset, epoch, modifiers). Spec: [doc_src/natives/date.md](../doc_src/natives/date.md).
+One hundred and two pipeline tests for **`date.*`** and **`str.to_date` / `to_time` / `to_datetime`** (format tokens, `parse_auto`, offset, epoch, modifiers). Spec: [doc_src/natives/date.md](../doc_src/natives/date.md).
 
 | Goal | Command |
 |------|---------|

@@ -1,0 +1,4 @@
+#main
+  date.add(0, '+2147483648s') -> result
+  result == 2147483648
+  OK

@@ -1,0 +1,4 @@
+#main
+  date.add(0, '+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s+0s') -> result
+  result == 0
+  OK
