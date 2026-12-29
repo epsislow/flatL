@@ -191,7 +191,7 @@ Format exact (lungime prefixată, JSON, etc.) — la alegere în implementare; c
 
 ## Out of scope (acest stage)
 
-- Paralel **pe cazuri** cu pool global (work stealing între toate suitele într-un singur proces).
+- Paralel **pe cazuri** cu pool global plat de la start. Mod **fill** hibrid: **`-pN` + `--pfill`** (sau **`-f`**) — vezi [`stage-run-tests-pfill.md`](./stage-run-tests-pfill.md); **`-P`** rezervat altui feature).
 - `-o` în paralel.
 - Pre-build obligatoriu `test-cache-warm` în `make test` (opțional manual / CI).
 - Reordonare coadă suite după greutate (LPT); coada rămâne ordinea discover (`strcmp` suite) dacă nu se decide altfel la implementare.

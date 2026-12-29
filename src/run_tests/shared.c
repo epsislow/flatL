@@ -341,14 +341,16 @@ int run_tests_parse_args(int argc, char **argv, RunTestsFilterList *fl, RunTests
                          RunTestsCategFilter *categ, int *verbose, int *each, int *show_suites,
                          int *help, int *progress_width, int *use_flatl, int *show_time,
                          int *list_only, int *listcat_only, int *list_cases, int *no_fb_cache,
-                         int *no_cc_cache, int *live_output, int *parallel_jobs, int *worker_mode,
-                         int *worker_slot, int *worker_wtotal, int *worker_assign_fd,
-                         int *worker_evt_fd) {
+                         int *no_cc_cache, int *live_output, int *parallel_jobs, int *parallel_fill,
+                         int *worker_mode, int *worker_fill_mode, int *worker_slot, int *worker_wtotal,
+                         int *worker_assign_fd, int *worker_evt_fd) {
     int i;
     int exclude_mode = 0;
 
     *parallel_jobs = 0;
+    *parallel_fill = 0;
     *worker_mode = 0;
+    *worker_fill_mode = 0;
     for (i = 1; i < argc; i++) {
         const char *arg = argv[i];
         if (strcmp(arg, "--run-tests-worker") == 0) {
@@ -358,10 +360,27 @@ int run_tests_parse_args(int argc, char **argv, RunTestsFilterList *fl, RunTests
                 return -1;
             }
             *worker_mode = 1;
+            *worker_fill_mode = 0;
             *worker_slot = atoi(argv[++i]);
             *worker_wtotal = atoi(argv[++i]);
             *worker_assign_fd = atoi(argv[++i]);
             *worker_evt_fd = atoi(argv[++i]);
+        } else if (strcmp(arg, "--run-tests-fill-worker") == 0) {
+            exclude_mode = 0;
+            if (i + 4 >= argc) {
+                fprintf(stderr,
+                        "run_tests: --run-tests-fill-worker requires slot wtotal assign_fd evt_fd\n");
+                return -1;
+            }
+            *worker_mode = 1;
+            *worker_fill_mode = 1;
+            *worker_slot = atoi(argv[++i]);
+            *worker_wtotal = atoi(argv[++i]);
+            *worker_assign_fd = atoi(argv[++i]);
+            *worker_evt_fd = atoi(argv[++i]);
+        } else if (strcmp(arg, "--pfill") == 0 || strcmp(arg, "-f") == 0) {
+            exclude_mode = 0;
+            *parallel_fill = 1;
         } else if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
             exclude_mode = 0;
             *help = 1;

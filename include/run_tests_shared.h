@@ -31,9 +31,9 @@ int run_tests_parse_args(int argc, char **argv, RunTestsFilterList *fl, RunTests
                          RunTestsCategFilter *categ, int *verbose, int *each, int *show_suites,
                          int *help, int *progress_width, int *use_flatl, int *show_time,
                          int *list_only, int *listcat_only, int *list_cases, int *no_fb_cache,
-                         int *no_cc_cache, int *live_output, int *parallel_jobs, int *worker_mode,
-                         int *worker_slot, int *worker_wtotal, int *worker_assign_fd,
-                         int *worker_evt_fd);
+                         int *no_cc_cache, int *live_output, int *parallel_jobs, int *parallel_fill,
+                         int *worker_mode, int *worker_fill_mode, int *worker_slot, int *worker_wtotal,
+                         int *worker_assign_fd, int *worker_evt_fd);
 
 void run_tests_categ_filter_init_default(RunTestsCategFilter *cf);
 void run_tests_filters_free(RunTestsFilterList *fl);

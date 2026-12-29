@@ -467,6 +467,8 @@ On POSIX (Linux, WSL, macOS), **`-p2` … `-p16`** (also **`-p N`**, **`--parall
 | **`-p` + one suite** | Error (e.g. `json -p2`). |
 | **`-pN` > suite count** | Starts **`min(N, suites)`** workers (e.g. two suites + **`-p16`** → two workers). |
 | **`-p` + `-o`** | Error. |
+| **`-pN` + `-f` / `--pfill`** | **Parallel fill:** same **`N`** worker processes as **`-pN`**, but after suite-first assignment workers without a suite **steal unstarted cases** from suites still in progress (needs **≥ 2 cases** in the selection, not ≥ 2 suites). Not with **`-e`** or **`-o`**. Header: `Running parallel fill (-pN):`. |
+| **`--pfill` without `-p`** | Error. |
 | Windows native | **`-p`** not supported (use WSL). |
 
 Harness cases that invoke **`make`** coordinate through an exclusive lock on **`bin/test-obj/.run_tests_make.lock`** so parallel workers do not corrupt the shared object cache.
@@ -475,6 +477,7 @@ Harness cases that invoke **`make`** coordinate through an exclusive lock on **`
 
 ```bash
 bin/run_tests json io types math -p4 -v
+bin/run_tests -v -p5 -x dbmar_mysql dbmar_mariadb -s --pfill
 ```
 
 `-o` / `--outlive` forwards child stdout/stderr as it arrives for cases that set **`outlive = true`** in `case.toml` (other cases keep buffered capture even when `-o` is passed). On POSIX the runner uses a pseudo-TTY so line-oriented output is not block-buffered on a pipe. Captured output used by assertions is still retained (tail buffer). Without `-o`, `show_output = true` replays captured output after the case as before.
@@ -547,6 +550,7 @@ bin/run_tests bench --categ=bench   # suite + category
 | `-b` | Bypass FB cache for selected tests; rebuild their FlatL bytecode |
 | `-c` | Bypass native C object/launcher cache for selected tests |
 | `-pN` / `--parallel-suites=N` | Parallel suite workers (**2–16**); POSIX only; not with **`-o`** |
+| `-f` / `--pfill` with **`-pN`** | Parallel **fill** (suite-first, then steal unstarted cases); not with **`-e`** or **`-o`** |
 | `-s` with **`-p`** | **`(done) => (start)`** on handoff (closes dot line first); **`(end/left)`** right after closing the dot line. Without **`-s`**, handoff is silent and **`(end/left)`** appears after the next **`(k/total)`** wrap |
 | **`-x`** / **`--exclude`** | Omit suites or `suite[id]` from the selection; include filters must appear before **`-x`** |
 | `--flatl` | Pipeline driver: **`[flatl]`** section or fallback (see **`make test-flatl`**) |

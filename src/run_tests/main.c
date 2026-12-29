@@ -98,6 +98,9 @@ static void print_help(const char *prog) {
     printf("                             need >=2 suites; omit -p for serial; not with -o;\n");
     printf("                             without -s: dot progress not broken on handoff;\n");
     printf("                             (end/left) after next (run/total) wrap\n");
+    printf("  -f, --pfill                with -pN: suite-first parallel, then steal unstarted\n");
+    printf("                             cases when a worker has no more suites (-p alone = suites\n");
+    printf("                             only); not with -e or -o\n");
     printf("  --flatl                    pipeline: [flatl] in case.toml, else compile+run fallback\n");
     printf("  --categ=TAG[,TAG...]       run cases with categ TAG (default run: categ=default)\n");
     printf("  --categ=all                all categories (same as make test-all)\n");
@@ -641,7 +644,9 @@ int main(int argc, char **argv) {
     int no_cc_cache = 0;
     int live_output = 0;
     int parallel_jobs = 0;
+    int parallel_fill = 0;
     int worker_mode = 0;
+    int worker_fill_mode = 0;
     int worker_slot = 0;
     int worker_wtotal = 0;
     int worker_assign_fd = -1;
@@ -665,8 +670,16 @@ int main(int argc, char **argv) {
     if (run_tests_parse_args(argc, argv, &filters, &excludes, &categ, &verbose, &each, &show_suites,
                              &help, &progress_width, &use_flatl, &show_time, &list_only,
                              &listcat_only, &list_cases, &no_fb_cache, &no_cc_cache, &live_output,
-                             &parallel_jobs, &worker_mode, &worker_slot, &worker_wtotal,
-                             &worker_assign_fd, &worker_evt_fd) != 0) {
+                             &parallel_jobs, &parallel_fill, &worker_mode, &worker_fill_mode,
+                             &worker_slot, &worker_wtotal, &worker_assign_fd, &worker_evt_fd) != 0) {
+        return 2;
+    }
+    if (parallel_fill && parallel_jobs <= 0) {
+        fprintf(stderr, "run_tests: --pfill / -f requires -p2..-%d\n", RUN_TESTS_PARALLEL_MAX);
+        return 2;
+    }
+    if (parallel_fill && each) {
+        fprintf(stderr, "run_tests: --pfill cannot be used with -e/--each\n");
         return 2;
     }
     if (parallel_jobs > 0 && live_output) {
@@ -729,10 +742,19 @@ int main(int argc, char **argv) {
     }
 
     if (worker_mode) {
-        int wrc =
-            run_tests_worker_main(repo, cases, ncases, &filters, &excludes, &categ, worker_slot,
-                                  worker_wtotal, worker_assign_fd, worker_evt_fd, verbose, each,
-                                  use_flatl, show_time, no_fb_cache, no_cc_cache);
+        int wrc;
+
+        if (worker_fill_mode) {
+            wrc = run_tests_fill_worker_main(repo, cases, ncases, &filters, &excludes, &categ,
+                                           worker_slot, worker_wtotal, worker_assign_fd,
+                                           worker_evt_fd, use_flatl, show_time, no_fb_cache,
+                                           no_cc_cache);
+        } else {
+            wrc = run_tests_worker_main(repo, cases, ncases, &filters, &excludes, &categ,
+                                        worker_slot, worker_wtotal, worker_assign_fd, worker_evt_fd,
+                                        verbose, each, use_flatl, show_time, no_fb_cache,
+                                        no_cc_cache);
+        }
         flat_discover_free(cases);
         run_tests_filters_free(&filters);
         run_tests_filters_free(&excludes);
@@ -748,15 +770,27 @@ int main(int argc, char **argv) {
             run_tests_filters_free(&excludes);
             return 2;
         }
-        printf("Running parallel (-p%d", parallel_jobs);
+        if (parallel_fill) {
+            printf("Running parallel fill (-p%d", parallel_jobs);
+        } else {
+            printf("Running parallel (-p%d", parallel_jobs);
+        }
         if (use_flatl) {
             printf(", flatl driver");
         }
         printf("):\n");
         fflush(stdout);
-        prc = run_tests_parallel_run(repo, cases, ncases, &filters, &excludes, &categ, parallel_jobs,
-                                   verbose, each, show_suites, progress_width, use_flatl, show_time,
-                                   no_fb_cache, no_cc_cache, g_color_enabled);
+        if (parallel_fill) {
+            prc = run_tests_parallel_fill_run(repo, cases, ncases, &filters, &excludes, &categ,
+                                              parallel_jobs, verbose, show_suites, progress_width,
+                                              use_flatl, show_time, no_fb_cache, no_cc_cache,
+                                              g_color_enabled);
+        } else {
+            prc = run_tests_parallel_run(repo, cases, ncases, &filters, &excludes, &categ,
+                                       parallel_jobs, verbose, each, show_suites, progress_width,
+                                       use_flatl, show_time, no_fb_cache, no_cc_cache,
+                                       g_color_enabled);
+        }
         flat_discover_free(cases);
         run_tests_filters_free(&filters);
         run_tests_filters_free(&excludes);
