@@ -113,18 +113,11 @@ static int days_in_month(int y, int mo) {
 }
 
 static void utc_parts_from_sec(int64_t sec, int *y, int *mo, int *d, int *h, int *mi, int *ss) {
-    int64_t days;
-    int64_t rem;
-    int yy;
+    int64_t days = sec / SEC_PER_DAY;
+    int64_t rem = sec % SEC_PER_DAY;
+    int yy = 1970;
     int month;
-    if (sec < 0) {
-        int64_t adj = (-sec + SEC_PER_DAY - 1) / SEC_PER_DAY;
-        sec += adj * SEC_PER_DAY;
-        days = sec / SEC_PER_DAY - adj;
-    } else {
-        days = sec / SEC_PER_DAY;
-    }
-    rem = sec % SEC_PER_DAY;
+
     if (rem < 0) {
         rem += SEC_PER_DAY;
         days--;
@@ -133,15 +126,23 @@ static void utc_parts_from_sec(int64_t sec, int *y, int *mo, int *d, int *h, int
     rem %= 3600;
     *mi = (int)(rem / 60);
     *ss = (int)(rem % 60);
-    yy = 1970;
-    while (1) {
-        int diy = is_leap(yy) ? 366 : 365;
-        if (days < diy) {
-            break;
+
+    if (days >= 0) {
+        while (1) {
+            int diy = is_leap(yy) ? 366 : 365;
+            if (days < diy) {
+                break;
+            }
+            days -= diy;
+            yy++;
         }
-        days -= diy;
-        yy++;
+    } else {
+        do {
+            yy--;
+            days += is_leap(yy) ? 366 : 365;
+        } while (days < 0);
     }
+
     month = 1;
     while (month <= 12) {
         int dm = days_in_month(yy, month);
@@ -159,11 +160,18 @@ static void utc_parts_from_sec(int64_t sec, int *y, int *mo, int *d, int *h, int
 static int64_t sec_from_utc_parts(int y, int mo, int d, int h, int mi, int ss) {
     int64_t days = 0;
     int yy;
-    if (mo < 1 || mo > 12 || d < 1 || d > days_in_month(y, mo)) {
-        return -1;
+    if (mo < 1 || mo > 12 || d < 1 || d > days_in_month(y, mo) || h < 0 || h > 23 ||
+        mi < 0 || mi > 59 || ss < 0 || ss > 59) {
+        return INT64_MIN;
     }
-    for (yy = 1970; yy < y; yy++) {
-        days += is_leap(yy) ? 366 : 365;
+    if (y >= 1970) {
+        for (yy = 1970; yy < y; yy++) {
+            days += is_leap(yy) ? 366 : 365;
+        }
+    } else {
+        for (yy = y; yy < 1970; yy++) {
+            days -= is_leap(yy) ? 366 : 365;
+        }
     }
     {
         int m;
@@ -205,6 +213,8 @@ static int parse_int_n(const char **pp, int n, int *out) {
 static int parse_iso_datetime(const char *s, int64_t *out_sec) {
     int y, mo, d, h = 0, mi = 0, ss = 0;
     int off_min = 0;
+    int has_time = 0;
+    int has_seconds = 0;
     const char *p = s;
     if (parse_int_n(&p, 4, &y) != 0 || *p++ != '-') {
         return -1;
@@ -216,25 +226,30 @@ static int parse_iso_datetime(const char *s, int64_t *out_sec) {
         return -1;
     }
     if (*p == 'T' || *p == 't' || *p == ' ') {
+        has_time = 1;
         p++;
-        if (parse_int_n(&p, 2, &h) != 0) {
+        if (parse_int_n(&p, 2, &h) != 0 || *p++ != ':' || parse_int_n(&p, 2, &mi) != 0) {
             return -1;
         }
         if (*p == ':') {
             p++;
-            if (parse_int_n(&p, 2, &mi) != 0) {
+            if (parse_int_n(&p, 2, &ss) != 0) {
                 return -1;
             }
-            if (*p == ':') {
+            has_seconds = 1;
+        }
+        if (*p == '.') {
+            if (!has_seconds) {
+                return -1;
+            }
+            p++;
+            if (!isdigit((unsigned char)*p)) {
+                return -1;
+            }
+            while (isdigit((unsigned char)*p)) {
                 p++;
-                if (parse_int_n(&p, 2, &ss) != 0) {
-                    return -1;
-                }
             }
         }
-    }
-    while (*p == '.' || isdigit((unsigned char)*p)) {
-        p++;
     }
     if (*p == 'Z' || *p == 'z') {
         off_min = 0;
@@ -264,8 +279,12 @@ static int parse_iso_datetime(const char *s, int64_t *out_sec) {
         return -1;
     }
     {
-        int64_t wall = sec_from_utc_parts(y, mo, d, h, mi, ss);
-        if (wall < 0) {
+        int64_t wall;
+        if (!has_time) {
+            h = mi = ss = 0;
+        }
+        wall = sec_from_utc_parts(y, mo, d, h, mi, ss);
+        if (wall == INT64_MIN) {
             return -1;
         }
         *out_sec = wall - (int64_t)off_min * 60;
@@ -293,7 +312,7 @@ static int parse_iso_day_only(const char *s, int64_t *out_sec) {
     }
     {
         int64_t sec = sec_from_utc_parts(y, mo, d, 0, 0, 0);
-        if (sec < 0) {
+        if (sec == INT64_MIN) {
             return -1;
         }
         *out_sec = sec;
@@ -373,7 +392,7 @@ static int apply_modifiers(const char *mod_str, int64_t *sec) {
         } else {
             return -1;
         }
-        if (t < 0) {
+        if (t == INT64_MIN) {
             return -1;
         }
     }
@@ -566,7 +585,7 @@ int flat_date_parse_strict(const char *s, const char *fmt, int64_t *out_utc_sec,
     }
     {
         int64_t sec = sec_from_utc_parts(y, mo, d, h, mi, ss);
-        if (sec < 0) {
+        if (sec == INT64_MIN) {
             return -1;
         }
         *out_utc_sec = sec;

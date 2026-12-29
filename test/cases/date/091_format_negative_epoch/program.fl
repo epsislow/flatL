@@ -1,0 +1,4 @@
+#main
+  date.format(-1, 'ISO') -> out
+  io.outln(out)
+  OK

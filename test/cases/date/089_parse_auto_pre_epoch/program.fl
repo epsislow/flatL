@@ -1,0 +1,5 @@
+#main
+  date.parse_auto('1969-12-31') -> s
+  date.format(s, 'YYYY-MM-DD') -> out
+  io.outln(out)
+  OK

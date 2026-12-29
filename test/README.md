@@ -167,7 +167,7 @@ bin/port_check
 
 ## Date suite (`cases/date/`)
 
-Seventy-five pipeline tests for **`date.*`** and **`str.to_date` / `to_time` / `to_datetime`** (format tokens, `parse_auto`, offset, epoch, modifiers). Spec: [doc_src/natives/date.md](../doc_src/natives/date.md).
+Ninety-four pipeline tests for **`date.*`** and **`str.to_date` / `to_time` / `to_datetime`** (format tokens, `parse_auto`, offset, epoch, modifiers). Spec: [doc_src/natives/date.md](../doc_src/natives/date.md).
 
 | Goal | Command |
 |------|---------|

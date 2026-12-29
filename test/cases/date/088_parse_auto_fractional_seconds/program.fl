@@ -1,0 +1,5 @@
+#main
+  date.parse_auto('2026-09-30T12:34:56.789Z') -> s
+  date.format(s, 'ISO') -> out
+  io.outln(out)
+  OK

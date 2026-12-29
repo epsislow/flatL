@@ -139,7 +139,7 @@ Format tokens (longest match; **`U`** = UTC component):
 
 ### `parse_auto` and numeric units
 
-`parse_auto` returns an absolute Unix timestamp in **whole seconds UTC**. Its accepted input families are:
+`parse_auto` returns an absolute Unix timestamp in **whole seconds UTC**. Negative Unix timestamps are supported for dates before 1970-01-01. ISO clock fields are range-checked (`HH` 00–23, `mm`/`ss` 00–59); a datetime time component requires `HH:mm`, with optional `:ss` and fractional seconds. Fractional seconds are accepted but discarded because the module stores whole seconds. Its accepted input families are:
 
 - `now`, `+0`, and `-0` — the current instant (or `FLAT_DATE_NOW_SEC` when configured for a test run)
 - relative modifiers such as `+2d`, `-3h`, or `+1month-2d`, anchored at the current instant
