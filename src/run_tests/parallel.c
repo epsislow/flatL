@@ -385,12 +385,19 @@ int run_tests_worker_main(const char *repo, FlatCase *cases, int ncases,
 }
 
 typedef struct {
+    char *buf;
+    size_t len;
+    size_t cap;
+} ParPendingSlotLines;
+
+typedef struct {
     int run;
     int total;
     int width;
     int chars_on_line;
     SuiteMark marks[RUN_TESTS_MAX_SUITES];
     int mark_n;
+    ParPendingSlotLines pending_slot;
 } ParProgress;
 
 static int suite_mark_has(SuiteMark *marks, int n, const char *suite) {
@@ -419,11 +426,51 @@ static void suite_mark_set(SuiteMark *marks, int *n, int cap, const char *suite)
     (*n)++;
 }
 
+static int par_pending_append(ParPendingSlotLines *pl, const char *line) {
+    size_t n = strlen(line);
+
+    if (pl->len + n + 1 > pl->cap) {
+        size_t need = pl->len + n + 1;
+        size_t nc = pl->cap ? pl->cap * 2 : 256;
+        char *p;
+
+        while (nc < need) {
+            nc *= 2;
+        }
+        p = realloc(pl->buf, nc);
+        if (!p) {
+            return -1;
+        }
+        pl->buf = p;
+        pl->cap = nc;
+    }
+    memcpy(pl->buf + pl->len, line, n);
+    pl->len += n;
+    return 0;
+}
+
+static void par_pending_flush(ParPendingSlotLines *pl) {
+    if (pl->len == 0) {
+        return;
+    }
+    fwrite(pl->buf, 1, pl->len, stdout);
+    pl->len = 0;
+    fflush(stdout);
+}
+
+static void par_pending_free(ParPendingSlotLines *pl) {
+    free(pl->buf);
+    pl->buf = NULL;
+    pl->len = 0;
+    pl->cap = 0;
+}
+
 static void par_progress_finish_line(ParProgress *p) {
     if (p->chars_on_line > 0) {
         printf(" (%d/%d)\n", p->run, p->total);
         p->chars_on_line = 0;
         fflush(stdout);
+        par_pending_flush(&p->pending_slot);
     }
 }
 
@@ -478,18 +525,25 @@ static ssize_t read_evt_line(int fd, char *buf, size_t cap) {
 
 static int dispatch_next_suite(WorkerProc *w, int W, char suites[][FLAT_CASE_SUITE_LEN],
                                int nsuites, int *queue_idx, ParProgress *prog,
-                               int active_workers) {
+                               int active_workers, int show_suites) {
     const char *next;
     int workers_left;
+    char slot_line[256];
 
-    par_progress_finish_line(prog);
     if (*queue_idx >= nsuites) {
         workers_left = active_workers - 1;
         if (workers_left < 0) {
             workers_left = 0;
         }
-        printf("-%d/%d: %s (end/left %d)\n", w->slot, W, w->cur_suite, workers_left);
-        fflush(stdout);
+        snprintf(slot_line, sizeof slot_line, "-%d/%d: %s (end/left %d)\n", w->slot, W,
+                 w->cur_suite, workers_left);
+        if (show_suites) {
+            par_progress_finish_line(prog);
+            fputs(slot_line, stdout);
+            fflush(stdout);
+        } else if (par_pending_append(&prog->pending_slot, slot_line) != 0) {
+            return -1;
+        }
         if (assign_suite(w->assign_wr, "") != 0) {
             return -1;
         }
@@ -497,8 +551,11 @@ static int dispatch_next_suite(WorkerProc *w, int W, char suites[][FLAT_CASE_SUI
     }
     next = suites[*queue_idx];
     (*queue_idx)++;
-    printf("-%d/%d: %s (done) => %s (start)\n", w->slot, W, w->cur_suite, next);
-    fflush(stdout);
+    if (show_suites) {
+        par_progress_finish_line(prog);
+        printf("-%d/%d: %s (done) => %s (start)\n", w->slot, W, w->cur_suite, next);
+        fflush(stdout);
+    }
     snprintf(w->cur_suite, sizeof w->cur_suite, "%s", next);
     if (assign_suite(w->assign_wr, next) != 0) {
         return -1;
@@ -519,9 +576,9 @@ static void close_worker_pipes(WorkerProc *w) {
 
 int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
                            const RunTestsFilterList *filters, const RunTestsCategFilter *categ,
-                           int parallel_jobs, int verbose, int each, int progress_width,
-                           int use_flatl, int show_time, int no_fb_cache, int no_cc_cache,
-                           int color_enabled) {
+                           int parallel_jobs, int verbose, int each, int show_suites,
+                           int progress_width, int use_flatl, int show_time, int no_fb_cache,
+                           int no_cc_cache, int color_enabled) {
     char suites[RUN_TESTS_MAX_SUITES][FLAT_CASE_SUITE_LEN];
     int nsuites;
     int W;
@@ -747,8 +804,8 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
                 }
             } else if (strncmp(line, "suite_done\t", 11) == 0) {
                 p = line + 11;
-                if (dispatch_next_suite(w, W, suites, nsuites, &queue_idx, &prog, active_workers) !=
-                    0) {
+                if (dispatch_next_suite(w, W, suites, nsuites, &queue_idx, &prog, active_workers,
+                                        show_suites) != 0) {
                     any_child_fail = 1;
                 }
                 tok = p;
@@ -758,6 +815,8 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
     }
 
     par_progress_finish_line(&prog);
+    par_pending_flush(&prog.pending_slot);
+    par_pending_free(&prog.pending_slot);
     printf("\n");
     printf("Passed: %s%d%s Failed: %s%d%s", ANSI_YELLOW, passed, ANSI_RESET, ANSI_YELLOW, failed,
            ANSI_RESET);
@@ -785,8 +844,10 @@ int run_tests_parallel_available(void) {
 
 int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
                            const RunTestsFilterList *filters, const RunTestsCategFilter *categ,
-                           int parallel_jobs, int verbose, int each, int progress_width, int use_flatl,
-                           int show_time, int no_fb_cache, int no_cc_cache, int color_enabled) {
+                           int parallel_jobs, int verbose, int each, int show_suites,
+                           int progress_width, int use_flatl, int show_time, int no_fb_cache,
+                           int no_cc_cache, int color_enabled) {
+    (void)show_suites;
     (void)repo;
     (void)cases;
     (void)ncases;

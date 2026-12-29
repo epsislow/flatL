@@ -101,7 +101,11 @@ run_tests json io date types -p4
 
 ### Schimb suită (fără `===` suplimentar) — CR output 2026-12-29 (implementat)
 
-**Nu** amesteca liniile worker cu banda de puncte. La `suite_done`:
+**Nu** amesteca liniile worker cu banda de puncte pe **aceeași linie** ca punctele.
+
+#### Cu `-s` / `--suites`
+
+La `suite_done` (handoff sau `(end/left)`):
 
 1. Închide banda de progress (`par_progress_finish_line` — puncte + `(k/total)` dacă linia e deschisă).
 2. Linie dedicată worker, **fără** `(k/total)` pe ea.
@@ -111,17 +115,23 @@ run_tests json io date types -p4
 ..... (1645/253)
 -2/4: uibash (end/left 2)
 ............ (1657/253)
--7/4: schedule (end/left 1)
-```
-
-- **`(end/left N)`** — workerul nu mai primește suite; **`N`** = workeri **încă activi după** ce acest slot iese (`active_workers - 1` în părinte; ultimul → `left 0`).
-- **`(done) => other (start)`** — handoff la următoarea suită:
-
-```text
-.... (102/253)
 -1/4: json (done) => values (start)
 ....F.... (120/253)
 ```
+
+#### Fără `-s` (mod compact paralel)
+
+- **Handoff** (workerul primește următoarea suită): **nu** se închide banda de progress; dispecerizare silențioasă — punctele continuă (inclusiv `;` la primul succes pe suită nouă).
+- **`(end/left N)`**: mesajul se **amână** într-o coadă; se tipărește **după** următorul wrap natural `(k/total)` al benzii, sau înainte de `Passed:` dacă run-ul se termină cu linie deschisă.
+
+```text
+=== 
+;........................................ (800/2134)
+-2/10: uibash (end/left 9)
+;........................................ (840/2134)
+```
+
+- **`(end/left N)`** — workerul nu mai primește suite; **`N`** = workeri **încă activi după** ce acest slot iese (`active_workers - 1` în părinte; ultimul → `left 0`).
 
 - Liniile **`-%d/W: … (start)`** de la începutul sesiunii rămân neschimbate.
 
@@ -145,12 +155,23 @@ F
   …tail capturat…
 ```
 
+### `-s` / `--suites` cu `-p` (CR 2026-12-29, implementat)
+
+| Situație | Fără `-s` | Cu `-s` |
+|----------|-----------|---------|
+| Start inițial `-i/W: suite (start)` | **Da** (înainte de `===`) | **Da** |
+| Handoff `(done) => next (start)` | **Nu** (bandă continuă) | **Da** (finish bandă, apoi linie) |
+| Worker gata `(end/left N)` | **Da**, amânat până la wrap / final | **Da** imediat după finish bandă |
+| Închidere bandă la `suite_done` | **Nu** la handoff | **Da** la handoff și la `(end/left)` |
+
+În mod compact (`-p` fără `-s`) rămâne în principal banda de progress; `(end/left)` apare la granițele `(k/total)`, nu la fiecare terminare de suită pe slot. `-s` adaugă vizibilitate la handoff și rupe banda înainte de liniile de slot.
+
 ### Alte flaguri cu `-p`
 
 | Flag | Cu `-p` |
 |------|---------|
-| `-s` / `--suites` | Redundant cu liniile slot — **ignorat** (sau notă în help). |
-| `-w` | La fel — wrap pe banda globală. |
+| `-s` / `--suites` | Vezi tabelul de mai sus (handoff între suite). |
+| `-w` | Wrap pe banda globală. |
 | `-t` / `--time` | De specificat la implementare (per caz în protocol sau doar footer). |
 | culori | Părintele aplică aceleași reguli TTY / `NO_COLOR`. |
 
@@ -163,7 +184,7 @@ Evenimente minime:
 | `suite_start(slot, suite)` | Linie `-i/W: suite (start)` |
 | `case_start(slot, suite, id, k_in_suite, N_suite, desc)` | Linie worker în mod `-e` |
 | `case_done(ok \| fail \| skip, suite, id, …)` | Increment global k; `;`/`.`/`F`/`s`; wrap `(k/total)` |
-| `suite_done` | Finish bandă progress, apoi `-(end/left N)` sau `-(done) => next (start)` (fără k pe linia worker) |
+| `suite_done` | Cu `-s`: finish bandă, apoi `-(end/left N)` sau `-(done) => next (start)`. Fără `-s`: handoff silențios; `(end/left N)` în coadă → după următorul wrap |
 | `fail_detail(text)` | Sub progress dacă `-v` |
 
 Format exact (lungime prefixată, JSON, etc.) — la alegere în implementare; copilul nu scrie pe stdout în mod worker.

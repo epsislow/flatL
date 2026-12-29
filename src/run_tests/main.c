@@ -61,8 +61,9 @@ static void print_help(const char *prog) {
     printf("  -h, --help                 show help\n");
     printf("  -v, --verbose              print failure details\n");
     printf("  -e, --each                 per suite: #id (k/N) desc + . / F (N = selected in suite)\n");
-    printf("  -s, --suites               print suite name on its own line at each suite start (compact\n");
-    printf("                             progress only; ignored with -e; not used with --list*)\n");
+    printf("  -s, --suites               serial: suite line on each suite start (compact progress);\n");
+    printf("                             with -p: also print (done) => (start) on worker handoff\n");
+    printf("                             (not used with -e or --list*)\n");
     printf("  -t, --time                 per-case timings (use with -e; injects --time in toolchain)\n");
     printf("  -w, --progress-width N     max . / F characters per line (default: %d)\n",
            DEFAULT_PROGRESS_WIDTH);
@@ -71,7 +72,9 @@ static void print_help(const char *prog) {
     printf("  -o, --outlive              stream output live for cases with outlive=true in case.toml\n");
     printf("  -pN, -p N, --parallel-suites=N   run suites in parallel (%d–%d worker processes;\n",
            RUN_TESTS_PARALLEL_MIN, RUN_TESTS_PARALLEL_MAX);
-    printf("                             need >=2 suites; omit -p for serial; not with -o)\n");
+    printf("                             need >=2 suites; omit -p for serial; not with -o;\n");
+    printf("                             without -s: dot progress not broken on handoff;\n");
+    printf("                             (end/left) after next (run/total) wrap\n");
     printf("  --flatl                    pipeline: [flatl] in case.toml, else compile+run fallback\n");
     printf("  --categ=TAG[,TAG...]       run cases with categ TAG (default run: categ=default)\n");
     printf("  --categ=all                all categories (same as make test-all)\n");
@@ -726,8 +729,8 @@ int main(int argc, char **argv) {
         printf("):\n");
         fflush(stdout);
         prc = run_tests_parallel_run(repo, cases, ncases, &filters, &categ, parallel_jobs, verbose,
-                                   each, progress_width, use_flatl, show_time, no_fb_cache,
-                                   no_cc_cache, g_color_enabled);
+                                   each, show_suites, progress_width, use_flatl, show_time,
+                                   no_fb_cache, no_cc_cache, g_color_enabled);
         flat_discover_free(cases);
         run_tests_filters_free(&filters);
         return prc;
