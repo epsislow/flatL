@@ -453,6 +453,28 @@ bin/run_tests perf[47] -o      # stream child output while the selected case run
 bin/run_tests flvm[229] -b   # force fresh FlatL bytecode for selected tests
 bin/run_tests flvm[229] -c   # force fresh native test launcher / C objects
 bin/run_tests flvm[229] -b -c # force both FB and native C rebuilds
+bin/run_tests json io date -p4   # parallel suite workers (POSIX; see below)
+```
+
+### Parallel suites (`-p`)
+
+On POSIX (Linux, WSL, macOS), **`-p2` … `-p16`** (also **`-p N`**, **`--parallel-suites=N`**) runs **multiple worker processes**. Each worker runs **one suite at a time** (cases inside the suite stay serial), then takes the **next unassigned suite** from the selection until the queue is empty.
+
+| Rule | Behaviour |
+|------|-----------|
+| Omit **`-p`** | Serial run (default). |
+| **`-p1`** | Error — use **`-p2`** or higher, or no **`-p`**. |
+| **`-p` + one suite** | Error (e.g. `json -p2`). |
+| **`-pN` > suite count** | Starts **`min(N, suites)`** workers (e.g. two suites + **`-p16`** → two workers). |
+| **`-p` + `-o`** | Error. |
+| Windows native | **`-p`** not supported (use WSL). |
+
+Harness cases that invoke **`make`** coordinate through an exclusive lock on **`bin/test-obj/.run_tests_make.lock`** so parallel workers do not corrupt the shared object cache.
+
+**Output (parallel):** one **`[W/W children]`** header, one line per worker slot **`-%d/W: suite (start)`**, a single **`===`**, then a global progress band (`;` / `.` / `F` / `s` with **`(k/total)`** wraps like **`-w`**). Progress lines and worker slot lines are **never mixed**: on suite handoff the runner finishes the current progress line, then prints **`-%d/W: suite (end/left N)`** when the worker has no more suites (`N` = workers still running after this slot exits), or **`-%d/W: old (done) => new (start)`** for reassignment — without **`(k/total)`** on the slot line. With **`-e`**, each case start is logged on the worker line; with **`-v`**, failure details appear after the progress band is closed for that failure. **`-s`** is ignored in parallel mode.
+
+```bash
+bin/run_tests json io types math -p4 -v
 ```
 
 `-o` / `--outlive` forwards child stdout/stderr as it arrives for cases that set **`outlive = true`** in `case.toml` (other cases keep buffered capture even when `-o` is passed). On POSIX the runner uses a pseudo-TTY so line-oriented output is not block-buffered on a pipe. Captured output used by assertions is still retained (tail buffer). Without `-o`, `show_output = true` replays captured output after the case as before.
@@ -507,6 +529,7 @@ bin/run_tests bench --categ=bench   # suite + category
 | `-w N` | Max `.` / `F` characters per line before wrapping (compact mode, no **`-e`**) |
 | `-b` | Bypass FB cache for selected tests; rebuild their FlatL bytecode |
 | `-c` | Bypass native C object/launcher cache for selected tests |
+| `-pN` / `--parallel-suites=N` | Parallel suite workers (**2–16**); POSIX only; not with **`-o`** |
 | `--flatl` | Pipeline driver: **`[flatl]`** section or fallback (see **`make test-flatl`**) |
 
 **`make test` vs `make test-flatl`**

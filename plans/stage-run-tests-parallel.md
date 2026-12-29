@@ -1,0 +1,214 @@
+# Stage — `run_tests` paralel pe suite (`-p`)
+
+## Status
+
+**Implementat (2026-12-29).** `src/run_tests/parallel.c`, `shared.c`, lock în `case.c`, docs în `TOOLCHAIN.md`. Deciziile de mai jos sunt normative pentru implementare și pentru `doc_src/TOOLCHAIN.md`.
+
+## Goal
+
+Accelera rularea suitei de teste prin **mai mulți procese copil**, fiecare rulând **o suită la un moment dat** (cazuri serial în suită), cu **coadă comună de suite** și coordonare pentru cache-ul harness C (`bin/test-obj/`). Fără schimbare de comportament când **nu** se folosește `-p`.
+
+## Motivation
+
+- ~2000+ cazuri; multe suite sunt `pipeline` (`flc`/`flvm` în `{tmp}`), pot rula în paralel cu suite harness-heavy.
+- Suitea `flvm` (și `mq`, `sync`, …) domină timpul; cu coadă de suite, workerii liberi preiau alte suite în loc să aștepte un val fix.
+- Paralel pe **cazuri** în același proces ar crește contention pe `make` + `test-obj`; modelul ales limitează la **W** procese și **un lock** pe cache.
+
+## Arhitectură
+
+### Procese
+
+| Rol | Responsabilitate |
+|-----|------------------|
+| **Părinte** | Parse argv, discover + filtre, construiește **coada de suite** distincte cu ≥1 caz selectat, spawn **W** copii, **dispecer** (următoarea suită liberă), **singurul writer** pe stdout utilizator, agregare Passed/Failed/exit code, footer `Total tests time`. |
+| **Copil (worker)** | Loop: primește nume suită → rulează cazurile acelei suite **serial** (ordine discover: suite + id) → trimite evenimente părintelui → cere următoarea suită până la epuizare. **Nu** moștenește `-p`. În mod worker: **fără** scriere user-facing directă pe stdout (tot prin protocol). |
+
+### Coadă și workeri
+
+- La start, părintele atribuie primele suite din coadă (până la **W** copii).
+- Când un copil **termină o suită întreagă**, revendică **următoarea suită neluată** din coadă (dispecer în părinte, nu lock file pe listă).
+- **O singură suită activă per copil** în orice moment; același proces poate rula mai multe suite succesiv în sesiune.
+
+### Număr workeri **W**
+
+```
+W = min(N, număr_suite_selectate)
+```
+
+unde **N** vine din `-pN`.
+
+## Flag `-p`
+
+| Regulă | Comportament |
+|--------|----------------|
+| Fără `-p` | Comportament actual (un proces, serial). |
+| `-p1` | **Eroare** — mesaj: paralel minim `-p2`; pentru serial nu folosi `-p`. |
+| `-p2` … `-p16` | Valid. |
+| `-p17` sau mai mult | **Eroare** — maxim `-p16`. |
+| O singură suită în selecție + `-p` | **Eroare** (ex. `run_tests json -p4`). |
+| `număr_suite ≥ 2` și `-pN > număr_suite` | Se pornesc **`număr_suite`** copii, nu N (ex. 2 suite + `-p16` → 2 copii). |
+| `-p` + `--list*` | Fără run (ca acum pentru list). |
+| `-p` + `-o` / `--outlive` | **Incompatibil** — eroare sau refuz explicit. |
+
+Header la start (exemplu): `[W/W children]` — reflectă **workeri efectivi**, nu neapărat valoarea din `-p`.
+
+### Număr suite în selecție
+
+- După aceleași filtre ca la run normal: `categ`, filtre `suite` / `suite[id]`.
+- Se numără **suite distincte** cu cel puțin un caz selectat (nu numărul total de cazuri).
+
+## Cache harness (`bin/test-obj/`, `make` în `cmd`)
+
+### Problemă
+
+Mai mulți copii pot rula `make test-*` simultan și scrie aceleași obiecte în `bin/test-obj/<config-key>/` (vezi `plans/54_NATIVE_TEST_HARNESS_OBJECT_CACHE.md`).
+
+### Decizie
+
+- **Lock exclusiv per cheie de cache** (director `test-obj/<key>` sau fișier `.lock` în el), de tip **`flock`** pe fd (eliberare la moartea procesului).
+- Lock la invocări care ating compilarea în cache comun (practic în jurul `make` din `case.toml` `exec` / `command`), **nu** la `pipeline` `flc -o {tmp}/…`.
+- Procesul care deține lock-ul compilează; ceilalți **așteaptă**, apoi refolosesc obiectele (link rapid în `{tmp}`).
+
+### Platformă
+
+- POSIX: `flock` în `flat_port` sau wrapper în `run_tests` / `case.c`.
+- Windows: echivalent (`LockFileEx`) sau documentare limitare `-p` POSIX/WSL pentru prima iterație.
+
+## Output (mod `-p`)
+
+### Principii
+
+1. **Un singur `===`** după blocul inițial de start; **nu** se repetă la schimb de suită sau la erori (evită zgomot cu multe `-v`).
+2. **Fără** header worker „mereu vizibil” (fără TUI, fără redraw, fără cursor fix) — liniile worker sunt **log liniar**, finish-first.
+3. **Părintele** este singurul care scrie pe stdout utilizator; flush per caz = bloc trimis copil → părinte → **un `write` atomic** (sau mutex doar în părinte dacă mai multe thread-uri de citire pipe).
+4. Contor global **`(k/total)`** = cazuri selectate în întreaga sesiune (pass + fail + skip), același spirit ca `(run/total)` în mod compact serial.
+
+### Start sesiune (fără `-e`)
+
+```text
+run_tests json io date types -p4
+[4/4 children]
+-1/4: json (start)
+-2/4: io (start)
+-3/4: date (start)
+-4/4: types (start)
+===
+;...;...... (40/253)
+```
+
+- **`-i/W`** = slot worker (1…W), nu index suită în listă.
+- Sub `===`: bandă globală de progress — `.` / `F` / `s` / `;` (primul succes per suită, ca acum), wrap la **`-w`** cu `(k/total)`.
+
+### Schimb suită (fără `===` suplimentar) — CR output 2026-12-29 (implementat)
+
+**Nu** amesteca liniile worker cu banda de puncte. La `suite_done`:
+
+1. Închide banda de progress (`par_progress_finish_line` — puncte + `(k/total)` dacă linia e deschisă).
+2. Linie dedicată worker, **fără** `(k/total)` pe ea.
+
+```text
+....................... (1640/253)
+..... (1645/253)
+-2/4: uibash (end/left 2)
+............ (1657/253)
+-7/4: schedule (end/left 1)
+```
+
+- **`(end/left N)`** — workerul nu mai primește suite; **`N`** = workeri **încă activi după** ce acest slot iese (`active_workers - 1` în părinte; ultimul → `left 0`).
+- **`(done) => other (start)`** — handoff la următoarea suită:
+
+```text
+.... (102/253)
+-1/4: json (done) => values (start)
+....F.... (120/253)
+```
+
+- Liniile **`-%d/W: … (start)`** de la începutul sesiunii rămân neschimbate.
+
+### Mod `-e`
+
+La **începutul fiecărui caz** pe slot, actualizare linie worker (ca în serial):
+
+```text
+-1/4: json #3 (2/57) parse list simple numbers
+```
+
+(`k/N` = poziție în **suita curentă** a workerului; globalul rămâne pe banda de progress.)
+
+### Mod `-v`
+
+La **fail**: după `F` pe banda de progress, bloc detaliu imediat dedesubt (finish-first), fără `===`:
+
+```text
+F
+  io #5 expect exit 0 got 1
+  …tail capturat…
+```
+
+### Alte flaguri cu `-p`
+
+| Flag | Cu `-p` |
+|------|---------|
+| `-s` / `--suites` | Redundant cu liniile slot — **ignorat** (sau notă în help). |
+| `-w` | La fel — wrap pe banda globală. |
+| `-t` / `--time` | De specificat la implementare (per caz în protocol sau doar footer). |
+| culori | Părintele aplică aceleași reguli TTY / `NO_COLOR`. |
+
+## Protocol copil → părinte (schita)
+
+Evenimente minime:
+
+| Eveniment | Efect părinte |
+|-----------|----------------|
+| `suite_start(slot, suite)` | Linie `-i/W: suite (start)` |
+| `case_start(slot, suite, id, k_in_suite, N_suite, desc)` | Linie worker în mod `-e` |
+| `case_done(ok \| fail \| skip, suite, id, …)` | Increment global k; `;`/`.`/`F`/`s`; wrap `(k/total)` |
+| `suite_done` | Finish bandă progress, apoi `-(end/left N)` sau `-(done) => next (start)` (fără k pe linia worker) |
+| `fail_detail(text)` | Sub progress dacă `-v` |
+
+Format exact (lungime prefixată, JSON, etc.) — la alegere în implementare; copilul nu scrie pe stdout în mod worker.
+
+## Out of scope (acest stage)
+
+- Paralel **pe cazuri** cu pool global (work stealing între toate suitele într-un singur proces).
+- `-o` în paralel.
+- Pre-build obligatoriu `test-cache-warm` în `make test` (opțional manual / CI).
+- Reordonare coadă suite după greutate (LPT); coada rămâne ordinea discover (`strcmp` suite) dacă nu se decide altfel la implementare.
+
+## Work packages (implementare)
+
+### WP1 — CLI și dispecer
+
+- Parse `-p2`…`-p16`, validări (o suită, `-p1`, `-p>16`).
+- Construiește lista suite distincte; `W = min(N, count)`; spawn + coadă în părinte.
+
+### WP2 — Mod worker copil
+
+- Flag intern (ex. `--worker-fd` / env) fără `-p` recursiv.
+- Buclă suită: filtre doar pe suită primită; `flat_case_run_ex` serial.
+
+### WP3 — Lock `test-obj`
+
+- `flock` per cache key în jurul `make` (sau `flat_port_shell_capture` condiționat).
+
+### WP4 — Protocol I/O și output părinte
+
+- Pipe-uri, evenimente, renderer conform secțiunii Output.
+- Agregare exit code și footer.
+
+### WP5 — Docs și teste
+
+- `doc_src/TOOLCHAIN.md`, `run_tests -h`.
+- Test smoke: 2 suite pipeline mici `-p2`; regresie: fără `-p` identic cu înainte.
+
+## Validare
+
+- `bin/run_tests json io -p2` pe host POSIX; cache cald și rece (lock).
+- `make test` echivalent serial fără `-p` — 0 regresii funcționale.
+- Erori CLI: o suită, `-p1`, `-p17`, `-p` + `-o`.
+
+## Referințe
+
+- `src/run_tests/main.c`, `case.c`, `discover.c`
+- `doc_src/TOOLCHAIN.md` (`run_tests`, cache `test-fb` / `test-obj`)
+- `plans/54_NATIVE_TEST_HARNESS_OBJECT_CACHE.md`

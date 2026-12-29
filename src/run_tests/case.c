@@ -7,6 +7,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef _WIN32
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+
 static char *trim(char *s) {
     while (*s && isspace((unsigned char)*s)) {
         s++;
@@ -629,14 +636,86 @@ static void inject_runner_cache_options(char *cmd, size_t cap, const FlatCaseRun
     snprintf(cmd, cap, "%s%s", prefix, original);
 }
 
-static int shell_capture_timed(const char *cmd, int *code, char *out, size_t out_sz,
-                               double *ms_out, int live_output) {
+static int cmd_invokes_make(const char *cmd) {
+    const char *p;
+    if (!cmd) {
+        return 0;
+    }
+    p = strstr(cmd, "make ");
+    if (p) {
+        return 1;
+    }
+    p = strstr(cmd, "make\t");
+    if (p) {
+        return 1;
+    }
+    return strncmp(cmd, "make ", 5) == 0 || strncmp(cmd, "make\t", 5) == 0;
+}
+
+#ifndef _WIN32
+static int with_test_obj_make_lock(const char *repo_root, int (*run)(void *), void *ctx) {
+    char lock_path[FLAT_CASE_MAX_PATH];
+    char dir_path[FLAT_CASE_MAX_PATH];
+    int fd;
+    int rc;
+
+    if (!repo_root || !run) {
+        return run ? run(ctx) : -1;
+    }
+    snprintf(dir_path, sizeof dir_path, "%s/bin/test-obj", repo_root);
+    if (flat_port_mkdir(dir_path, 0755) != 0 && !flat_port_dir_writable(dir_path)) {
+        /* Fall through without lock if the cache dir cannot be created. */
+        return run(ctx);
+    }
+    snprintf(lock_path, sizeof lock_path, "%s/.run_tests_make.lock", dir_path);
+    fd = open(lock_path, O_CREAT | O_RDWR, 0666);
+    if (fd < 0) {
+        return run(ctx);
+    }
+    while (flock(fd, LOCK_EX) != 0) {
+        if (errno == EINTR) {
+            continue;
+        }
+        close(fd);
+        return run(ctx);
+    }
+    rc = run(ctx);
+    flock(fd, LOCK_UN);
+    close(fd);
+    return rc;
+}
+
+struct shell_capture_ctx {
+    const char *cmd;
+    int *code;
+    char *out;
+    size_t out_sz;
+    int live_output;
+};
+
+static int shell_capture_locked_run(void *vp) {
+    struct shell_capture_ctx *c = vp;
+    return flat_port_shell_capture(c->cmd, c->code, c->out, (int)c->out_sz, c->live_output);
+}
+#endif
+
+static int shell_capture_timed(const char *repo_root, const char *cmd, int *code, char *out,
+                               size_t out_sz, double *ms_out, int live_output) {
     double t0 = flat_time_monotonic_ms();
-    int rc = flat_port_shell_capture(cmd, code, out, (int)out_sz, live_output);
+    int rc;
+
+#ifndef _WIN32
+    if (repo_root && cmd_invokes_make(cmd)) {
+        struct shell_capture_ctx ctx = {cmd, code, out, out_sz, live_output};
+        rc = with_test_obj_make_lock(repo_root, shell_capture_locked_run, &ctx);
+    } else
+#endif
+    {
+        rc = flat_port_shell_capture(cmd, code, out, (int)out_sz, live_output);
+    }
     if (ms_out) {
         *ms_out = flat_time_monotonic_ms() - t0;
     }
-    (void)t0;
     return rc;
 }
 
@@ -803,7 +882,8 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
         if (timing && measure) {
             timing->prep_ms = t_prep_done - t_case;
         }
-        if (shell_capture_timed(cmd, &code, out, sizeof out, &exec_ms, opts && opts->live_output) != 0) {
+        if (shell_capture_timed(repo_root, cmd, &code, out, sizeof out, &exec_ms,
+                                opts && opts->live_output) != 0) {
             snprintf(err, (size_t)err_size, "failed to run: %s", cmd);
             timing_finish(timing, t_case, measure);
             return -1;
@@ -904,7 +984,8 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
             if (timing && measure) {
                 timing->prep_ms = t_prep_done - t_case;
             }
-            if (shell_capture_timed(compile_cmd, &code, out, sizeof out, &crun_ms, opts && opts->live_output) != 0) {
+            if (shell_capture_timed(repo_root, compile_cmd, &code, out, sizeof out, &crun_ms,
+                                    opts && opts->live_output) != 0) {
                 snprintf(err, (size_t)err_size, "flatl crun failed: %s", compile_cmd);
                 timing_finish(timing, t_case, measure);
                 return -1;
@@ -958,8 +1039,8 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
             if (timing && measure) {
                 timing->prep_ms = t_prep_done - t_case;
             }
-            if (shell_capture_timed(compile_cmd, &code, out, sizeof out, measure ? &compile_ms : NULL, opts && opts->live_output) !=
-                0) {
+            if (shell_capture_timed(repo_root, compile_cmd, &code, out, sizeof out,
+                                    measure ? &compile_ms : NULL, opts && opts->live_output) != 0) {
                 snprintf(err, (size_t)err_size, "flatl compile failed: %s", compile_cmd);
                 timing_finish(timing, t_case, measure);
                 return -1;
@@ -975,7 +1056,8 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
                 timing_finish(timing, t_case, measure);
                 return -1;
             }
-            if (shell_capture_timed(run_cmd, &code, out, sizeof out, measure ? &run_ms : NULL, opts && opts->live_output) != 0) {
+            if (shell_capture_timed(repo_root, run_cmd, &code, out, sizeof out, measure ? &run_ms : NULL,
+                                    opts && opts->live_output) != 0) {
                 snprintf(err, (size_t)err_size, "flatl run failed: %s", run_cmd);
                 timing_finish(timing, t_case, measure);
                 return -1;
@@ -1046,7 +1128,8 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
         {
             double flc_ms = 0.0;
             double flvm_ms = 0.0;
-        if (shell_capture_timed(compile_cmd, &code, out, sizeof out, measure ? &flc_ms : NULL, opts && opts->live_output) != 0) {
+        if (shell_capture_timed(repo_root, compile_cmd, &code, out, sizeof out, measure ? &flc_ms : NULL,
+                                opts && opts->live_output) != 0) {
             snprintf(err, (size_t)err_size, "compile failed: %s", compile_cmd);
             timing_finish(timing, t_case, measure);
             return -1;
@@ -1071,7 +1154,8 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
             timing_finish(timing, t_case, measure);
             return -1;
         }
-        if (shell_capture_timed(run_cmd, &code, out, sizeof out, measure ? &flvm_ms : NULL, opts && opts->live_output) != 0) {
+        if (shell_capture_timed(repo_root, run_cmd, &code, out, sizeof out, measure ? &flvm_ms : NULL,
+                                opts && opts->live_output) != 0) {
             snprintf(err, (size_t)err_size, "run failed: %s", run_cmd);
             timing_finish(timing, t_case, measure);
             return -1;

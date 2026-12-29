@@ -1077,6 +1077,8 @@ RUN_TESTS_SRCS = \
 	src/run_tests/main.c \
 	src/run_tests/discover.c \
 	src/run_tests/case.c \
+	src/run_tests/shared.c \
+	src/run_tests/parallel.c \
 	src/common/repo.c \
 	$(FLAT_TIME_SRC) \
 	$(PORT_LIB)

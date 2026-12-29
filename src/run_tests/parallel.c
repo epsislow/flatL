@@ -1,0 +1,742 @@
+#include "run_tests_parallel.h"
+
+#ifndef _WIN32
+
+#include <fcntl.h>
+
+#include "flat_port.h"
+#include "flat_time.h"
+
+#include <ctype.h>
+#include <errno.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+
+#define RUN_TESTS_MAX_SUITES 128
+#define RUN_TESTS_EVT_LINE 8192
+#define RUN_TESTS_MAX_WORKERS RUN_TESTS_PARALLEL_MAX
+#define BUILT_MODS_MAX 64
+#define BUILT_MOD_LEN 32
+
+typedef struct {
+    char ids[BUILT_MODS_MAX][BUILT_MOD_LEN];
+    int count;
+    int loaded;
+} BuiltMods;
+
+typedef struct {
+    char suite[FLAT_CASE_SUITE_LEN];
+    int has_success;
+} SuiteMark;
+
+typedef struct {
+    pid_t pid;
+    int slot;
+    int assign_wr;
+    int evt_rd;
+    int active;
+    char cur_suite[FLAT_CASE_SUITE_LEN];
+} WorkerProc;
+
+static int g_color;
+
+#define ANSI_GREEN (g_color ? "\x1b[32m" : "")
+#define ANSI_CYAN (g_color ? "\x1b[36m" : "")
+#define ANSI_RED (g_color ? "\x1b[31m" : "")
+#define ANSI_YELLOW (g_color ? "\x1b[33m" : "")
+#define ANSI_RESET (g_color ? "\x1b[0m" : "")
+
+int run_tests_parallel_available(void) {
+    return 1;
+}
+
+static int built_mods_has(const BuiltMods *bm, const char *mod) {
+    int i;
+    if (!bm || !mod) {
+        return 0;
+    }
+    for (i = 0; i < bm->count; i++) {
+        if (strcmp(bm->ids[i], mod) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int case_missing_mod(const FlatCase *c, const BuiltMods *bm, char *missing, size_t missing_sz) {
+    int i;
+    if (!c || c->mods_count <= 0) {
+        return 0;
+    }
+    if (!bm || !bm->loaded) {
+        return 0;
+    }
+    for (i = 0; i < c->mods_count; i++) {
+        if (!built_mods_has(bm, c->mods[i])) {
+            if (missing && missing_sz > 0) {
+                snprintf(missing, missing_sz, "%s", c->mods[i]);
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int load_built_mods(const char *repo, BuiltMods *out) {
+    char cmd[FLAT_CASE_MAX_PATH * 2];
+    char buf[4096];
+    int exit_code = 1;
+    char *line;
+
+    if (!repo || !out) {
+        return -1;
+    }
+    memset(out, 0, sizeof *out);
+    snprintf(cmd, sizeof cmd, "%s/bin/flvm --mods", repo);
+    flat_port_prepare_shell_cmd(cmd, sizeof cmd);
+    if (flat_port_shell_capture(cmd, &exit_code, buf, (int)sizeof buf, 0) != 0 || exit_code != 0) {
+        snprintf(cmd, sizeof cmd, "%s/bin/flc --mods", repo);
+        flat_port_prepare_shell_cmd(cmd, sizeof cmd);
+        if (flat_port_shell_capture(cmd, &exit_code, buf, (int)sizeof buf, 0) != 0 || exit_code != 0) {
+            snprintf(cmd, sizeof cmd, "%s/bin/flatl --mods", repo);
+            flat_port_prepare_shell_cmd(cmd, sizeof cmd);
+            if (flat_port_shell_capture(cmd, &exit_code, buf, (int)sizeof buf, 0) != 0 ||
+                exit_code != 0) {
+                return -1;
+            }
+        }
+    }
+    line = buf;
+    while (*line) {
+        char *p;
+        char *eol;
+        size_t n;
+        eol = line;
+        while (*eol && *eol != '\n' && *eol != '\r') {
+            eol++;
+        }
+        p = line;
+        line = (*eol) ? eol + 1 : eol;
+        while (*line == '\n' || *line == '\r') {
+            line++;
+        }
+        while (p < eol && isspace((unsigned char)*p)) {
+            p++;
+        }
+        while (eol > p && isspace((unsigned char)eol[-1])) {
+            eol--;
+        }
+        if (p >= eol || *p == '#') {
+            continue;
+        }
+        n = (size_t)(eol - p);
+        if (n == 0 || out->count >= BUILT_MODS_MAX) {
+            continue;
+        }
+        if (n >= BUILT_MOD_LEN) {
+            n = BUILT_MOD_LEN - 1;
+        }
+        memcpy(out->ids[out->count], p, n);
+        out->ids[out->count][n] = '\0';
+        out->count++;
+    }
+    out->loaded = 1;
+    return 0;
+}
+
+static void evt_write_line(int fd, const char *line) {
+    size_t n = strlen(line);
+    (void)write(fd, line, n);
+    (void)write(fd, "\n", 1);
+}
+
+static void evt_encode_field(char *dst, size_t cap, const char *src) {
+    size_t o = 0;
+    const unsigned char *p;
+    if (!dst || cap == 0) {
+        return;
+    }
+    dst[0] = '\0';
+    if (!src) {
+        return;
+    }
+    for (p = (const unsigned char *)src; *p && o + 2 < cap; p++) {
+        if (*p == '\t' || *p == '\n' || *p == '\r') {
+            if (o + 1 < cap) {
+                dst[o++] = ' ';
+            }
+        } else {
+            dst[o++] = (char)*p;
+        }
+    }
+    dst[o] = '\0';
+}
+
+static int assign_suite(int wr_fd, const char *suite) {
+    if (!suite || !suite[0]) {
+        return write(wr_fd, "\n", 1) == 1 ? 0 : -1;
+    }
+    return (int)write(wr_fd, suite, strlen(suite)) > 0 && write(wr_fd, "\n", 1) == 1 ? 0 : -1;
+}
+
+static int run_one_suite_worker(const char *repo, FlatCase *cases, int ncases,
+                                const RunTestsFilterList *filters,
+                                const RunTestsCategFilter *categ, const char *suite_only,
+                                const BuiltMods *built_mods, int evt_fd, int each, int use_flatl,
+                                int show_time, int no_fb_cache, int no_cc_cache, int *out_failed) {
+    int i;
+    int suite_run = 0;
+    int suite_total = run_tests_count_filtered(cases, ncases, filters, categ, suite_only);
+    FlatCaseRunOptions run_opts = {0};
+    char captured_output[4096];
+    char err[512];
+    char line[RUN_TESTS_EVT_LINE];
+    int failed = 0;
+
+    run_opts.measure = 1;
+    run_opts.inject_tool_time = each && show_time;
+    run_opts.no_fb_cache = no_fb_cache;
+    run_opts.no_cc_cache = no_cc_cache;
+    run_opts.captured_output = captured_output;
+    run_opts.captured_output_size = sizeof captured_output;
+    run_opts.live_output = 0;
+
+    for (i = 0; i < ncases; i++) {
+        FlatCase *c = &cases[i];
+        FlatCaseTiming timing = {0};
+        int ok;
+        int run_rc;
+        char desc_enc[FLAT_CASE_MAX_DESC * 2];
+
+        if (!run_tests_categ_match(categ, c) || !run_tests_filter_match(filters, c)) {
+            continue;
+        }
+        if (strcmp(c->suite, suite_only) != 0) {
+            continue;
+        }
+        suite_run++;
+        if (each) {
+            evt_encode_field(desc_enc, sizeof desc_enc, c->desc);
+            snprintf(line, sizeof line, "each\t%s\t%d\t%d\t%d\t%s", c->suite, c->id, suite_run,
+                     suite_total, desc_enc);
+            evt_write_line(evt_fd, line);
+        }
+
+        {
+            char missing[BUILT_MOD_LEN];
+            if (case_missing_mod(c, built_mods, missing, sizeof missing)) {
+                snprintf(line, sizeof line, "done\t%s\tskip\t%d", c->suite, c->id);
+                evt_write_line(evt_fd, line);
+                continue;
+            }
+        }
+
+        captured_output[0] = '\0';
+        run_rc = flat_case_run_ex(c, repo, use_flatl, &run_opts, &timing, err, sizeof err);
+        if (run_rc == -2) {
+            snprintf(line, sizeof line, "done\t%s\tskip\t%d", c->suite, c->id);
+            evt_write_line(evt_fd, line);
+            continue;
+        }
+        ok = run_rc == 0;
+        if (!ok) {
+            failed++;
+            evt_encode_field(desc_enc, sizeof desc_enc, err);
+            snprintf(line, sizeof line, "fail\t%s\t%d\t%s", c->suite, c->id, desc_enc);
+            evt_write_line(evt_fd, line);
+        }
+        snprintf(line, sizeof line, "done\t%s\t%s\t%d", c->suite, ok ? "ok" : "fail", c->id);
+        evt_write_line(evt_fd, line);
+        (void)timing;
+    }
+
+    snprintf(line, sizeof line, "suite_done\t%s", suite_only);
+    evt_write_line(evt_fd, line);
+    *out_failed = failed;
+    return failed > 0 ? 1 : 0;
+}
+
+int run_tests_worker_main(const char *repo, FlatCase *cases, int ncases,
+                          const RunTestsFilterList *filters, const RunTestsCategFilter *categ,
+                          int slot, int wtotal, int assign_fd, int evt_fd, int verbose, int each,
+                          int use_flatl, int show_time, int no_fb_cache, int no_cc_cache) {
+    BuiltMods built_mods = {0};
+    char assign_buf[FLAT_CASE_SUITE_LEN];
+    size_t assign_len = 0;
+    ssize_t nr;
+    int exit_fail = 0;
+
+    (void)slot;
+    (void)wtotal;
+    (void)verbose;
+
+    if (load_built_mods(repo, &built_mods) != 0) {
+        built_mods.loaded = 0;
+    }
+
+    for (;;) {
+        char suite[FLAT_CASE_SUITE_LEN];
+        int f = 0;
+
+        assign_len = 0;
+        while (assign_len + 1 < sizeof assign_buf) {
+            nr = read(assign_fd, assign_buf + assign_len, 1);
+            if (nr == 0) {
+                return exit_fail ? 1 : 0;
+            }
+            if (nr < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                return 1;
+            }
+            if (assign_buf[assign_len] == '\n') {
+                assign_buf[assign_len] = '\0';
+                break;
+            }
+            assign_len++;
+        }
+        if (assign_buf[0] == '\0') {
+            return exit_fail ? 1 : 0;
+        }
+        snprintf(suite, sizeof suite, "%s", assign_buf);
+        if (run_one_suite_worker(repo, cases, ncases, filters, categ, suite, &built_mods, evt_fd,
+                                 each, use_flatl, show_time, no_fb_cache, no_cc_cache, &f) != 0) {
+            exit_fail = 1;
+        }
+    }
+}
+
+typedef struct {
+    int run;
+    int total;
+    int width;
+    int chars_on_line;
+    SuiteMark marks[RUN_TESTS_MAX_SUITES];
+    int mark_n;
+} ParProgress;
+
+static int suite_mark_has(SuiteMark *marks, int n, const char *suite) {
+    int i;
+    for (i = 0; i < n; i++) {
+        if (strcmp(marks[i].suite, suite) == 0) {
+            return marks[i].has_success;
+        }
+    }
+    return 0;
+}
+
+static void suite_mark_set(SuiteMark *marks, int *n, int cap, const char *suite) {
+    int i;
+    for (i = 0; i < *n; i++) {
+        if (strcmp(marks[i].suite, suite) == 0) {
+            marks[i].has_success = 1;
+            return;
+        }
+    }
+    if (*n >= cap) {
+        return;
+    }
+    snprintf(marks[*n].suite, sizeof marks[*n].suite, "%s", suite);
+    marks[*n].has_success = 1;
+    (*n)++;
+}
+
+static void par_progress_finish_line(ParProgress *p) {
+    if (p->chars_on_line > 0) {
+        printf(" (%d/%d)\n", p->run, p->total);
+        p->chars_on_line = 0;
+        fflush(stdout);
+    }
+}
+
+static void par_progress_dot(ParProgress *p, const char *suite, const char *status, int dot_alt) {
+    const char *dot_color = dot_alt ? ANSI_CYAN : ANSI_GREEN;
+    if (strcmp(status, "skip") == 0) {
+        printf("%ss%s", ANSI_YELLOW, ANSI_RESET);
+    } else if (strcmp(status, "fail") == 0) {
+        printf("%sF%s", ANSI_RED, ANSI_RESET);
+    } else {
+        const char *marker = suite_mark_has(p->marks, p->mark_n, suite) ? "." : ";";
+        printf("%s%s%s", dot_color, marker, ANSI_RESET);
+        if (strcmp(status, "ok") == 0) {
+            suite_mark_set(p->marks, &p->mark_n, RUN_TESTS_MAX_SUITES, suite);
+        }
+    }
+    p->run++;
+    p->chars_on_line++;
+    if (p->chars_on_line >= p->width) {
+        par_progress_finish_line(p);
+    }
+    fflush(stdout);
+}
+
+static ssize_t read_evt_line(int fd, char *buf, size_t cap) {
+    size_t n = 0;
+    for (;;) {
+        char c;
+        ssize_t r = read(fd, &c, 1);
+        if (r == 0) {
+            if (n > 0) {
+                buf[n] = '\0';
+                return (ssize_t)n;
+            }
+            return 0;
+        }
+        if (r < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return -1;
+        }
+        if (c == '\n') {
+            buf[n] = '\0';
+            return (ssize_t)n;
+        }
+        if (n + 1 < cap) {
+            buf[n++] = c;
+        }
+    }
+}
+
+static int dispatch_next_suite(WorkerProc *w, int W, char suites[][FLAT_CASE_SUITE_LEN],
+                               int nsuites, int *queue_idx, ParProgress *prog,
+                               int active_workers) {
+    const char *next;
+    int workers_left;
+
+    par_progress_finish_line(prog);
+    if (*queue_idx >= nsuites) {
+        workers_left = active_workers - 1;
+        if (workers_left < 0) {
+            workers_left = 0;
+        }
+        printf("-%d/%d: %s (end/left %d)\n", w->slot, W, w->cur_suite, workers_left);
+        fflush(stdout);
+        if (assign_suite(w->assign_wr, "") != 0) {
+            return -1;
+        }
+        return 0;
+    }
+    next = suites[*queue_idx];
+    (*queue_idx)++;
+    printf("-%d/%d: %s (done) => %s (start)\n", w->slot, W, w->cur_suite, next);
+    fflush(stdout);
+    snprintf(w->cur_suite, sizeof w->cur_suite, "%s", next);
+    if (assign_suite(w->assign_wr, next) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+static void close_worker_pipes(WorkerProc *w) {
+    if (w->assign_wr >= 0) {
+        close(w->assign_wr);
+        w->assign_wr = -1;
+    }
+    if (w->evt_rd >= 0) {
+        close(w->evt_rd);
+        w->evt_rd = -1;
+    }
+}
+
+int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
+                           const RunTestsFilterList *filters, const RunTestsCategFilter *categ,
+                           int parallel_jobs, int verbose, int each, int progress_width,
+                           int use_flatl, int show_time, int no_fb_cache, int no_cc_cache,
+                           int color_enabled) {
+    char suites[RUN_TESTS_MAX_SUITES][FLAT_CASE_SUITE_LEN];
+    int nsuites;
+    int W;
+    int queue_idx = 0;
+    WorkerProc workers[RUN_TESTS_MAX_WORKERS];
+    int nw = 0;
+    int active_workers = 0;
+    ParProgress prog = {0};
+    double session_t0;
+    int passed = 0;
+    int failed = 0;
+    int skipped = 0;
+    int any_child_fail = 0;
+    int i;
+
+    g_color = color_enabled;
+
+    nsuites = run_tests_collect_suites(cases, ncases, filters, categ, suites,
+                                       RUN_TESTS_MAX_SUITES);
+    if (nsuites < 2) {
+        fprintf(stderr, "run_tests: -p requires at least 2 suites in the selection\n");
+        return 2;
+    }
+    if (parallel_jobs < RUN_TESTS_PARALLEL_MIN || parallel_jobs > RUN_TESTS_PARALLEL_MAX) {
+        fprintf(stderr, "run_tests: -p requires %d–%d (omit -p for serial)\n",
+                RUN_TESTS_PARALLEL_MIN, RUN_TESTS_PARALLEL_MAX);
+        return 2;
+    }
+    if (parallel_jobs == 1) {
+        fprintf(stderr, "run_tests: -p1 is invalid; use -p2..-%d or run without -p\n",
+                RUN_TESTS_PARALLEL_MAX);
+        return 2;
+    }
+
+    W = parallel_jobs;
+    if (W > nsuites) {
+        W = nsuites;
+    }
+
+    prog.total = run_tests_count_filtered(cases, ncases, filters, categ, NULL);
+    prog.width = progress_width > 0 ? progress_width : 40;
+
+    memset(workers, 0, sizeof workers);
+    session_t0 = flat_time_monotonic_ms();
+
+    fflush(stdout);
+    fflush(stderr);
+
+    printf("[%d/%d children]\n", W, W);
+    for (i = 0; i < W; i++) {
+        const char *suite = suites[queue_idx++];
+        int assign_pipe[2];
+        int evt_pipe[2];
+        pid_t pid;
+        WorkerProc *w = &workers[nw];
+
+        if (pipe(assign_pipe) != 0 || pipe(evt_pipe) != 0) {
+            return 1;
+        }
+        pid = fork();
+        if (pid < 0) {
+            return 1;
+        }
+        if (pid == 0) {
+            int wi;
+            int devnull = open("/dev/null", O_WRONLY);
+            if (devnull >= 0) {
+                dup2(devnull, STDOUT_FILENO);
+                dup2(devnull, STDERR_FILENO);
+                close(devnull);
+            }
+            close(assign_pipe[1]);
+            close(evt_pipe[0]);
+            for (wi = 0; wi < i; wi++) {
+                close(workers[wi].assign_wr);
+                close(workers[wi].evt_rd);
+            }
+            exit(run_tests_worker_main(repo, cases, ncases, filters, categ, i + 1, W,
+                                       assign_pipe[0], evt_pipe[1], verbose, each, use_flatl,
+                                       show_time, no_fb_cache, no_cc_cache));
+        }
+        w->pid = pid;
+        w->slot = i + 1;
+        w->assign_wr = assign_pipe[1];
+        w->evt_rd = evt_pipe[0];
+        w->active = 1;
+        snprintf(w->cur_suite, sizeof w->cur_suite, "%s", suite);
+        close(assign_pipe[0]);
+        close(evt_pipe[1]);
+        printf("-%d/%d: %s (start)\n", w->slot, W, suite);
+        if (assign_suite(w->assign_wr, suite) != 0) {
+            return 1;
+        }
+        nw++;
+        active_workers++;
+    }
+    printf("===\n");
+    fflush(stdout);
+
+    while (active_workers > 0) {
+        struct pollfd pfds[RUN_TESTS_MAX_WORKERS];
+        int nfds = 0;
+        int pi;
+        char line[RUN_TESTS_EVT_LINE];
+
+        for (i = 0; i < nw; i++) {
+            if (!workers[i].active) {
+                continue;
+            }
+            pfds[nfds].fd = workers[i].evt_rd;
+            pfds[nfds].events = POLLIN;
+            pfds[nfds].revents = 0;
+            nfds++;
+        }
+        if (nfds == 0) {
+            break;
+        }
+        pi = poll(pfds, (nfds_t)nfds, -1);
+        if (pi < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            break;
+        }
+        for (pi = 0; pi < nfds; pi++) {
+            WorkerProc *w = NULL;
+            int widx;
+            ssize_t ln;
+            char *tok;
+            char *p;
+            int dot_alt;
+
+            if (!(pfds[pi].revents & POLLIN)) {
+                if (pfds[pi].revents & (POLLHUP | POLLERR)) {
+                    for (widx = 0; widx < nw; widx++) {
+                        if (workers[widx].evt_rd == pfds[pi].fd) {
+                            w = &workers[widx];
+                            break;
+                        }
+                    }
+                    if (w) {
+                        int st;
+                        waitpid(w->pid, &st, 0);
+                        if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+                            any_child_fail = 1;
+                        }
+                        close_worker_pipes(w);
+                        w->active = 0;
+                        active_workers--;
+                    }
+                }
+                continue;
+            }
+            for (widx = 0; widx < nw; widx++) {
+                if (workers[widx].evt_rd == pfds[pi].fd) {
+                    w = &workers[widx];
+                    break;
+                }
+            }
+            if (!w) {
+                continue;
+            }
+            ln = read_evt_line(w->evt_rd, line, sizeof line);
+            if (ln <= 0) {
+                int st;
+                waitpid(w->pid, &st, 0);
+                if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+                    any_child_fail = 1;
+                }
+                close_worker_pipes(w);
+                w->active = 0;
+                active_workers--;
+                continue;
+            }
+            dot_alt = (w->slot % 2) == 0;
+            if (strncmp(line, "each\t", 5) == 0) {
+                char suite[FLAT_CASE_SUITE_LEN];
+                int id;
+                int k;
+                int n;
+                char desc[FLAT_CASE_MAX_DESC];
+                if (sscanf(line + 5, "%63[^\t]\t%d\t%d\t%d\t%255[^\n]", suite, &id, &k, &n,
+                           desc) >= 5) {
+                    printf("-%d/%d: %s #%d (%d/%d) %s\n", w->slot, W, suite, id, k, n, desc);
+                    fflush(stdout);
+                }
+            } else if (strncmp(line, "fail\t", 5) == 0) {
+                char suite[FLAT_CASE_SUITE_LEN];
+                int id;
+                char msg[512];
+                if (sscanf(line + 5, "%63[^\t]\t%d\t%511[^\n]", suite, &id, msg) >= 3) {
+                    if (verbose) {
+                        par_progress_finish_line(&prog);
+                        printf("  FAIL %s#%d\n    %s\n", suite, id, msg);
+                        fflush(stdout);
+                    }
+                }
+            } else if (strncmp(line, "done\t", 5) == 0) {
+                char suite[FLAT_CASE_SUITE_LEN];
+                char status[16];
+                int id;
+                (void)id;
+                if (sscanf(line + 5, "%63[^\t]\t%15[^\t]\t%d", suite, status, &id) >= 2) {
+                    par_progress_dot(&prog, suite, status, dot_alt);
+                    if (strcmp(status, "ok") == 0) {
+                        passed++;
+                    } else if (strcmp(status, "fail") == 0) {
+                        failed++;
+                    } else if (strcmp(status, "skip") == 0) {
+                        skipped++;
+                    }
+                }
+            } else if (strncmp(line, "suite_done\t", 11) == 0) {
+                p = line + 11;
+                if (dispatch_next_suite(w, W, suites, nsuites, &queue_idx, &prog, active_workers) !=
+                    0) {
+                    any_child_fail = 1;
+                }
+                tok = p;
+                (void)tok;
+            }
+        }
+    }
+
+    par_progress_finish_line(&prog);
+    printf("\n");
+    printf("Passed: %s%d%s Failed: %s%d%s", ANSI_YELLOW, passed, ANSI_RESET, ANSI_YELLOW, failed,
+           ANSI_RESET);
+    if (skipped > 0) {
+        printf(" Skipped: %s%d%s", ANSI_YELLOW, skipped, ANSI_RESET);
+    }
+    printf(" Total: %s%d%s\n", ANSI_YELLOW, passed + failed + skipped, ANSI_RESET);
+    flat_time_print_tests_footer(flat_time_monotonic_ms() - session_t0);
+
+    if (any_child_fail || failed > 0) {
+        return 1;
+    }
+    return 0;
+}
+
+#else
+
+int run_tests_parallel_available(void) {
+    return 0;
+}
+
+int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
+                           const RunTestsFilterList *filters, const RunTestsCategFilter *categ,
+                           int parallel_jobs, int verbose, int each, int progress_width, int use_flatl,
+                           int show_time, int no_fb_cache, int no_cc_cache, int color_enabled) {
+    (void)repo;
+    (void)cases;
+    (void)ncases;
+    (void)filters;
+    (void)categ;
+    (void)parallel_jobs;
+    (void)verbose;
+    (void)each;
+    (void)progress_width;
+    (void)use_flatl;
+    (void)show_time;
+    (void)no_fb_cache;
+    (void)no_cc_cache;
+    (void)color_enabled;
+    return 2;
+}
+
+int run_tests_worker_main(const char *repo, FlatCase *cases, int ncases,
+                          const RunTestsFilterList *filters, const RunTestsCategFilter *categ,
+                          int slot, int wtotal, int assign_fd, int evt_fd, int verbose, int each,
+                          int use_flatl, int show_time, int no_fb_cache, int no_cc_cache) {
+    (void)repo;
+    (void)cases;
+    (void)ncases;
+    (void)filters;
+    (void)categ;
+    (void)slot;
+    (void)wtotal;
+    (void)assign_fd;
+    (void)evt_fd;
+    (void)verbose;
+    (void)each;
+    (void)use_flatl;
+    (void)show_time;
+    (void)no_fb_cache;
+    (void)no_cc_cache;
+    return 1;
+}
+
+#endif
