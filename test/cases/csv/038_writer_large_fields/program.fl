@@ -1,0 +1,68 @@
+use native csv
+use native list
+use native obj
+
+#main
+  large = str.repeat('x', 65536)
+  medium = str.repeat('y', 600)
+
+  fp = file.createCtx('rows.csv')
+  wid = csv.writer(fp)
+  csv.writeRows(wid, [[large]])
+  csv.close(wid)
+  file.close(fp)
+  fp = file.readCtx('rows.csv')
+  rid = csv.reader(fp)
+  row = csv.next(rid)
+  list.get(row, 0) -> rows_value
+  str.len(rows_value) == 65536
+  csv.close(rid)
+  file.close(fp)
+
+  fp = file.createCtx('records.csv')
+  wid = csv.writer(fp)
+  csv.setObjHeaders(wid, ['value'])
+  csv.writeRecords(wid, [{ value: medium }])
+  csv.close(wid)
+  file.close(fp)
+  fp = file.readCtx('records.csv')
+  rid = csv.reader(fp)
+  csv.setObjHeaders(rid, ['value'])
+  record = csv.nextRecord(rid)
+  obj.get(record, '"value"') -> records_value
+  str.len(records_value) == 600
+  csv.close(rid)
+  file.close(fp)
+
+  fp = file.createCtx('collection.csv')
+  wid = csv.writer(fp)
+  csv.setObjHeaders(wid, ['value'])
+  csv.writeCollection(wid, { value: [medium] })
+  csv.close(wid)
+  file.close(fp)
+  fp = file.readCtx('collection.csv')
+  rid = csv.reader(fp)
+  row = csv.next(rid)
+  list.get(row, 0) -> collection_value
+  str.len(collection_value) == 600
+  csv.close(rid)
+  file.close(fp)
+
+  fp = file.createCtx('view.csv')
+  wid = csv.writer(fp)
+  view = csv.view(wid, 0, 0, 1, 1)
+  list.pack(medium) -> view_row
+  csv.writeRow(view, 0, view_row)
+  csv.closeView(view)
+  csv.close(wid)
+  file.close(fp)
+  fp = file.readCtx('view.csv')
+  rid = csv.reader(fp)
+  row = csv.next(rid)
+  list.get(row, 0) -> view_value
+  str.len(view_value) == 600
+  csv.close(rid)
+  file.close(fp)
+
+  io.outln('writer-large-fields-ok')
+  OK

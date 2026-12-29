@@ -1372,27 +1372,97 @@ int flat_csv_format_set_quote(FlatCsvRuntime *rt, uint32_t sess_id, const char *
 }
 
 static int writer_append(FlatCsvSession *s, const char *data, size_t len) {
-    if (s->write_len + len > s->write_cap) {
-        size_t ncap = s->write_cap ? s->write_cap * 2 : 4096;
-        while (ncap < s->write_len + len) {
+    size_t needed;
+    size_t ncap;
+    char *nu;
+    if (!s || (len && !data) || len > SIZE_MAX - s->write_len) return -1;
+    needed = s->write_len + len;
+    if (needed > s->write_cap) {
+        ncap = s->write_cap ? s->write_cap : 4096;
+        while (ncap < needed) {
+            if (ncap > SIZE_MAX / 2) {
+                ncap = needed;
+                break;
+            }
             ncap *= 2;
         }
-        char *nu = realloc(s->write_buf, ncap);
-        if (!nu) {
-            return -1;
-        }
+        if (ncap < needed) return -1;
+        nu = realloc(s->write_buf, ncap);
+        if (!nu) return -1;
         s->write_buf = nu;
         s->write_cap = ncap;
     }
-    memcpy(s->write_buf + s->write_len, data, len);
-    s->write_len += len;
+    if (len) memcpy(s->write_buf + s->write_len, data, len);
+    s->write_len = needed;
     return 0;
 }
 
-static int value_to_cstr(const FlatValue *v, FlatStringPool *pool, char *buf, size_t buf_sz) {
-    if (flat_value_get_cstr(v, pool, buf, buf_sz) != 0) {
+/* Duplicate a FlatL string without imposing flat_value_get_cstr()'s caller buffer size. */
+static char *csv_value_dup(const FlatValue *v, const FlatStringPool *pool) {
+    const uint8_t *bytes;
+    size_t len;
+    char *copy;
+    if (!v) return NULL;
+    if (v->tag == VAL_STR_INLINE) {
+        bytes = (const uint8_t *)v->u.ins.bytes;
+        len = v->u.ins.len;
+    } else if (v->tag == VAL_STR_REF) {
+        bytes = flat_pool_read(pool, v->u.ref_id, &len);
+        if (!bytes) return NULL;
+    } else {
+        return NULL;
+    }
+    if (len == SIZE_MAX) return NULL;
+    copy = (char *)malloc(len + 1);
+    if (!copy) return NULL;
+    if (len) memcpy(copy, bytes, len);
+    copy[len] = '\0';
+    return copy;
+}
+
+static void csv_free_fields(char **fields, int count) {
+    int i;
+    if (!fields) return;
+    for (i = 0; i < count; i++) free(fields[i]);
+}
+
+/* Allocate enough room for the worst case (every byte quoted and doubled). */
+static int csv_serialize_row_alloc(const char **fields, const size_t *lens, int count,
+                                   char delim, char quote, FlatCsvLineEnding le,
+                                   char **out, size_t *out_len) {
+    size_t cap = 0, le_len, n;
+    const char *le_bytes;
+    char *buf;
+    int i;
+    if (!fields || !lens || !out || !out_len || count < 0) return -1;
+    *out = NULL;
+    *out_len = 0;
+    for (i = 0; i < count; i++) {
+        if (lens[i] > (SIZE_MAX - 2) / 2) return -1;
+        n = lens[i] * 2 + 2;
+        if (n > SIZE_MAX - cap) return -1;
+        cap += n;
+    }
+    if (count > 1) {
+        n = (size_t)(count - 1);
+        if (n > SIZE_MAX - cap) return -1;
+        cap += n;
+    }
+    le_bytes = flat_csv_le_bytes(le, &le_len);
+    (void)le_bytes;
+    if (le_len > SIZE_MAX - cap) return -1;
+    cap += le_len;
+    /* flat_csv_serialize_row() requires one spare byte beyond emitted data. */
+    if (cap == SIZE_MAX) return -1;
+    cap++;
+    if (cap == 0) cap = 1;
+    buf = (char *)malloc(cap);
+    if (!buf) return -1;
+    if (flat_csv_serialize_row(fields, lens, count, delim, quote, le, buf, cap, out_len) != 0) {
+        free(buf);
         return -1;
     }
+    *out = buf;
     return 0;
 }
 
@@ -1400,52 +1470,42 @@ int flat_csv_writer_write_rows(FlatCsvRuntime *rt, uint32_t wid, const FlatValue
                                FlatCollectionPool *coll, FlatStringPool *pool, char *panic,
                                size_t panic_sz) {
     FlatCsvSession *s = sess_by_id(rt, wid);
-    int nrows;
-    int r;
-    if (!s || s->kind != FLAT_CSV_SESS_WRITER || rows_val->tag != VAL_LIST || s->writer_mode == 2) {
+    int nrows, r;
+    if (!s || s->kind != FLAT_CSV_SESS_WRITER || rows_val->tag != VAL_LIST || s->writer_mode == 2)
         return panic_msg(panic, panic_sz, "csv.writer.mode");
-    }
-    s->writer_mode = 1;
-    if (flat_list_len(coll, rows_val->u.coll_id, &nrows) != 0) {
+    if (flat_list_len(coll, rows_val->u.coll_id, &nrows) != 0)
         return panic_msg(panic, panic_sz, "csv.writeRows");
-    }
+    s->writer_mode = 1;
     for (r = 0; r < nrows; r++) {
         FlatValue rowv;
-        int ncols;
-        int c;
+        int ncols, c;
         const char *fields[FLAT_CSV_MAX_FIELDS];
         size_t lens[FLAT_CSV_MAX_FIELDS];
-        char field_bufs[FLAT_CSV_MAX_FIELDS][512];
-        char line[131072];
-        size_t line_len;
-        if (flat_list_get(coll, rows_val->u.coll_id, r, &rowv) != 0 ||
-            rowv.tag != VAL_LIST) {
+        char *owned[FLAT_CSV_MAX_FIELDS];
+        char *line = NULL;
+        size_t line_len = 0;
+        memset(owned, 0, sizeof owned);
+        if (flat_list_get(coll, rows_val->u.coll_id, r, &rowv) != 0 || rowv.tag != VAL_LIST ||
+            flat_list_len(coll, rowv.u.coll_id, &ncols) != 0 || ncols > FLAT_CSV_MAX_FIELDS)
             return panic_msg(panic, panic_sz, "csv.writeRows");
-        }
-        if (flat_list_len(coll, rowv.u.coll_id, &ncols) != 0) {
-            return panic_msg(panic, panic_sz, "csv.writeRows");
-        }
-        if (ncols > FLAT_CSV_MAX_FIELDS) {
-            return panic_msg(panic, panic_sz, "csv.writeRows");
-        }
         for (c = 0; c < ncols; c++) {
             FlatValue cell;
-            if (flat_list_get(coll, rowv.u.coll_id, c, &cell) != 0) {
-                return panic_msg(panic, panic_sz, "csv.writeRows");
-            }
-            if (value_to_cstr(&cell, pool, field_bufs[c], sizeof field_bufs[c]) != 0) {
-                return panic_msg(panic, panic_sz, "csv.writeRows");
-            }
-            fields[c] = field_bufs[c];
-            lens[c] = strlen(fields[c]);
+            if (flat_list_get(coll, rowv.u.coll_id, c, &cell) != 0 ||
+                !(owned[c] = csv_value_dup(&cell, pool))) goto rows_fail;
+            fields[c] = owned[c];
+            lens[c] = strlen(owned[c]);
         }
-        if (flat_csv_serialize_row(fields, lens, ncols, s->fmt.separator, s->fmt.quote,
-                                   s->fmt.line_ending, line, sizeof line, &line_len) != 0) {
-            return panic_msg(panic, panic_sz, "csv.writeRows");
-        }
-        if (writer_append(s, line, line_len) != 0) {
-            return panic_msg(panic, panic_sz, "csv.writeRows");
-        }
+        if (csv_serialize_row_alloc(fields, lens, ncols, s->fmt.separator, s->fmt.quote,
+                                    s->fmt.line_ending, &line, &line_len) != 0 ||
+            writer_append(s, line, line_len) != 0) goto rows_fail;
+        free(line);
+        csv_free_fields(owned, ncols);
+        s->writer_mode = 1;
+        continue;
+rows_fail:
+        free(line);
+        csv_free_fields(owned, ncols);
+        return panic_msg(panic, panic_sz, "csv.writeRows");
     }
     return 0;
 }
@@ -1454,91 +1514,72 @@ int flat_csv_writer_write_cols(FlatCsvRuntime *rt, uint32_t wid, const FlatValue
                                FlatCollectionPool *coll, FlatStringPool *pool, char *panic,
                                size_t panic_sz) {
     FlatCsvSession *s = sess_by_id(rt, wid);
-    int nkeys;
-    int nrows = -1;
-    int k;
-    if (!s || s->kind != FLAT_CSV_SESS_WRITER || cols_val->tag != VAL_OBJECT || s->writer_mode == 2) {
+    int nkeys, nrows = -1, k;
+    if (!s || s->kind != FLAT_CSV_SESS_WRITER || cols_val->tag != VAL_OBJECT || s->writer_mode == 2)
         return panic_msg(panic, panic_sz, "csv.writer.mode");
-    }
-    s->writer_mode = 1;
-    if (flat_obj_len(coll, cols_val->u.coll_id, &nkeys) != 0 || nkeys < 1) {
+    if (flat_obj_len(coll, cols_val->u.coll_id, &nkeys) != 0 || nkeys < 1 || nkeys > FLAT_CSV_MAX_FIELDS)
         return panic_msg(panic, panic_sz, "csv.writeCols");
-    }
     for (k = 0; k < nkeys; k++) {
         const char *key;
         FlatValue colv;
         int clen;
-        if (flat_obj_entry_at(coll, cols_val->u.coll_id, k, &key, &colv) != 0 ||
-            colv.tag != VAL_LIST) {
+        if (flat_obj_entry_at(coll, cols_val->u.coll_id, k, &key, &colv) != 0 || colv.tag != VAL_LIST ||
+            flat_list_len(coll, colv.u.coll_id, &clen) != 0)
             return panic_msg(panic, panic_sz, "csv.writeCols");
-        }
-        if (flat_list_len(coll, colv.u.coll_id, &clen) != 0) {
-            return panic_msg(panic, panic_sz, "csv.writeCols");
-        }
-        if (nrows < 0) {
-            nrows = clen;
-        } else if (clen != nrows) {
-            return panic_msg(panic, panic_sz, "csv.writeCols.length");
-        }
+        if (nrows < 0) nrows = clen;
+        else if (clen != nrows) return panic_msg(panic, panic_sz, "csv.writeCols.length");
     }
+    s->writer_mode = 1;
     {
-        const char *hfields[FLAT_CSV_MAX_FIELDS];
-        size_t hlens[FLAT_CSV_MAX_FIELDS];
-        char line[131072];
-        size_t line_len;
+        const char *fields[FLAT_CSV_MAX_FIELDS];
+        size_t lens[FLAT_CSV_MAX_FIELDS];
+        char *line = NULL;
+        size_t line_len = 0;
         for (k = 0; k < nkeys; k++) {
             const char *key;
             FlatValue colv;
-            if (flat_obj_entry_at(coll, cols_val->u.coll_id, k, &key, &colv) != 0) {
+            if (flat_obj_entry_at(coll, cols_val->u.coll_id, k, &key, &colv) != 0)
                 return panic_msg(panic, panic_sz, "csv.writeCols");
-            }
-            hfields[k] = key;
-            hlens[k] = strlen(key);
+            fields[k] = key;
+            lens[k] = strlen(key);
         }
-        if (flat_csv_serialize_row(hfields, hlens, nkeys, s->fmt.separator, s->fmt.quote,
-                                   s->fmt.line_ending, line, sizeof line, &line_len) != 0) {
+        if (csv_serialize_row_alloc(fields, lens, nkeys, s->fmt.separator, s->fmt.quote,
+                                    s->fmt.line_ending, &line, &line_len) != 0 ||
+            writer_append(s, line, line_len) != 0) {
+            free(line);
             return panic_msg(panic, panic_sz, "csv.writeCols");
         }
-        if (writer_append(s, line, line_len) != 0) {
-            return panic_msg(panic, panic_sz, "csv.writeCols");
-        }
+        free(line);
     }
-    {
-        int r;
-        for (r = 0; r < nrows; r++) {
-            char line[131072];
-            const char *fields[FLAT_CSV_MAX_FIELDS];
-            size_t lens[FLAT_CSV_MAX_FIELDS];
-            char field_bufs[FLAT_CSV_MAX_FIELDS][512];
-            size_t line_len;
-            int c = 0;
-            for (k = 0; k < nkeys; k++) {
-                const char *key;
-                FlatValue colv;
-                FlatValue cell;
-                (void)key;
-                if (flat_obj_entry_at(coll, cols_val->u.coll_id, k, &key, &colv) != 0) {
-                    return panic_msg(panic, panic_sz, "csv.writeCols");
-                }
-                if (flat_list_get(coll, colv.u.coll_id, r, &cell) != 0) {
-                    return panic_msg(panic, panic_sz, "csv.writeCols");
-                }
-                if (value_to_cstr(&cell, pool, field_bufs[c], sizeof field_bufs[c]) != 0) {
-                    return panic_msg(panic, panic_sz, "csv.writeCols");
-                }
-                fields[c] = field_bufs[c];
-                lens[c] = strlen(fields[c]);
-                c++;
-            }
-            if (flat_csv_serialize_row(fields, lens, nkeys, s->fmt.separator, s->fmt.quote,
-                                       s->fmt.line_ending, line, sizeof line, &line_len) != 0) {
-                return panic_msg(panic, panic_sz, "csv.writeCols");
-            }
-            if (writer_append(s, line, line_len) != 0) {
-                return panic_msg(panic, panic_sz, "csv.writeCols");
-            }
+    for (int r = 0; r < nrows; r++) {
+        const char *fields[FLAT_CSV_MAX_FIELDS];
+        size_t lens[FLAT_CSV_MAX_FIELDS];
+        char *owned[FLAT_CSV_MAX_FIELDS];
+        char *line = NULL;
+        size_t line_len = 0;
+        memset(owned, 0, sizeof owned);
+        for (k = 0; k < nkeys; k++) {
+            const char *key;
+            FlatValue colv, cell;
+            if (flat_obj_entry_at(coll, cols_val->u.coll_id, k, &key, &colv) != 0 ||
+                flat_list_get(coll, colv.u.coll_id, r, &cell) != 0 ||
+                !(owned[k] = csv_value_dup(&cell, pool))) goto cols_fail;
+            fields[k] = owned[k];
+            lens[k] = strlen(owned[k]);
         }
+        if (csv_serialize_row_alloc(fields, lens, nkeys, s->fmt.separator, s->fmt.quote,
+                                    s->fmt.line_ending, &line, &line_len) != 0 ||
+            writer_append(s, line, line_len) != 0) goto cols_fail;
+        free(line);
+        csv_free_fields(owned, nkeys);
+        s->writer_mode = 1;
+        continue;
+cols_fail:
+        free(line);
+        csv_free_fields(owned, nkeys);
+        return panic_msg(panic, panic_sz, "csv.writeCols");
     }
+    s->writer_mode = 1;
     return 0;
 }
 
@@ -1605,18 +1646,20 @@ static int csv_writer_commit_rows(FlatCsvRuntime *rt, uint32_t id, FlatCsvSessio
         for (r = 0; r < nrows; r++) {
             const char *fields[FLAT_CSV_MAX_FIELDS];
             size_t lens[FLAT_CSV_MAX_FIELDS];
-            char line[131072];
-            size_t line_len;
+            char *line = NULL;
+            size_t line_len = 0;
             for (c = 0; c < ncols; c++) {
                 fields[c] = row_values[(size_t)r * (size_t)ncols + (size_t)c];
                 lens[c] = strlen(fields[c]);
             }
-            if (flat_csv_serialize_row(fields, lens, ncols, s->fmt.separator, s->fmt.quote,
-                                       s->fmt.line_ending, line, sizeof line, &line_len) != 0 ||
+            if (csv_serialize_row_alloc(fields, lens, ncols, s->fmt.separator, s->fmt.quote,
+                                        s->fmt.line_ending, &line, &line_len) != 0 ||
                 csv_temp_append(&staged, &total, &cap, line, line_len) != 0) {
+                free(line);
                 free(staged);
                 return panic_msg(panic, panic_sz, op);
             }
+            free(line);
         }
         if (writer_append(s, staged, total) != 0) {
             free(staged);
@@ -1733,10 +1776,8 @@ int flat_csv_writer_write_records(FlatCsvRuntime *rt, uint32_t id, const FlatVal
         if (flat_list_get(coll, records_val->u.coll_id, r, &obj) != 0 || obj.tag != VAL_OBJECT) goto records_fail;
         for (c = 0; c < nkeys; c++) {
             FlatValue value;
-            char temp[512];
-            if (flat_obj_get(coll, obj.u.coll_id, keys[c], &value) != 0 ||
-                value_to_cstr(&value, pool, temp, sizeof temp) != 0) goto records_fail;
-            values[(size_t)r * (size_t)nkeys + (size_t)c] = strdup(temp);
+            if (flat_obj_get(coll, obj.u.coll_id, keys[c], &value) != 0) goto records_fail;
+            values[(size_t)r * (size_t)nkeys + (size_t)c] = csv_value_dup(&value, pool);
             if (!values[(size_t)r * (size_t)nkeys + (size_t)c]) goto records_fail;
         }
     }
@@ -1760,6 +1801,7 @@ int flat_csv_writer_write_collection(FlatCsvRuntime *rt, uint32_t id,
     char keys[FLAT_OBJ_MAX_KEYS][FLAT_OBJ_KEY_MAX + 1];
     uint32_t list_ids[FLAT_OBJ_MAX_KEYS];
     char **values = NULL;
+    size_t total_items = 0;
     if (!collection_val || collection_val->tag != VAL_OBJECT ||
         flat_csv_view_resolve(rt, id, &root, &ox, &oy, &width, &height, &kind, &cursor) != 0)
         return panic_msg(panic, panic_sz, "csv.writeCollection");
@@ -1786,25 +1828,24 @@ int flat_csv_writer_write_collection(FlatCsvRuntime *rt, uint32_t id,
     if ((size_t)nrows > SIZE_MAX / (size_t)nkeys ||
         (size_t)nrows * (size_t)nkeys > SIZE_MAX / sizeof(char *))
         return panic_msg(panic, panic_sz, "csv.writeCollection");
-    values = calloc((size_t)nrows * (size_t)nkeys, sizeof *values);
+    total_items = (size_t)nrows * (size_t)nkeys;
+    values = calloc(total_items, sizeof *values);
     if (!values) return panic_msg(panic, panic_sz, "csv.writeCollection");
     for (r = 0; r < nrows; r++) {
         for (c = 0; c < nkeys; c++) {
             FlatValue value;
-            char temp[512];
-            if (flat_list_get(coll, list_ids[c], r, &value) != 0 ||
-                value_to_cstr(&value, pool, temp, sizeof temp) != 0) goto collection_fail;
-            values[(size_t)r * (size_t)nkeys + (size_t)c] = strdup(temp);
+            if (flat_list_get(coll, list_ids[c], r, &value) != 0) goto collection_fail;
+            values[(size_t)r * (size_t)nkeys + (size_t)c] = csv_value_dup(&value, pool);
             if (!values[(size_t)r * (size_t)nkeys + (size_t)c]) goto collection_fail;
         }
     }
     if (csv_writer_commit_rows(rt, id, s, width >= 0, ox, oy, width, height, cursor, nrows, nkeys, values,
                                 panic, panic_sz, "csv.writeCollection") != 0) goto collection_fail;
-    for (r = 0; r < nrows * nkeys; r++) free(values[r]);
+    { size_t i; for (i = 0; i < total_items; i++) free(values[i]); }
     free(values);
     return 0;
 collection_fail:
-    for (r = 0; r < nrows * nkeys; r++) free(values[r]);
+    { size_t i; for (i = 0; i < total_items; i++) free(values[i]); }
     free(values);
     return panic_msg(panic, panic_sz, "csv.writeCollection");
 }
@@ -1817,65 +1858,54 @@ int flat_csv_writer_write_view_row(FlatCsvRuntime *rt, uint32_t view_id, int y,
     int ox, oy, width, height, kind, cursor;
     FlatCsvSession *s;
     int ncols = 0, i, j;
-    char field_bufs[FLAT_CSV_MAX_FIELDS][512];
     char *copies[FLAT_CSV_MAX_FIELDS];
     int needed;
-
     memset(copies, 0, sizeof copies);
     if (!row_val || !coll || !pool || row_val->tag != VAL_LIST)
         return panic_msg(panic, panic_sz, "csv.writeRow");
     if (flat_csv_view_resolve(rt, view_id, &root_id, &ox, &oy, &width, &height,
                               &kind, &cursor) != 0)
         return panic_msg(panic, panic_sz, "csv.id.invalid");
-    if (kind != FLAT_CSV_SESS_WRITER)
-        return panic_msg(panic, panic_sz, "csv.id.type");
-    if (width <= 0 || y < 0 || y >= height)
+    if (kind != FLAT_CSV_SESS_WRITER) return panic_msg(panic, panic_sz, "csv.id.type");
+    if (width <= 0 || width > FLAT_CSV_MAX_FIELDS || y < 0 || y >= height)
         return panic_msg(panic, panic_sz, "csv.view.bounds");
     s = sess_by_id(rt, root_id);
-    if (!s || s->kind != FLAT_CSV_SESS_WRITER)
-        return panic_msg(panic, panic_sz, "csv.id.type");
-    if (s->writer_mode == 1)
-        return panic_msg(panic, panic_sz, "csv.writer.mode");
-    if (s->grid_serialized)
-        return panic_msg(panic, panic_sz, "csv.writer.flush");
-    if (width > FLAT_CSV_MAX_FIELDS ||
-        flat_list_len(coll, row_val->u.coll_id, &ncols) != 0 || ncols > width)
+    if (!s || s->kind != FLAT_CSV_SESS_WRITER) return panic_msg(panic, panic_sz, "csv.id.type");
+    if (s->writer_mode == 1) return panic_msg(panic, panic_sz, "csv.writer.mode");
+    if (s->grid_serialized) return panic_msg(panic, panic_sz, "csv.writer.flush");
+    if (flat_list_len(coll, row_val->u.coll_id, &ncols) != 0 || ncols > width)
         return panic_msg(panic, panic_sz, "csv.view.bounds");
-
-    /* Validate the entire row before mutating the shared grid. */
     for (i = 0; i < width; i++) {
         if (i < ncols) {
             FlatValue cell;
             if (flat_list_get(coll, row_val->u.coll_id, i, &cell) != 0 ||
-                value_to_cstr(&cell, pool, field_bufs[i], sizeof field_bufs[i]) != 0)
-                goto fail;
+                !(copies[i] = csv_value_dup(&cell, pool))) goto fail;
         } else {
-            field_bufs[i][0] = '\0';
+            copies[i] = strdup("");
+            if (!copies[i]) goto fail;
         }
         for (j = 0; j < s->grid_count; j++) {
             if (s->grid_cells[j].x == ox + i && s->grid_cells[j].y == oy + y) {
-                for (j = 0; j < width; j++) free(copies[j]);
+                csv_free_fields(copies, width);
                 return panic_msg(panic, panic_sz, "csv.writer.conflict");
             }
         }
-        copies[i] = strdup(field_bufs[i]);
-        if (!copies[i]) goto fail;
     }
-
+    if (width > INT_MAX - s->grid_count) goto fail;
     needed = s->grid_count + width;
     if (needed > s->grid_cap) {
         int cap = s->grid_cap ? s->grid_cap : 32;
         FlatCsvGridCell *p;
         while (cap < needed) {
-            if (cap > INT_MAX / 2) goto fail;
+            if (cap > INT_MAX / 2) { cap = needed; break; }
             cap *= 2;
         }
+        if ((size_t)cap > SIZE_MAX / sizeof *p) goto fail;
         p = realloc(s->grid_cells, (size_t)cap * sizeof *p);
         if (!p) goto fail;
         s->grid_cells = p;
         s->grid_cap = cap;
     }
-
     s->writer_mode = 2;
     for (i = 0; i < width; i++) {
         s->grid_cells[s->grid_count].x = ox + i;
@@ -1885,9 +1915,8 @@ int flat_csv_writer_write_view_row(FlatCsvRuntime *rt, uint32_t view_id, int y,
         s->grid_count++;
     }
     return 0;
-
 fail:
-    for (i = 0; i < width && i < FLAT_CSV_MAX_FIELDS; i++) free(copies[i]);
+    csv_free_fields(copies, width);
     return panic_msg(panic, panic_sz, "csv.writeRow");
 }
 
@@ -1933,7 +1962,7 @@ static int writer_grid_serialize(FlatCsvSession *s, char *panic, size_t panic_sz
     }
     for (y = 0; y <= max_y; y++) {
         const char *fields[FLAT_CSV_MAX_FIELDS]; size_t lens[FLAT_CSV_MAX_FIELDS];
-        char line[131072]; size_t line_len;
+        char *line = NULL; size_t line_len;
         if (max_x + 1 > FLAT_CSV_MAX_FIELDS) return panic_msg(panic, panic_sz, "csv.view.bounds");
         for (x = 0; x <= max_x; x++) {
             fields[x] = ""; lens[x] = 0;
@@ -1941,10 +1970,13 @@ static int writer_grid_serialize(FlatCsvSession *s, char *panic, size_t panic_sz
                 fields[x] = s->grid_cells[i].value; lens[x] = strlen(fields[x]); break;
             }
         }
-        if (flat_csv_serialize_row(fields, lens, max_x + 1, s->fmt.separator, s->fmt.quote,
-                                   s->fmt.line_ending, line, sizeof line, &line_len) != 0 ||
-            writer_append(s, line, line_len) != 0)
+        if (csv_serialize_row_alloc(fields, lens, max_x + 1, s->fmt.separator, s->fmt.quote,
+                                    s->fmt.line_ending, &line, &line_len) != 0 ||
+            writer_append(s, line, line_len) != 0) {
+            free(line);
             return panic_msg(panic, panic_sz, "csv.writer.set");
+        }
+        free(line);
     }
     s->grid_serialized = 1;
     return 0;
