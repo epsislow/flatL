@@ -43,6 +43,78 @@ typedef struct {
     char cur_suite[FLAT_CASE_SUITE_LEN];
 } WorkerProc;
 
+typedef struct {
+    char suite[FLAT_CASE_SUITE_LEN];
+    int id;
+    char desc[FLAT_CASE_MAX_DESC];
+} ParFailEntry;
+
+static const FlatCase *parallel_find_case(const FlatCase *cases, int ncases, const char *suite,
+                                          int id) {
+    int i;
+    for (i = 0; i < ncases; i++) {
+        if (cases[i].id == id && strcmp(cases[i].suite, suite) == 0) {
+            return &cases[i];
+        }
+    }
+    return NULL;
+}
+
+static int par_fail_list_push(ParFailEntry **items, int *count, int *cap, const FlatCase *c) {
+    ParFailEntry *p;
+
+    if (!c) {
+        return -1;
+    }
+    if (*count >= *cap) {
+        int n = *cap ? *cap * 2 : 8;
+        p = realloc(*items, (size_t)n * sizeof(ParFailEntry));
+        if (!p) {
+            return -1;
+        }
+        *items = p;
+        *cap = n;
+    }
+    snprintf((*items)[*count].suite, sizeof (*items)[*count].suite, "%s", c->suite);
+    (*items)[*count].id = c->id;
+    snprintf((*items)[*count].desc, sizeof (*items)[*count].desc, "%s", c->desc);
+    (*count)++;
+    return 0;
+}
+
+static int cmp_par_fail_entry(const void *a, const void *b) {
+    const ParFailEntry *ca = a;
+    const ParFailEntry *cb = b;
+    int s = strcmp(ca->suite, cb->suite);
+    if (s != 0) {
+        return s;
+    }
+    if (ca->id < cb->id) {
+        return -1;
+    }
+    if (ca->id > cb->id) {
+        return 1;
+    }
+    return 0;
+}
+
+static void par_fail_list_print(ParFailEntry *items, int count) {
+    int i;
+
+    if (count <= 0) {
+        return;
+    }
+    qsort(items, (size_t)count, sizeof items[0], cmp_par_fail_entry);
+    printf("Fails list:\n");
+    for (i = 0; i < count; i++) {
+        printf("%s#%d — %s\n", items[i].suite, items[i].id, items[i].desc);
+    }
+}
+
+static void par_fail_list_free(ParFailEntry *items) {
+    free(items);
+}
+
 static int g_color;
 
 #define ANSI_GREEN (g_color ? "\x1b[32m" : "")
@@ -463,6 +535,9 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
     int failed = 0;
     int skipped = 0;
     int any_child_fail = 0;
+    ParFailEntry *fail_list = NULL;
+    int fail_list_count = 0;
+    int fail_list_cap = 0;
     int i;
 
     g_color = color_enabled;
@@ -657,7 +732,15 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
                     if (strcmp(status, "ok") == 0) {
                         passed++;
                     } else if (strcmp(status, "fail") == 0) {
+                        const FlatCase *fc;
                         failed++;
+                        if (!each) {
+                            fc = parallel_find_case(cases, ncases, suite, id);
+                            if (fc) {
+                                (void)par_fail_list_push(&fail_list, &fail_list_count,
+                                                         &fail_list_cap, fc);
+                            }
+                        }
                     } else if (strcmp(status, "skip") == 0) {
                         skipped++;
                     }
@@ -683,6 +766,10 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
     }
     printf(" Total: %s%d%s\n", ANSI_YELLOW, passed + failed + skipped, ANSI_RESET);
     flat_time_print_tests_footer(flat_time_monotonic_ms() - session_t0);
+    if (!each) {
+        par_fail_list_print(fail_list, fail_list_count);
+    }
+    par_fail_list_free(fail_list);
 
     if (any_child_fail || failed > 0) {
         return 1;

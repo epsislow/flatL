@@ -18,15 +18,14 @@ case "$(uname -s 2>/dev/null || echo unknown)" in
 esac
 cert="$root/test/cases/tls/001_memory_bio_foundation/server-cert.pem"
 key="$root/test/cases/tls/001_memory_bio_foundation/server-key.pem"
-fb_rel="bin/test-fb/flvm/229_wss_public_client_e2e/program.fb"
-fb_src="test/cases/flvm/229_wss_public_client_e2e/program.fl"
-fb="$root/$fb_rel"
-log "bytecode: preparing test artifact"
-if [ "${FLAT_RUN_TESTS_NO_FB_CACHE:-0}" = "1" ]; then
-  mkdir -p "$(dirname "$fb")"
-  "$root/bin/flc" -o "$fb" "$root/$fb_src"
-else
-  make -s "$fb_rel"
+fb_src="$root/test/cases/flvm/229_wss_public_client_e2e/program.fl"
+# Compile into per-run tmp (not bin/test-fb): rebuilding flc wipes the shared
+# test bytecode cache while long exec tests may still be running in parallel.
+fb="$tmp/program.fb"
+log "bytecode: compiling for this run"
+if ! "$root/bin/flc" -o "$fb" "$fb_src"; then
+  diagnostic "flc failed for $fb_src"
+  exit 1
 fi
 log "bytecode: ready"
 cc_rel=$(make -s print-test-wss-native-client-bin)
