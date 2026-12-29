@@ -101,9 +101,10 @@ static void print_help(const char *prog) {
     printf("  -f, --pfill                with -pN: suite-first parallel, then steal unstarted\n");
     printf("                             cases when a worker has no more suites (-p alone = suites\n");
     printf("                             only); not with -e or -o\n");
-    printf("  -yN, --pstyleN             parallel output style for -p (default 0 if omitted):\n");
-    printf("                             0 / -y0 = normal; 1 / -y1 = log each stolen case under\n");
-    printf("                             --pfill (independent of -s); styles 2–9 are rejected\n");
+    printf("  -yN, --pstyleN             parallel output style for -p (default 0; one per run):\n");
+    printf("                             0 = normal; 1 = log each stolen case under --pfill;\n");
+    printf("                             2 = per-worker summary before Passed (cases + steal);\n");
+    printf("                             3–9 rejected; -y1 and -y2 cannot be combined\n");
     printf("  --flatl                    pipeline: [flatl] in case.toml, else compile+run fallback\n");
     printf("  --categ=TAG[,TAG...]       run cases with categ TAG (default run: categ=default)\n");
     printf("  --categ=all                all categories (same as make test-all)\n");

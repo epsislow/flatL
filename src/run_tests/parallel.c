@@ -35,6 +35,13 @@ typedef struct {
 } SuiteMark;
 
 typedef struct {
+    int cases_owned;
+    int cases_steal;
+    char suites[RUN_TESTS_MAX_SUITES][FLAT_CASE_SUITE_LEN];
+    int suite_n;
+} WorkerSlotStats;
+
+typedef struct {
     pid_t pid;
     int slot;
     int assign_wr;
@@ -43,6 +50,7 @@ typedef struct {
     char cur_suite[FLAT_CASE_SUITE_LEN];
     int fill_owned_si;
     int fill_stopping;
+    WorkerSlotStats stats;
 } WorkerProc;
 
 typedef struct {
@@ -683,6 +691,54 @@ static void par_pending_free(ParPendingSlotLines *pl) {
     pl->cap = 0;
 }
 
+static void worker_stats_note_suite(WorkerSlotStats *st, const char *suite) {
+    int i;
+
+    if (!st || !suite || !suite[0]) {
+        return;
+    }
+    for (i = 0; i < st->suite_n; i++) {
+        if (strcmp(st->suites[i], suite) == 0) {
+            return;
+        }
+    }
+    if (st->suite_n >= RUN_TESTS_MAX_SUITES) {
+        return;
+    }
+    snprintf(st->suites[st->suite_n], sizeof st->suites[st->suite_n], "%s", suite);
+    st->suite_n++;
+}
+
+static void worker_stats_note_case(WorkerSlotStats *st, const char *suite, int is_steal) {
+    worker_stats_note_suite(st, suite);
+    if (is_steal) {
+        st->cases_steal++;
+    } else {
+        st->cases_owned++;
+    }
+}
+
+static void par_print_pstyle2_summary(const WorkerProc *workers, int nw, int W, int parallel_pstyle,
+                                      int with_fill) {
+    int i;
+
+    if (parallel_pstyle != 2) {
+        return;
+    }
+    for (i = 0; i < nw; i++) {
+        const WorkerProc *w = &workers[i];
+        const WorkerSlotStats *st = &w->stats;
+
+        if (with_fill) {
+            printf("-%d/%d: %d suites (%d cases + %d steal)\n", w->slot, W, st->suite_n,
+                   st->cases_owned, st->cases_steal);
+        } else {
+            printf("-%d/%d: %d suites (%d cases)\n", w->slot, W, st->suite_n, st->cases_owned);
+        }
+    }
+    fflush(stdout);
+}
+
 static void par_progress_finish_line(ParProgress *p) {
     if (p->chars_on_line > 0) {
         printf(" (%d/%d)\n", p->run, p->total);
@@ -800,6 +856,7 @@ static int fill_dispatch_work(WorkerProc *w, int W, FillSuite *suites, int nsuit
         si = w->fill_owned_si;
         if (fill_suite_claim(suites, si, suite, &id)) {
             snprintf(w->cur_suite, sizeof w->cur_suite, "%s", suite);
+            worker_stats_note_case(&w->stats, suite, 0);
             return assign_run_case(w->assign_wr, suite, id);
         }
         w->fill_owned_si = -1;
@@ -824,6 +881,7 @@ static int fill_dispatch_work(WorkerProc *w, int W, FillSuite *suites, int nsuit
         }
         snprintf(w->cur_suite, sizeof w->cur_suite, "%s", suites[si].suite);
         if (fill_suite_claim(suites, si, suite, &id)) {
+            worker_stats_note_case(&w->stats, suite, 0);
             return assign_run_case(w->assign_wr, suite, id);
         }
         w->fill_owned_si = -1;
@@ -833,7 +891,8 @@ static int fill_dispatch_work(WorkerProc *w, int W, FillSuite *suites, int nsuit
     if (si >= 0 && fill_suite_claim(suites, si, suite, &id)) {
         *stole = 1;
         snprintf(w->cur_suite, sizeof w->cur_suite, "%s", suite);
-        if (parallel_pstyle >= 1) {
+        worker_stats_note_case(&w->stats, suite, 1);
+        if (parallel_pstyle == 1) {
             printf("-%d/%d: %s #%d (steal)\n", w->slot, W, suite, id);
             fflush(stdout);
         }
@@ -878,7 +937,6 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
                            int each, int show_suites, int parallel_pstyle, int progress_width,
                            int use_flatl, int show_time, int no_fb_cache, int no_cc_cache,
                            int color_enabled) {
-    (void)parallel_pstyle;
     char suites[RUN_TESTS_MAX_SUITES][FLAT_CASE_SUITE_LEN];
     int nsuites;
     int W;
@@ -1085,6 +1143,7 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
                 int id;
                 (void)id;
                 if (sscanf(line + 5, "%63[^\t]\t%15[^\t]\t%d", suite, status, &id) >= 2) {
+                    worker_stats_note_case(&w->stats, suite, 0);
                     par_progress_dot(&prog, suite, status, dot_alt);
                     if (strcmp(status, "ok") == 0) {
                         passed++;
@@ -1117,6 +1176,7 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
     par_progress_finish_line(&prog);
     par_pending_flush(&prog.pending_slot);
     par_pending_free(&prog.pending_slot);
+    par_print_pstyle2_summary(workers, nw, W, parallel_pstyle, 0);
     printf("\n");
     printf("Passed: %s%d%s Failed: %s%d%s", ANSI_YELLOW, passed, ANSI_RESET, ANSI_YELLOW, failed,
            ANSI_RESET);
@@ -1376,6 +1436,7 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
     par_progress_finish_line(&prog);
     par_pending_flush(&prog.pending_slot);
     par_pending_free(&prog.pending_slot);
+    par_print_pstyle2_summary(workers, nw, W, parallel_pstyle, 1);
     printf("\n");
     printf("Passed: %s%d%s Failed: %s%d%s", ANSI_YELLOW, passed, ANSI_RESET, ANSI_YELLOW, failed,
            ANSI_RESET);

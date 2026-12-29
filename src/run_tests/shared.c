@@ -321,7 +321,7 @@ static int parse_parallel_pstyle(const char *s, int *out) {
     }
     if (v > RUN_TESTS_PARALLEL_PSTYLE_MAX) {
         fprintf(stderr,
-                "run_tests: parallel output style %ld is not supported (use 0 or %d)\n", v,
+                "run_tests: parallel output style %ld is not supported (use 0–%d)\n", v,
                 RUN_TESTS_PARALLEL_PSTYLE_MAX);
         return -1;
     }
@@ -368,6 +368,7 @@ int run_tests_parse_args(int argc, char **argv, RunTestsFilterList *fl, RunTests
                          int *worker_wtotal, int *worker_assign_fd, int *worker_evt_fd) {
     int i;
     int exclude_mode = 0;
+    int pstyle_seen = 0;
 
     *parallel_jobs = 0;
     *parallel_fill = 0;
@@ -432,9 +433,14 @@ int run_tests_parse_args(int argc, char **argv, RunTestsFilterList *fl, RunTests
         } else if (arg[0] == '-' && arg[1] == 'y' && arg[2] != '\0' &&
                    isdigit((unsigned char)arg[2])) {
             exclude_mode = 0;
+            if (pstyle_seen) {
+                fprintf(stderr, "run_tests: only one -yN or --pstyleN allowed per command\n");
+                return -1;
+            }
             if (parse_parallel_pstyle(arg + 2, parallel_pstyle) != 0) {
                 return -1;
             }
+            pstyle_seen = 1;
         } else if (strncmp(arg, "--pstyle", 8) == 0) {
             const char *rest = arg + 8;
 
@@ -446,9 +452,14 @@ int run_tests_parse_args(int argc, char **argv, RunTestsFilterList *fl, RunTests
                 fprintf(stderr, "run_tests: %s requires a digit 0–9 (e.g. --pstyle1)\n", arg);
                 return -1;
             }
+            if (pstyle_seen) {
+                fprintf(stderr, "run_tests: only one -yN or --pstyleN allowed per command\n");
+                return -1;
+            }
             if (parse_parallel_pstyle(rest, parallel_pstyle) != 0) {
                 return -1;
             }
+            pstyle_seen = 1;
         } else if (strcmp(arg, "-t") == 0 || strcmp(arg, "--time") == 0) {
             exclude_mode = 0;
             *show_time = 1;

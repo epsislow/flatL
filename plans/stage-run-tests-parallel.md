@@ -186,10 +186,11 @@ Stil **opțional** de output pentru **orice** **`-pN`** (paralel **suite-only** 
 |--------|--------|--------|----------------|
 | *(absent)*, **`-y0`**, **`--pstyle0`** | **0** | implementat | Output paralel normal (fără extra-uri pstyle). |
 | **`-y1`**, **`--pstyle1`** | **1** | implementat | Cu **`--pfill`**: linie live **`-%d/W: suite #id (steal)`** la fiecare claim furat. **Fără fill**: no-op. **Independent** de **`-s`**. |
-| **`-y2`**, **`--pstyle2`** | **2** | plan | Rezumat per worker **înainte** de **`Passed:`** (vezi mai jos). **Fără** steal live (nu înlocuiește nivelul 1). |
-| **`-y3`…`9`**, **`--pstyle3`…`9`** | 3–9 | — | **Eroare** până la documentare + implementare. |
+| **`-y2`**, **`--pstyle2`** | **2** | implementat | Rezumat per worker **înainte** de **`Passed:`** (vezi **`pstyle2`**). **Fără** steal live. |
+| **`-y3`**, **`--pstyle3`** | **3** | plan | Snapshot periodic (vezi **`pstyle3`**) + **același footer** ca **`pstyle2`**. **Fără** steal live **`pstyle1`**. |
+| **`-y4`…`9`**, **`--pstyle4`…`9`** | 4–9 | — | **Eroare** până la documentare + implementare. |
 | **`-y`** fără cifră | — | implementat | **Eroare**. |
-| **A doua** **`-yN`** sau **`--pstyleM`** în aceeași comandă | — | plan | **Eroare** (ex. **`-y1 -y2`** interzis; nu „ultimul câștigă”). |
+| **A doua** **`-yN`** sau **`--pstyleM`** în aceeași comandă | — | implementat | **Eroare** (ex. **`-y1 -y2`**, **`-y2 -y3`** interzise; nu „ultimul câștigă”). |
 
 Constantă implementare: **`RUN_TESTS_PARALLEL_PSTYLE_MAX`** în `run_tests_shared.h` (ridicată când apare un nivel nou). Parse în `shared.c`; efect în `parallel.c` (suite + fill).
 
@@ -232,7 +233,7 @@ Total tests time: 1191 ms
 |------|-----------|
 | **`suites`** | Număr de **suite distincte** în care workerul a **executat** cel puțin un caz (owned sau furat). Ex.: a terminat owned pe **A** și a furat din **B** → **2 suites**. |
 | **`cases`** | Cazuri rulate ca **owned** — claim pe suită deținută de worker (include serial pe suite în mod **`-p`** fără fill; în fill, claim-uri cât workerul e owner pe acea suită). **Nu** include furatul. |
-| **`steal`** | Cazuri rulate după **`claim_steal`** / dispatch furat (**doar cu `--pfill`**). Apare ca **`+ S steal`** pe linie. |
+| **`steal`** | Cazuri rulate după **`claim_steal`** / dispatch furat (**doar cu `--pfill`**). Pe linie: **`+ S steal`** (și **`+ 0 steal`** când **`S = 0`**). |
 
 **`S` nu este legat de `M`:** `+ steal` poate fi **mai mare** decât `cases` (sau chiar mult mai mare). Exemplu **`-p2`**, suite **A** = 30 cazuri, **B** = 100:
 
@@ -244,11 +245,51 @@ Total tests time: 1191 ms
 
 Verificare: **Σ (cases + steal)** pe toți workerii = **`Total`** din summary (433 = 20+3 + 30+10 + 40+12 în exemplul schematic).
 
-##### Contorizare (implementare viitoare)
+##### Contorizare (implementat pentru `pstyle2`; refolosit la `pstyle3`)
 
-- Părintele incrementează la fiecare **`run suite id`** trimis copilului: **`cases_owned++`** sau **`cases_steal++`** după tip dispatch; **`suite` set** per worker pentru cardinality **`suites`**.
-- Mod **suite-only** `-p`: tot **`cases_owned++`** per caz; **`steal`** absent pe linie.
-- **`pstyle2`** fără **`pstyle1`**: niciun **`(steal)`** în timpul rulării.
+- Părintele incrementează la fiecare **`run suite id`** (fill dispatch) sau la fiecare **`done`** (suite-only): **`cases_owned++`** / **`cases_steal++`**; **`suite` set** per worker.
+- **`pstyle1`** și **`pstyle2`** / **`pstyle3`** nu se combină pe aceeași comandă.
+
+#### `pstyle3` — snapshot periodic + footer `pstyle2` (plan)
+
+**Scop:** aceleași contoare ca **`pstyle2`**, afișate în timpul rulării la interval fix, plus footer static final identic cu **`pstyle2`**.
+
+| Decizie | Regulă |
+|---------|--------|
+| Interval | **20 s** fix (monotonic în părinte; ex. **`poll`** cu timeout sau timp la fiecare eveniment). |
+| Run **< 20 s** | **Fără** linii periodice; **doar** footer **`pstyle2`** înainte de **`Passed:`**. |
+| UX bandă | La fiecare snapshot: **`par_progress_finish_line`** (bandă întreruptă), apoi liniile per slot — **independent** de **`-s`**. |
+| Ultimul interval vs shutdown | Ultimul tick poate arăta încă **`working`** pe toți; imediat după **`(total/total)`** urmează footer **`pstyle2`** — acceptat. |
+
+**Format snapshot (în timpul rulării)** — ordine slot **`1 … W`**, contoare = stare curentă (nu finale):
+
+**Cu `--pfill`:**
+
+```text
+-1/2: 2 suites (20 cases + 0 steal) working
+-2/2: 2 suites (37 cases + 2 steal) working
+```
+
+**Fără `--pfill`:**
+
+```text
+-1/2: 2 suites (20 cases) working
+-2/2: 2 suites (37 cases) end
+```
+
+- Sufix **`working`**: slot încă activ (încă primește / rulează muncă).
+- Sufix **`end`**: slot terminat (copil oprit / pipe închis / shutdown trimis) — relevant mai ales **fără fill**, unde workerii pot ieși înainte de **`Total`** global.
+- La **fill**, în practică toți rămân **`working`** până la închiderea globală (protocol **`wait`**). Orice linie **cu fill** (snapshot **`pstyle3`** sau footer **`pstyle2`**) include **mereu** **`+ S steal`**, inclusiv **`+ 0 steal`** când workerul n-a furat încă.
+
+**La final:** același bloc ca **`pstyle2`** (fără `working`/`end`), apoi **`Passed:`** / **`Total tests time:`**.
+
+**Nu include:** linii live **`(steal)`** din **`pstyle1`** — alege **`-y1`** sau **`-y3`**, nu ambele.
+
+##### Implementare (schita)
+
+- Timer în bucla **`poll`** din **`run_tests_parallel_run`** / **`run_tests_parallel_fill_run`**.
+- Funcție comună de print per slot (snapshot vs footer: parametru `show_state` / `final`).
+- Stare **`end`**: `!workers[i].active` sau flag shutdown echivalent **`fill_stopping`** după assign gol.
 
 #### Relație între niveluri
 
@@ -256,9 +297,10 @@ Verificare: **Σ (cases + steal)** pe toți workerii = **`Total`** din summary (
 |-------|----------------|------------|
 | **0** | bandă (+ `-s` opțional) | — |
 | **1** | + linii **`(steal)`** (doar fill) | — |
-| **2** | ca **0** (fără steal live) | + rezumat per worker |
+| **2** | ca **0** (fără steal live) | + rezumat per worker (static) |
+| **3** | + snapshot la **20 s** (`working` / `end`) | + **același** rezumat ca **2** |
 
-Combinarea **`-y1`** și **`-y2`** pe aceeași comandă = **eroare**, nu „1+2”. Dacă vreodată e nevoie de ambele, se introduce explicit un nivel superior (ex. **`pstyle3`**) în plan.
+**`-y1`**, **`-y2`**, **`-y3`** — **un singur** nivel per comandă; **eroare** la combinații.
 
 ## Protocol copil → părinte (schita)
 

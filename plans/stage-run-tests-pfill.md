@@ -116,7 +116,7 @@ Plafon **N**: 2–16. **`--pfill`:** minim **2 cazuri** în selecție. **Fără 
 
 ### Parallel output style (`pstyle` / `-y`)
 
-Specificația completă (niveluri **0–2**, CLI, **`pstyle2`** footer per worker, contoare **cases** vs **steal**, invarianți) este în [`stage-run-tests-parallel.md`](./stage-run-tests-parallel.md) — secțiunea **Parallel output style**.
+Specificația completă (niveluri **0–3** planificate, CLI, contoare, snapshot **20 s**) este în [`stage-run-tests-parallel.md`](./stage-run-tests-parallel.md) — secțiunea **Parallel output style**.
 
 **Fill-relevant (rezumat):**
 
@@ -124,9 +124,10 @@ Specificația completă (niveluri **0–2**, CLI, **`pstyle2`** footer per worke
 |--------|-------------------|
 | **0** | Fără **`(steal)`** live; fără footer pstyle2. |
 | **1** | Implementat: **`(steal)`** live la fiecare furat (`fill_dispatch_work`). |
-| **2** | Plan: footer **`+ S steal`**; **`cases`** = owned, **`S`** independent de **`M`**. |
+| **2** | Implementat: footer **`+ S steal`**; **`cases`** = owned, **`S`** independent de **`M`**. |
+| **3** | Plan: snapshot la **20 s** `… working` (+ **`+ S steal`**); run **< 20 s** → doar footer ca **2**; apoi footer static ca **2**. |
 
-**`-s`** nu controlează steal; **`-y1`** și **`-y2`** nu se combină pe aceeași comandă (eroare).
+**`-s`** nu controlează pstyle; **`-y1` / `-y2` / `-y3`** — un singur nivel per comandă (eroare dacă se combină).
 
 ### Flaguri problematice
 
@@ -181,7 +182,7 @@ Specificația completă (niveluri **0–2**, CLI, **`pstyle2`** footer per worke
 
 - Integrare cu `parallel.c` (sau modul nou partajat): `ParProgress`, fail list, lock `case.c`.
 - **`pstyle1`**: steal live (done).
-- **`pstyle2`**: contoare per worker în dispecer; `par_worker_summary_print()` înainte de `Passed:` (suite + fill).
+- **`pstyle2`**: contoare per worker în dispecer; `par_print_pstyle2_summary()` înainte de `Passed:` (suite + fill) — done.
 
 ### WP5 — Docs
 
