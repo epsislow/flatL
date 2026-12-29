@@ -862,15 +862,23 @@ static int read_record_into_buf(FILE *fp, FlatCsvSession *s, char *buf, size_t b
             if (c == (unsigned char)s->fmt.quote) {
                 int n = sess_getc(s, fp);
                 if (n == (unsigned char)s->fmt.quote) {
-                    if (o >= buf_sz) {
+                    /* Preserve CSV syntax for flat_csv_parse_record().  The
+                     * parser, not this record reader, owns unquoting and
+                     * escaped-quote decoding. */
+                    if (buf_sz - o < 2) {
                         return -1;
                     }
-                    buf[o++] = (char)s->fmt.quote;
+                    buf[o++] = (char)c;
+                    buf[o++] = (char)n;
                     continue;
                 }
                 if (n != EOF) {
                     sess_ungetc(s, fp, n);
                 }
+                if (o >= buf_sz) {
+                    return -1;
+                }
+                buf[o++] = (char)c;
                 in_quotes = 0;
                 continue;
             }
@@ -881,6 +889,10 @@ static int read_record_into_buf(FILE *fp, FlatCsvSession *s, char *buf, size_t b
             continue;
         }
         if (c == (unsigned char)s->fmt.quote) {
+            if (o >= buf_sz) {
+                return -1;
+            }
+            buf[o++] = (char)c;
             in_quotes = 1;
             continue;
         }

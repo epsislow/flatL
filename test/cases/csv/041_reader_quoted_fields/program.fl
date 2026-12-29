@@ -1,0 +1,40 @@
+use native csv
+use native list
+
+#main
+  fp = file.createCtx('quoted.csv')
+  file.writeln(fp, 'plain,"a,b","say ""hi"""')
+  file.write(fp, '"line1\nline2",tail,end\n')
+  file.close(fp)
+
+  fp = file.readCtx('quoted.csv')
+  rid = csv.reader(fp)
+  io.out(csv.rows(rid))
+  io.out('|')
+
+  first = csv.next(rid)
+  list.get(first, 0) -> a
+  list.get(first, 1) -> b
+  list.get(first, 2) -> c
+  io.out(a)
+  io.out('|')
+  io.out(b)
+  io.out('|')
+  io.out(c)
+  io.out('|')
+
+  second = csv.next(rid)
+  list.get(second, 0) -> d
+  list.get(second, 1) -> e
+  list.get(second, 2) -> f
+  str.len(d) -> dlen
+  io.out(dlen)
+  io.out('|')
+  io.out(e)
+  io.out('|')
+  io.out(f)
+  io.outln('')
+
+  csv.close(rid)
+  file.close(fp)
+  OK

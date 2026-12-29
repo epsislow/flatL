@@ -92,13 +92,13 @@ static int score_delimiter_lines(const char **lines, const int *line_lens, int l
 }
 
 int flat_csv_detect_delimiter(const char *sample, size_t sample_len, char quote, char *out_delim) {
-    const char *delims[] = {",", ";", "\t"};
     char delim_chars[] = {',', ';', '\t'};
     const char *lines[32];
     int line_lens[32];
     int line_count = 0;
     size_t i;
     size_t start = 0;
+    int in_quotes = 0;
     int best_score = -1;
     int best_cols = 0;
     char best = ',';
@@ -106,17 +106,32 @@ int flat_csv_detect_delimiter(const char *sample, size_t sample_len, char quote,
     if (!sample || !out_delim) {
         return -1;
     }
+    /* Split the sample into logical CSV records, not physical lines.  A
+     * newline inside a quoted field is data and must not skew delimiter
+     * detection by turning one record into multiple samples. */
     for (i = 0; i < sample_len && line_count < 32; i++) {
-        if (sample[i] == '\r' && i + 1 < sample_len && sample[i + 1] == '\n') {
+        char c = sample[i];
+        if (in_quotes) {
+            if (c == quote) {
+                if (i + 1 < sample_len && sample[i + 1] == quote) {
+                    i++;
+                } else {
+                    in_quotes = 0;
+                }
+            }
+            continue;
+        }
+        if (c == quote) {
+            in_quotes = 1;
+            continue;
+        }
+        if (c == '\r' || c == '\n') {
             lines[line_count] = sample + start;
             line_lens[line_count] = (int)(i - start);
             line_count++;
-            i++;
-            start = i + 1;
-        } else if (sample[i] == '\n' || sample[i] == '\r') {
-            lines[line_count] = sample + start;
-            line_lens[line_count] = (int)(i - start);
-            line_count++;
+            if (c == '\r' && i + 1 < sample_len && sample[i + 1] == '\n') {
+                i++;
+            }
             start = i + 1;
         }
     }
@@ -153,7 +168,6 @@ int flat_csv_detect_delimiter(const char *sample, size_t sample_len, char quote,
             best_cols = cols;
             best = delim_chars[i];
         }
-        (void)delims[i];
     }
     *out_delim = best;
     return 0;
