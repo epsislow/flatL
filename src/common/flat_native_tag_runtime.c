@@ -323,7 +323,7 @@ static int eval_tag_string(FlatNativeCtx *ctx, const char *tag_expr, char *spec,
                 i++;
             }
             if (i > 0 && p[i] == '\0') {
-                size_t vi;
+                int vi;
                 for (vi = 0; vi < ctx->var_count; vi++) {
                     if (ctx->var_names && ctx->var_names[vi] &&
                         strcmp(ctx->var_names[vi], spec) == 0) {
