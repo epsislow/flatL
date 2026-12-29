@@ -750,12 +750,35 @@ tools: $(BINDIR)/flvm$(EXEEXT) $(BINDIR)/flc$(EXEEXT) $(BINDIR)/flatl$(EXEEXT) $
 
 flvm: $(BINDIR)/flvm$(EXEEXT)
 
-# Fast native VM build for compiler/VM work: omit every independently optional
-# module and transport. Core VM infrastructure (including flat_env.c) remains.
+# Fast native VM build for compiler/VM work: apply minimal defaults to optional
+# modules and transports. Explicit command-line feature arguments to
+# `make flvm-minimal` are forwarded unchanged and override those defaults.
+# Core VM infrastructure (including flat_env.c) remains.
+minimal_feature_arg = $(if $(filter command line,$(origin $(1))),$(1)=$($(1)),$(1)=$(2))
 flvm-minimal:
-	$(MAKE) flvm http=0 dom=0 dom_compile=0 env=0 path=0 fs=0 enc=0 \
-		re=0 re_compile=0 hash=0 jwt=0 bytes=0 dbsl=0 dbsl_compile=0 \
-		dbmar=0 dbmar_compile=0 dblm=0 tls=0 UIWEB=0
+	$(MAKE) flvm \
+		$(call minimal_feature_arg,ffi,0) \
+		$(call minimal_feature_arg,http,0) \
+		$(call minimal_feature_arg,dom,0) \
+		$(call minimal_feature_arg,dom_compile,0) \
+		$(call minimal_feature_arg,env,0) \
+		$(call minimal_feature_arg,path,0) \
+		$(call minimal_feature_arg,fs,0) \
+		$(call minimal_feature_arg,enc,0) \
+		$(call minimal_feature_arg,re,0) \
+		$(call minimal_feature_arg,re_compile,0) \
+		$(call minimal_feature_arg,hash,0) \
+		$(call minimal_feature_arg,jwt,0) \
+		$(call minimal_feature_arg,uibash,$(uibash)) \
+		$(call minimal_feature_arg,bytes,0) \
+		$(call minimal_feature_arg,dbsl,0) \
+		$(call minimal_feature_arg,dbsl_compile,0) \
+		$(call minimal_feature_arg,dbmar,0) \
+		$(call minimal_feature_arg,dbmar_compile,0) \
+		$(call minimal_feature_arg,dblm,0) \
+		$(call minimal_feature_arg,dblm_trace,0) \
+		$(call minimal_feature_arg,tls,0) \
+		$(call minimal_feature_arg,UIWEB,0)
 
 flc: $(BINDIR)/flc$(EXEEXT)
 

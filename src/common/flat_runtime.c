@@ -101,6 +101,9 @@ static int runtime_uibash_debug_enabled(void) {
     } \
 } while (0)
 #else
+static int runtime_uibash_debug_enabled(void) {
+    return 0;
+}
 #define RUNTIME_UIBASH_DBG(...) ((void)0)
 #endif
 
