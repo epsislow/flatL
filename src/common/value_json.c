@@ -447,30 +447,33 @@ static int parse_json_integer_token(const char *token, FlatValue *out) {
 }
 
 static int parse_json_number_at(JsonCtx *ctx, FlatValue *out) {
-    char tmp[128];
+    char *token;
     size_t i = 0;
     const char *p = ctx->p;
     double n;
     int has_fraction_or_exponent = 0;
+    int rc = -1;
 
     while (p[i] && (isdigit((unsigned char)p[i]) || p[i] == '-' || p[i] == '+' || p[i] == '.' ||
                           p[i] == 'e' || p[i] == 'E')) {
-        if (i + 1 >= sizeof tmp) return -1;
-        tmp[i] = p[i];
+        if (i == SIZE_MAX - 1) return -1;
         if (p[i] == '.' || p[i] == 'e' || p[i] == 'E') has_fraction_or_exponent = 1;
         ++i;
     }
     if (i == 0) return -1;
-    tmp[i] = '\0';
+    token = malloc(i + 1);
+    if (!token) return -1;
+    memcpy(token, p, i);
+    token[i] = '\0';
 
     if (!has_fraction_or_exponent) {
-        if (parse_json_integer_token(tmp, out) != 0) return -1;
-    } else {
-        if (flat_parse_number_token(tmp, &n) != 0 || flat_value_set_number(out, n) != 0)
-            return -1;
+        rc = parse_json_integer_token(token, out);
+    } else if (flat_parse_number_token(token, &n) == 0) {
+        rc = flat_value_set_number(out, n);
     }
-    ctx->p = p + i;
-    return 0;
+    if (rc == 0) ctx->p = p + i;
+    free(token);
+    return rc;
 }
 
 static int parse_value_at(JsonCtx *ctx, FlatValue *out, int depth);
@@ -496,9 +499,13 @@ static int parse_json_array_at(JsonCtx *ctx, FlatValue *out, int depth) {
     for (;;) {
         FlatValue el;
         if (count >= cap) {
-            int ncap = cap ? cap * 2 : 4;
-            FlatValue *g = items ? realloc(items, (size_t)ncap * sizeof(FlatValue))
-                                 : malloc((size_t)ncap * sizeof(FlatValue));
+            int ncap;
+            FlatValue *g;
+            if (count == INT_MAX) goto done;
+            ncap = cap ? (cap > INT_MAX / 2 ? INT_MAX : cap * 2) : 4;
+            if (ncap <= cap || (size_t)ncap > SIZE_MAX / sizeof(*items)) goto done;
+            g = items ? realloc(items, (size_t)ncap * sizeof(*items))
+                      : malloc((size_t)ncap * sizeof(*items));
             if (!g) goto done;
             items = g;
             cap = ncap;
@@ -565,10 +572,12 @@ static int parse_json_object_at(JsonCtx *ctx, FlatValue *out, int depth) {
         ctx->p++;
         ctx->p = skip_ws(ctx->p);
         if (count == cap) {
-            int ncap = cap ? cap * 2 : 8;
+            int ncap;
             char (*new_keys)[FLAT_OBJ_KEY_MAX + 1];
             FlatValue *new_vals;
-            if (ncap < cap || (size_t)ncap > SIZE_MAX / sizeof *keys ||
+            if (count == INT_MAX) goto done;
+            ncap = cap ? (cap > INT_MAX / 2 ? INT_MAX : cap * 2) : 8;
+            if (ncap <= cap || (size_t)ncap > SIZE_MAX / sizeof *keys ||
                 (size_t)ncap > SIZE_MAX / sizeof *vals) goto done;
             new_keys = realloc(keys, (size_t)ncap * sizeof *keys);
             if (!new_keys) goto done;

@@ -1,0 +1,10 @@
+use native list
+
+@list:maxElements -1
+
+#main
+  str.repeat('1,', 1100) -> prefix
+  str.concat('[', prefix, '1]') -> json_text
+  values = json.parse(json_text)
+  io.outln(list.len(values))
+  OK

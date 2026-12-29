@@ -1,0 +1,6 @@
+#main
+  str.repeat('0', 140) -> zeros
+  str.concat('1.', zeros, 'e0') -> token
+  value = json.parse(token)
+  io.outln(json.stringify(value))
+  OK

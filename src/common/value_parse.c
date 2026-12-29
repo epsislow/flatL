@@ -74,24 +74,27 @@ int flat_parse_bool_cancel_token(const char *token) {
 int flat_parse_number_token(const char *token, double *out_num) {
     char *end = NULL;
     double v;
-    char buf[128];
+    size_t len;
+    char *buf;
     char *t;
+    int rc = -1;
 
     if (!token || !out_num) {
         return -1;
     }
-    snprintf(buf, sizeof buf, "%s", token);
+    len = strlen(token);
+    if (len == SIZE_MAX) return -1;
+    buf = malloc(len + 1);
+    if (!buf) return -1;
+    memcpy(buf, token, len + 1);
     t = trim_inplace(buf);
-    if (*t == '\0') {
-        return -1;
-    }
+    if (*t == '\0') goto done;
     v = flat_strtod(t, &end);
-    if (end == t || (end && *end != '\0')) {
-        return -1;
-    }
-    if (v != v || v > 1e308 || v < -1e308) {
-        return -1;
-    }
+    if (end == t || (end && *end != '\0')) goto done;
+    if (v != v || v > 1e308 || v < -1e308) goto done;
     *out_num = v;
-    return 0;
+    rc = 0;
+done:
+    free(buf);
+    return rc;
 }
