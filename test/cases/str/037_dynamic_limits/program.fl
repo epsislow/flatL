@@ -1,0 +1,19 @@
+#main
+  str.concat('x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x') -> joined
+  str.len(joined) -> n
+  n == 40
+  io.outln('concat-40-ok')
+
+  str.from_num(1e300, 0) -> huge
+  str.len(huge) -> huge_len
+  huge_len > 100
+  io.outln('from-num-large-ok')
+
+  z100 = 'ZZZ_PLACEHOLDER'
+  z100 = '0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000'
+  long_number = str.concat('1.', z100, z100, z100, z100, z100, z100)
+  str.to_num(long_number) -> parsed_long
+  parsed_long == 1
+  io.outln('to-num-over-512-ok')
+
+  io.outln('str-dynamic-limits-ok')

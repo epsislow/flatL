@@ -310,6 +310,7 @@ static int eval_tag_string(FlatNativeCtx *ctx, const char *tag_expr, char *spec,
         }
         if (*p != '"' && *p != '\'') {
             size_t i = 0;
+            int is_variable = 0;
             while (p[i] && (isalnum((unsigned char)p[i]) || p[i] == '_')) {
                 if (i + 1 >= spec_sz) {
                     return -1;
@@ -322,7 +323,17 @@ static int eval_tag_string(FlatNativeCtx *ctx, const char *tag_expr, char *spec,
                 i++;
             }
             if (i > 0 && p[i] == '\0') {
-                return 0;
+                size_t vi;
+                for (vi = 0; vi < ctx->var_count; vi++) {
+                    if (ctx->var_names && ctx->var_names[vi] &&
+                        strcmp(ctx->var_names[vi], spec) == 0) {
+                        is_variable = 1;
+                        break;
+                    }
+                }
+                if (!is_variable) {
+                    return 0;
+                }
             }
         }
     }

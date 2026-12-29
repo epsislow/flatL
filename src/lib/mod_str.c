@@ -8,6 +8,9 @@
 #include "flat_runtime_limits.h"
 
 #include <ctype.h>
+#include <float.h>
+#include <limits.h>
+#include <stdint.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -215,21 +218,28 @@ static int io_ok(FlatNativeCtx *ctx) {
     return 0;
 }
 
-static int string_from_inner(FlatNativeCtx *ctx, char *token, size_t token_size) {
+static int string_from_inner(FlatNativeCtx *ctx, char **token) {
     FlatValue src;
-    char inner_buf[4096];
+    char inner_buf[(ctx->inner ? strlen(ctx->inner) : 0) + 1];
     const uint8_t *bp;
     size_t len;
 
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    if (!ctx->inner || !token) {
+        return -1;
+    }
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
     if (parse_str_arg(ctx, inner_buf, &src) != 0) {
         return -1;
     }
-    if (str_bytes(&src, ctx->pool, &bp, &len) != 0 || len >= token_size) {
+    if (str_bytes(&src, ctx->pool, &bp, &len) != 0 || len == SIZE_MAX) {
         return -1;
     }
-    memcpy(token, bp, len);
-    token[len] = '\0';
+    *token = (char *)malloc(len + 1);
+    if (!*token) {
+        return -1;
+    }
+    memcpy(*token, bp, len);
+    (*token)[len] = '\0';
     return 0;
 }
 
@@ -247,7 +257,7 @@ static size_t find_substr(const uint8_t *hay, size_t hlen, const uint8_t *needle
 }
 
 int flat_native_str_to_num(FlatNativeCtx *ctx) {
-    char token[512];
+    char *token = NULL;
     FlatSlotType expect;
     int has_expect = 0;
 
@@ -259,7 +269,7 @@ int flat_native_str_to_num(FlatNativeCtx *ctx) {
         return str_fail(ctx, "type.io.expect");
     }
     if (has_expect) {
-        if (string_from_inner(ctx, token, sizeof token) != 0) {
+        if (string_from_inner(ctx, &token) != 0) {
             return str_fail(ctx, "str.to_num.type");
         }
         {
@@ -270,50 +280,58 @@ int flat_native_str_to_num(FlatNativeCtx *ctx) {
                     snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%s",
                              panic[0] ? panic : "type.io.expect");
                 }
+                free(token);
                 return io_err(ctx);
             }
         }
+        free(token);
         return 0;
     }
-    if (string_from_inner(ctx, token, sizeof token) != 0) {
+    if (string_from_inner(ctx, &token) != 0) {
+        free(token);
         return str_fail(ctx, "str.to_num.type");
     }
     {
         double n;
         if (flat_parse_number_token(flat_native_trim(token), &n) != 0) {
+            free(token);
             return str_fail(ctx, "str.to_num");
         }
+        free(token);
         return flat_value_set_number(ctx->out, n);
     }
 }
 
 int flat_native_str_to_bool(FlatNativeCtx *ctx) {
-    char token[512];
+    char *token = NULL;
     int b;
 
     if (!ctx->out || !ctx->io_status) {
         return str_fail(ctx, "str.to_bool");
     }
     io_ok(ctx);
-    if (string_from_inner(ctx, token, sizeof token) != 0) {
+    if (string_from_inner(ctx, &token) != 0) {
+        free(token);
         return str_fail(ctx, "str.to_bool.type");
     }
     if (flat_parse_bool_token(flat_native_trim(token), &b) != 0) {
+        free(token);
         return str_fail(ctx, "str.to_bool");
     }
+    free(token);
     return flat_value_set_bool(ctx->out, b);
 }
 
 int flat_native_str_len(FlatNativeCtx *ctx) {
     FlatValue s;
-    char inner_buf[4096];
+    char inner_buf[(ctx->inner ? strlen(ctx->inner) : 0) + 1];
     size_t len;
 
     if (!ctx->out || !ctx->io_status) {
         return str_fail(ctx, "str.len");
     }
     io_ok(ctx);
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner ? ctx->inner : "");
+    memcpy(inner_buf, ctx->inner ? ctx->inner : "", strlen(ctx->inner ? ctx->inner : "") + 1);
     if (parse_str_arg(ctx, inner_buf, &s) != 0) {
         return str_fail(ctx, "str.len.type");
     }
@@ -327,7 +345,7 @@ int flat_native_str_len(FlatNativeCtx *ctx) {
 }
 
 int flat_native_str_repeat(FlatNativeCtx *ctx) {
-    char inner_buf[512];
+    char inner_buf[(ctx->inner ? strlen(ctx->inner) : 0) + 1];
     char *s_expr;
     char *n_expr;
     FlatValue s;
@@ -340,7 +358,7 @@ int flat_native_str_repeat(FlatNativeCtx *ctx) {
     if (!ctx->out || !ctx->io_status || !ctx->inner) {
         return str_fail(ctx, "str.repeat");
     }
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
     if (split_two_args(inner_buf, &s_expr, &n_expr) != 0) {
         return str_fail(ctx, "str.repeat.args");
     }
@@ -356,6 +374,9 @@ int flat_native_str_repeat(FlatNativeCtx *ctx) {
     }
     if (n == 0) {
         return emit_bytes(ctx, "", 0);
+    }
+    if (slen > 0 && (size_t)n > SIZE_MAX / slen) {
+        return str_fail(ctx, "str.repeat.size");
     }
     total = slen * (size_t)n;
     if (slen > 0 && total / slen != (size_t)n) {
@@ -385,9 +406,11 @@ int flat_native_str_repeat(FlatNativeCtx *ctx) {
 }
 
 int flat_native_str_concat(FlatNativeCtx *ctx) {
-    char inner_buf[4096];
-    char *parts[32];
+    char inner_buf[(ctx->inner ? strlen(ctx->inner) : 0) + 1];
+    char **parts;
     int count;
+    size_t max_parts = 1;
+    const char *scan;
     int i;
     size_t total = 0;
     size_t off;
@@ -398,42 +421,69 @@ int flat_native_str_concat(FlatNativeCtx *ctx) {
     if (!ctx->out || !ctx->io_status || !ctx->inner) {
         return str_fail(ctx, "str.concat");
     }
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
-    if (split_variadic_args(inner_buf, parts, 32, &count) != 0 || count < 1) {
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
+    for (scan = ctx->inner; *scan; scan++) {
+        if (*scan == ',') {
+            if (max_parts == SIZE_MAX) {
+                return str_fail(ctx, "str.concat.args");
+            }
+            max_parts++;
+        }
+    }
+    if (max_parts > SIZE_MAX / sizeof(*parts) || max_parts > (size_t)INT_MAX) {
+        return str_fail(ctx, "str.concat.args");
+    }
+    parts = (char **)malloc(max_parts * sizeof(*parts));
+    if (!parts) {
+        return str_fail(ctx, "str.concat.memory");
+    }
+    if (split_variadic_args(inner_buf, parts, (int)max_parts, &count) != 0 || count < 1) {
+        free(parts);
         return str_fail(ctx, "str.concat.args");
     }
     io_ok(ctx);
     for (i = 0; i < count; i++) {
         FlatValue v;
         if (parse_str_arg(ctx, parts[i], &v) != 0) {
+            free(parts);
             return str_fail(ctx, "str.concat.type");
         }
         if (str_bytes(&v, ctx->pool, &bp, &plen) != 0) {
+            free(parts);
             return str_fail(ctx, "str.concat.type");
+        }
+        if (plen > (size_t)FLAT_POOL_MAX_CHUNK - total) {
+            free(parts);
+            return str_fail(ctx, "str.concat.size");
         }
         total += plen;
         if (total > FLAT_POOL_MAX_CHUNK) {
+            free(parts);
             return str_fail(ctx, "str.concat.size");
         }
     }
     buf = malloc(total ? total : 1);
     if (!buf) {
+        free(parts);
         return str_fail(ctx, "str.concat.memory");
     }
     off = 0;
     for (i = 0; i < count; i++) {
         FlatValue v;
         if (parse_str_arg(ctx, parts[i], &v) != 0) {
+            free(parts);
             free(buf);
             return str_fail(ctx, "str.concat.type");
         }
         if (str_bytes(&v, ctx->pool, &bp, &plen) != 0) {
+            free(parts);
             free(buf);
             return str_fail(ctx, "str.concat.type");
         }
         memcpy(buf + off, bp, plen);
         off += plen;
     }
+    free(parts);
     if (emit_bytes(ctx, buf, total) != 0) {
         free(buf);
         return -1;
@@ -443,7 +493,7 @@ int flat_native_str_concat(FlatNativeCtx *ctx) {
 }
 
 int flat_native_str_slice(FlatNativeCtx *ctx) {
-    char inner_buf[512];
+    char inner_buf[(ctx->inner ? strlen(ctx->inner) : 0) + 1];
     char *s_expr;
     char *start_expr;
     char *end_expr;
@@ -456,7 +506,7 @@ int flat_native_str_slice(FlatNativeCtx *ctx) {
     if (!ctx->out || !ctx->io_status || !ctx->inner) {
         return str_fail(ctx, "str.slice");
     }
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
     if (split_three_args(inner_buf, &s_expr, &start_expr, &end_expr) != 0) {
         return str_fail(ctx, "str.slice.args");
     }
@@ -477,7 +527,7 @@ int flat_native_str_slice(FlatNativeCtx *ctx) {
 }
 
 int flat_native_str_index_of(FlatNativeCtx *ctx) {
-    char inner_buf[512];
+    char inner_buf[(ctx->inner ? strlen(ctx->inner) : 0) + 1];
     char *hay_e;
     char *needle_e;
     FlatValue hay;
@@ -491,7 +541,7 @@ int flat_native_str_index_of(FlatNativeCtx *ctx) {
     if (!ctx->out || !ctx->io_status || !ctx->inner) {
         return str_fail(ctx, "str.index_of");
     }
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
     if (split_two_args(inner_buf, &hay_e, &needle_e) != 0) {
         return str_fail(ctx, "str.index_of.args");
     }
@@ -514,7 +564,7 @@ int flat_native_str_index_of(FlatNativeCtx *ctx) {
 }
 
 int flat_native_str_contains(FlatNativeCtx *ctx) {
-    char inner_buf[512];
+    char inner_buf[(ctx->inner ? strlen(ctx->inner) : 0) + 1];
     char *hay_e;
     char *needle_e;
     FlatValue hay;
@@ -528,7 +578,7 @@ int flat_native_str_contains(FlatNativeCtx *ctx) {
     if (!ctx->out || !ctx->io_status || !ctx->inner) {
         return str_fail(ctx, "str.contains");
     }
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
     if (split_two_args(inner_buf, &hay_e, &needle_e) != 0) {
         return str_fail(ctx, "str.contains.args");
     }
@@ -548,7 +598,7 @@ int flat_native_str_contains(FlatNativeCtx *ctx) {
 }
 
 int flat_native_str_starts_with(FlatNativeCtx *ctx) {
-    char inner_buf[512];
+    char inner_buf[(ctx->inner ? strlen(ctx->inner) : 0) + 1];
     char *s_e;
     char *pfx_e;
     FlatValue s;
@@ -561,7 +611,7 @@ int flat_native_str_starts_with(FlatNativeCtx *ctx) {
     if (!ctx->out || !ctx->io_status || !ctx->inner) {
         return str_fail(ctx, "str.starts_with");
     }
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
     if (split_two_args(inner_buf, &s_e, &pfx_e) != 0) {
         return str_fail(ctx, "str.starts_with.args");
     }
@@ -579,7 +629,7 @@ int flat_native_str_starts_with(FlatNativeCtx *ctx) {
 }
 
 int flat_native_str_ends_with(FlatNativeCtx *ctx) {
-    char inner_buf[512];
+    char inner_buf[(ctx->inner ? strlen(ctx->inner) : 0) + 1];
     char *s_e;
     char *sfx_e;
     FlatValue s;
@@ -592,7 +642,7 @@ int flat_native_str_ends_with(FlatNativeCtx *ctx) {
     if (!ctx->out || !ctx->io_status || !ctx->inner) {
         return str_fail(ctx, "str.ends_with");
     }
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
     if (split_two_args(inner_buf, &s_e, &sfx_e) != 0) {
         return str_fail(ctx, "str.ends_with.args");
     }
@@ -625,7 +675,7 @@ static size_t trim_bounds(const uint8_t *bp, size_t len, size_t *out_start, size
 
 int flat_native_str_trim(FlatNativeCtx *ctx) {
     FlatValue s;
-    char inner_buf[4096];
+    char inner_buf[(ctx->inner ? strlen(ctx->inner) : 0) + 1];
     const uint8_t *bp;
     size_t slen;
     size_t start;
@@ -635,7 +685,7 @@ int flat_native_str_trim(FlatNativeCtx *ctx) {
         return str_fail(ctx, "str.trim");
     }
     io_ok(ctx);
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner ? ctx->inner : "");
+    memcpy(inner_buf, ctx->inner ? ctx->inner : "", strlen(ctx->inner ? ctx->inner : "") + 1);
     if (parse_str_arg(ctx, inner_buf, &s) != 0) {
         return str_fail(ctx, "str.trim.type");
     }
@@ -647,7 +697,7 @@ int flat_native_str_trim(FlatNativeCtx *ctx) {
 }
 
 int flat_native_str_split(FlatNativeCtx *ctx) {
-    char inner_buf[512];
+    char inner_buf[(ctx->inner ? strlen(ctx->inner) : 0) + 1];
     char *s_e;
     char *sep_e;
     FlatValue s;
@@ -664,7 +714,7 @@ int flat_native_str_split(FlatNativeCtx *ctx) {
     if (!ctx->out || !ctx->io_status || !ctx->coll || !ctx->inner) {
         return str_fail(ctx, "str.split");
     }
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
     if (split_two_args(inner_buf, &s_e, &sep_e) != 0) {
         return str_fail(ctx, "str.split.args");
     }
@@ -707,7 +757,7 @@ int flat_native_str_split(FlatNativeCtx *ctx) {
 }
 
 int flat_native_str_join(FlatNativeCtx *ctx) {
-    char inner_buf[512];
+    char inner_buf[(ctx->inner ? strlen(ctx->inner) : 0) + 1];
     char *sep_e;
     char *list_e;
     FlatValue sep;
@@ -723,7 +773,7 @@ int flat_native_str_join(FlatNativeCtx *ctx) {
     if (!ctx->out || !ctx->io_status || !ctx->coll || !ctx->inner) {
         return str_fail(ctx, "str.join");
     }
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
     if (split_two_args(inner_buf, &sep_e, &list_e) != 0) {
         return str_fail(ctx, "str.join.args");
     }
@@ -750,8 +800,14 @@ int flat_native_str_join(FlatNativeCtx *ctx) {
         if (str_bytes(&el, ctx->pool, &bp, &elen) != 0) {
             return str_fail(ctx, "str.join.elem");
         }
+        if (elen > (size_t)FLAT_POOL_MAX_CHUNK - total) {
+            return str_fail(ctx, "str.join.size");
+        }
         total += elen;
         if (i + 1 < len) {
+            if (seplen > (size_t)FLAT_POOL_MAX_CHUNK - total) {
+                return str_fail(ctx, "str.join.size");
+            }
             total += seplen;
         }
         if (total > FLAT_POOL_MAX_CHUNK) {
@@ -804,7 +860,7 @@ static void ascii_upper_buf(uint8_t *p, size_t n) {
 
 static int transform_ascii(FlatNativeCtx *ctx, int to_upper) {
     FlatValue s;
-    char inner_buf[4096];
+    char inner_buf[(ctx->inner ? strlen(ctx->inner) : 0) + 1];
     const uint8_t *bp;
     size_t slen;
     char *buf;
@@ -815,7 +871,7 @@ static int transform_ascii(FlatNativeCtx *ctx, int to_upper) {
         return str_fail(ctx, fn);
     }
     io_ok(ctx);
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner ? ctx->inner : "");
+    memcpy(inner_buf, ctx->inner ? ctx->inner : "", strlen(ctx->inner ? ctx->inner : "") + 1);
     if (parse_str_arg(ctx, inner_buf, &s) != 0) {
         snprintf(why, sizeof why, "%s.type", fn);
         return str_fail(ctx, why);
@@ -852,7 +908,7 @@ int flat_native_str_upper(FlatNativeCtx *ctx) {
 }
 
 static int replace_impl(FlatNativeCtx *ctx, int all) {
-    char inner_buf[512];
+    char inner_buf[(ctx->inner ? strlen(ctx->inner) : 0) + 1];
     char *s_e;
     char *old_e;
     char *new_e;
@@ -874,7 +930,7 @@ static int replace_impl(FlatNativeCtx *ctx, int all) {
     if (!ctx->out || !ctx->io_status || !ctx->inner) {
         return str_fail(ctx, fn);
     }
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
     if (split_three_args(inner_buf, &s_e, &old_e, &new_e) != 0) {
         return str_fail(ctx, all ? "str.replace_all.args" : "str.replace.args");
     }
@@ -1028,9 +1084,9 @@ static int from_num_format(double x, int decimals, int trim_frac, char group_ch,
     double rounded;
     int negative;
     double ax;
-    char body[96];
-    char int_raw[96];
-    char int_grp[64];
+    char body[DBL_MAX_10_EXP + FLAT_STR_FROM_NUM_DEC_MAX + 32];
+    char int_raw[DBL_MAX_10_EXP + FLAT_STR_FROM_NUM_DEC_MAX + 32];
+    char int_grp[(DBL_MAX_10_EXP + 32) * 2];
     char frac[FLAT_STR_FROM_NUM_DEC_MAX + 2];
     char *dot;
     const char *int_part;
@@ -1098,7 +1154,7 @@ static int from_num_format(double x, int decimals, int trim_frac, char group_ch,
 }
 
 int flat_native_str_from_num(FlatNativeCtx *ctx) {
-    char inner_buf[512];
+    char inner_buf[(ctx->inner ? strlen(ctx->inner) : 0) + 1];
     char *x_expr;
     char *dec_expr;
     char *grp_expr;
@@ -1110,7 +1166,7 @@ int flat_native_str_from_num(FlatNativeCtx *ctx) {
     size_t glen;
     char group_ch = 0;
     int has_group = 0;
-    char out[128];
+    char out[(DBL_MAX_10_EXP + 32) * 2 + FLAT_STR_FROM_NUM_DEC_MAX + 8];
 
     if (!ctx->out || !ctx->io_status || !ctx->inner) {
         return str_fail(ctx, "str.from_num");
@@ -1119,9 +1175,9 @@ int flat_native_str_from_num(FlatNativeCtx *ctx) {
     if (flat_native_tag_resolve_trim(ctx, FLAT_NATIVE_STR_FROM_NUM, &trim_frac) != 0) {
         return str_fail(ctx, "type.tag.not_accepted");
     }
-    snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+    memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
     if (split_three_args(inner_buf, &x_expr, &dec_expr, &grp_expr) != 0) {
-        snprintf(inner_buf, sizeof inner_buf, "%s", ctx->inner);
+        memcpy(inner_buf, ctx->inner, strlen(ctx->inner) + 1);
         if (split_two_args(inner_buf, &x_expr, &dec_expr) != 0) {
             return str_fail(ctx, "str.from_num.args");
         }

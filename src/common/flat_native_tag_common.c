@@ -463,6 +463,16 @@ int flat_native_tag_compile_check(uint16_t native_id, const char *inner, char *e
         return 0;
     }
 
+    {
+        const char *tag_start = tag_expr;
+        while (*tag_start && isspace((unsigned char)*tag_start)) {
+            tag_start++;
+        }
+        if (*tag_start != '\'' && *tag_start != '"') {
+            /* An identifier or other non-literal expression is resolved at runtime. */
+            return 0;
+        }
+    }
     if (string_from_tag_expr_compile(tag_expr, spec, sizeof spec) == 0) {
         if (spec[0] == '\0') {
             snprintf(err, err_sz, "type.tag.arg");
