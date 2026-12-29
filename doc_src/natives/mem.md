@@ -82,8 +82,9 @@ The **same integer** can be live in one family and `unknown` in another (e.g. fi
 | **`id`** not a whole number, or outside the numeric range for **`kind`** | **PANIC** `mem.infoResId.id` |
 | Valid **`kind`** + **`id`**, but nothing live in that table | STRING **`unknown`** |
 
-The `file` family uses slot IDs **0–63**; `clock` uses stopwatch IDs **1–64**;
-`http` uses request IDs **1–16**. `csv` and `vcx` IDs are positive integers.
+The `file` family uses slot IDs **0–63**; `http` uses request IDs **1–16**.
+`clock`, `csv`, and `vcx` IDs are positive integers; clock IDs are allocated dynamically
+within the current VM execution.
 The `http` kind is recognized by the argument parser in every build, but live
 HTTP requests exist only when HTTP support is linked. In a build without HTTP
 support, `mem.infoResId(id, 'http')` fails with `mem.infoResId.id`.
