@@ -53,7 +53,7 @@ int main(int argc, char **argv) {
     uint32_t schm_off;
     const char *mode;
     if (argc != 3) {
-        fprintf(stderr, "usage: %s <bad-kind|bad-schema-id|truncate> <file>\n", argv[0]);
+        fprintf(stderr, "usage: %s <bad-kind|bad-schema-id|bad-cycle|truncate> <file>\n", argv[0]);
         return 2;
     }
     mode = argv[1];
@@ -93,6 +93,44 @@ int main(int argc, char **argv) {
             }
         }
         if (i + 3 >= len) { free(data); return 1; }
+    } else if (strcmp(mode, "bad-cycle") == 0) {
+        size_t pos = (size_t)schm_off + 6u;
+        uint16_t schema_count;
+        uint16_t si;
+        int found = 0;
+        if (pos > len) { free(data); return 1; }
+        schema_count = (uint16_t)(data[schm_off + 4] | ((uint16_t)data[schm_off + 5] << 8));
+        for (si = 0; si < schema_count && !found; ++si) {
+            uint16_t name_len, field_count, fi;
+            if (pos + 2 > len) { free(data); return 1; }
+            name_len = (uint16_t)(data[pos] | ((uint16_t)data[pos + 1] << 8));
+            pos += 2;
+            if (name_len > len - pos) { free(data); return 1; }
+            pos += name_len;
+            if (pos + 2 > len) { free(data); return 1; }
+            field_count = (uint16_t)(data[pos] | ((uint16_t)data[pos + 1] << 8));
+            pos += 2;
+            for (fi = 0; fi < field_count; ++fi) {
+                uint16_t key_len;
+                size_t kind_pos, sid_pos;
+                if (pos + 2 > len) { free(data); return 1; }
+                key_len = (uint16_t)(data[pos] | ((uint16_t)data[pos + 1] << 8));
+                pos += 2;
+                if (key_len > len - pos) { free(data); return 1; }
+                pos += key_len;
+                kind_pos = pos;
+                sid_pos = kind_pos + 1u + (data[5] >= 8 ? 2u : 1u);
+                if (sid_pos + 2u > len) { free(data); return 1; }
+                if (data[kind_pos] == 16u) {
+                    data[sid_pos] = (unsigned char)si;
+                    data[sid_pos + 1] = 0;
+                    found = 1;
+                    break;
+                }
+                pos += data[5] >= 8 ? 8u : 7u;
+            }
+        }
+        if (!found) { free(data); return 1; }
     } else if (strcmp(mode, "truncate") == 0) {
         if (len >= 40 && data[5] == 15) {
             uint16_t section_count = (uint16_t)(data[14] | ((uint16_t)data[15] << 8));

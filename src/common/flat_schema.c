@@ -145,7 +145,7 @@ int flat_schema_parse_field_line(const char *line, char *key_out, size_t key_sz,
     char *key;
     char *spec;
 
-    if (!line || !key_out || !spec_out) {
+    if (!line || !key_out || key_sz == 0 || !spec_out || spec_sz == 0) {
         return -1;
     }
     if (line[0] != ' ' && line[0] != '\t') {
@@ -701,7 +701,34 @@ static int schm_slot_kind_valid(FlatSlotTypeKind kind) {
     return kind >= FLAT_SLOT_TYPE_U8 && kind <= FLAT_SLOT_TYPE_S;
 }
 
+static int schm_schema_dfs(const FlatSchemaCatalog *cat, uint8_t *state, int schema_id) {
+    const FlatSchemaDef *def;
+    int i;
+
+    if (schema_id < 0 || schema_id >= cat->count) {
+        return -1;
+    }
+    if (state[schema_id] == 2) {
+        return 0;
+    }
+    if (state[schema_id] == 1) {
+        return -1;
+    }
+    state[schema_id] = 1;
+    def = &cat->defs[schema_id];
+    for (i = 0; i < def->field_count; i++) {
+        const FlatSchemaField *field = &def->fields[i];
+        if (field->slot.kind == FLAT_SLOT_TYPE_SCHEMA &&
+            schm_schema_dfs(cat, state, (int)field->slot.schema_id) != 0) {
+            return -1;
+        }
+    }
+    state[schema_id] = 2;
+    return 0;
+}
+
 static int schm_validate_catalog(const FlatSchemaCatalog *cat) {
+    uint8_t state[FLAT_SCHEMA_MAX] = {0};
     int i;
     int j;
     int k;
@@ -713,6 +740,11 @@ static int schm_validate_catalog(const FlatSchemaCatalog *cat) {
         const FlatSchemaDef *def = &cat->defs[i];
         if (def->name[0] == '\0') {
             return -1;
+        }
+        for (k = i + 1; k < cat->count; k++) {
+            if (strcmp(def->name, cat->defs[k].name) == 0) {
+                return -1;
+            }
         }
         if (def->field_count < 0 || def->field_count > FLAT_SCHEMA_FIELD_MAX) {
             return -1;
@@ -726,6 +758,10 @@ static int schm_validate_catalog(const FlatSchemaCatalog *cat) {
                 return -1;
             }
             if (fld->flags != FLAT_SCH_FIELD_NONE && fld->flags != FLAT_SCH_FIELD_LIST) {
+                return -1;
+            }
+            if (fld->flags == FLAT_SCH_FIELD_LIST &&
+                fld->slot.kind != FLAT_SLOT_TYPE_SCHEMA) {
                 return -1;
             }
             if (fld->slot.kind == FLAT_SLOT_TYPE_TN) {
@@ -748,6 +784,11 @@ static int schm_validate_catalog(const FlatSchemaCatalog *cat) {
                     return -1;
                 }
             }
+        }
+    }
+    for (i = 0; i < cat->count; i++) {
+        if (schm_schema_dfs(cat, state, i) != 0) {
+            return -1;
         }
     }
     return 0;
@@ -788,7 +829,8 @@ int flat_fb_parse_schm_section(const uint8_t *sec, size_t sec_len, int format_ve
         }
         read_u16(sec + pos, &nl);
         pos += 2;
-        if (pos + nl + 2 > sec_len || nl > FLAT_SCHEMA_NAME_MAX) {
+        if (pos + nl + 2 > sec_len || nl == 0 || nl > FLAT_SCHEMA_NAME_MAX ||
+            memchr(sec + pos, '\0', nl) != NULL) {
             return -1;
         }
         def = &out->defs[out->count++];
@@ -810,7 +852,8 @@ int flat_fb_parse_schm_section(const uint8_t *sec, size_t sec_len, int format_ve
             }
             read_u16(sec + pos, &kl);
             pos += 2;
-            if (pos + kl + fld_tail > sec_len || kl > FLAT_OBJ_KEY_MAX) {
+            if (pos + kl + fld_tail > sec_len || kl == 0 || kl > FLAT_OBJ_KEY_MAX ||
+                memchr(sec + pos, '\0', kl) != NULL) {
                 return -1;
             }
             memcpy(fld->key, sec + pos, kl);
