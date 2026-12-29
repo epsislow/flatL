@@ -366,49 +366,50 @@ done:
 }
 
 static int parse_json_string_at(JsonCtx *ctx, FlatValue *out) {
-    char buf[8192];
     size_t len = 0;
+    size_t input_len;
+    char *buf;
     const char *p = ctx->p;
+    int rc = -1;
 
-    if (*p != '"') {
-        return -1;
-    }
+    if (*p != '"') return -1;
+    input_len = strlen(p + 1);
+    if (input_len == SIZE_MAX) return -1;
+    buf = malloc(input_len + 1);
+    if (!buf) return -1;
     p++;
     while (*p && *p != '"') {
         if (*p == '\\' && p[1]) {
             p++;
-            char c = *p++;
-            if (c == 'n') {
-                c = '\n';
-            } else if (c == 'r') {
-                c = '\r';
-            } else if (c == 't') {
-                c = '\t';
-            } else if (c == 'u') {
-                uint32_t cp;
-                if (parse_json_u_escape(&p, &cp) != 0 ||
-                    append_utf8_cp(buf, &len, sizeof buf, cp) != 0) {
-                    return -1;
+            {
+                char c = *p++;
+                if (c == 'n') c = '\n';
+                else if (c == 'r') c = '\r';
+                else if (c == 't') c = '\t';
+                else if (c == 'u') {
+                    uint32_t cp;
+                    if (parse_json_u_escape(&p, &cp) != 0 ||
+                        append_utf8_cp(buf, &len, input_len + 1, cp) != 0) goto done;
+                    continue;
+                } else if (c != '"' && c != '\\' && c != '/') {
+                    goto done;
                 }
-                continue;
+                if (len + 1 >= input_len + 1) goto done;
+                buf[len++] = c;
             }
-            if (len + 1 >= sizeof buf) {
-                return -1;
-            }
-            buf[len++] = c;
             continue;
         }
-        if (len + 1 >= sizeof buf) {
-            return -1;
-        }
+        if (len + 1 >= input_len + 1) goto done;
         buf[len++] = *p++;
     }
-    if (*p != '"') {
-        return -1;
-    }
+    if (*p != '"') goto done;
     p++;
+    buf[len] = '\0';
     ctx->p = p;
-    return set_str_from_bytes(out, ctx->pool, buf, len);
+    rc = set_str_from_bytes(out, ctx->pool, buf, len);
+done:
+    free(buf);
+    return rc;
 }
 
 /* JSON integer tokens are kept as exact FlatL whole numbers. Routing them

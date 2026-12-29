@@ -1,0 +1,8 @@
+#main
+  payload = str.repeat('x', 70000)
+  json_text = str.concat('"', payload, '"')
+  parsed = json.parse(json_text)
+  encoded = json.stringify(parsed)
+  io.outln(str.len(parsed))
+  io.outln(str.len(encoded))
+  OK
