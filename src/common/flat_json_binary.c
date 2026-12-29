@@ -8,7 +8,6 @@
 #define FLJ1_OBJECT_ENTRY_SIZE 32u
 #define FLJ1_ARRAY_ENTRY_SIZE 16u
 #define FLJ1_MAX_DEPTH 128u
-#define FLJ1_MAX_ARRAY_ITEMS 1024u
 #define FLJ1_MAX_OBJECT_KEY_LENGTH 127u
 
 enum {
@@ -114,8 +113,7 @@ static int flj1_validate_node(const uint8_t *bytes, size_t total,
     case FLJ1_NODE_ARRAY:
         if (payload_length < 8) return -1;
         count = flj1_read_u64(node + FLJ1_NODE_HEADER_SIZE);
-        if (count > FLJ1_MAX_ARRAY_ITEMS ||
-            count > (payload_length - 8) / FLJ1_ARRAY_ENTRY_SIZE)
+        if (count > (payload_length - 8) / FLJ1_ARRAY_ENTRY_SIZE)
             return -1;
         directory_end = offset + FLJ1_NODE_HEADER_SIZE + 8 +
                         count * FLJ1_ARRAY_ENTRY_SIZE;
@@ -299,8 +297,7 @@ static int flj1_container_count(const FlatJsonBinaryValue *value,
     if (expected_type == FLJ1_NODE_OBJECT) {
         if (*out_count > (payload - 8) / FLJ1_OBJECT_ENTRY_SIZE)
             return -1;
-    } else if (*out_count > FLJ1_MAX_ARRAY_ITEMS ||
-               *out_count > (payload - 8) / FLJ1_ARRAY_ENTRY_SIZE) {
+    } else if (*out_count > (payload - 8) / FLJ1_ARRAY_ENTRY_SIZE) {
         return -1;
     }
     return 0;

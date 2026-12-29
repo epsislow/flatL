@@ -177,7 +177,7 @@ object_done:
         size_t pinned=0;
         if(plen<8)return -1;
         count=r64(p+NODE_HEADER);
-        if(count>FLAT_LIST_MAX_ELEMS||count>(plen-8)/ARR_ENTRY||count>SIZE_MAX/sizeof(*items))return -1;
+        if(count>INT_MAX||count>(plen-8)/ARR_ENTRY||count>SIZE_MAX/sizeof(*items))return -1;
         d=off+NODE_HEADER+8;
         if(count){items=(FlatValue*)calloc((size_t)count,sizeof(*items));if(!items)return -1;}
         for(i=0;i<(int)count;i++){
