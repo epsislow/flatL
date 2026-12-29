@@ -897,6 +897,7 @@ void flat_number_fprint_decimal(FILE *out, const FlatValue *v) {
 
 int flat_number_format_decimal_string(const FlatValue *v, char *buf, size_t buf_sz) {
     double d;
+    int n;
 
     if (!buf || buf_sz == 0) {
         return -1;
@@ -907,20 +908,22 @@ int flat_number_format_decimal_string(const FlatValue *v, char *buf, size_t buf_
     }
     if (flat_number_class(v) == FLAT_NUM_CLASS_WHOLE) {
         if (flat_number_stor(v) >= FLAT_NUM_STOR_S8 && flat_number_stor(v) <= FLAT_NUM_STOR_S64) {
-            snprintf(buf, buf_sz, "%" PRId64, v->u.number.payload.i64);
+            n = snprintf(buf, buf_sz, "%" PRId64, v->u.number.payload.i64);
         } else {
-            snprintf(buf, buf_sz, "%" PRIu64, v->u.number.payload.u64);
+            n = snprintf(buf, buf_sz, "%" PRIu64, v->u.number.payload.u64);
         }
-        return 0;
+    } else if (flat_number_stor(v) == FLAT_NUM_STOR_F32) {
+        n = flat_snprintf(buf, buf_sz, "%.9g", (double)v->u.number.payload.f32);
+    } else {
+        d = v->u.number.payload.f64;
+        if (isnan(d) || isinf(d)) {
+            return -1;
+        }
+        n = flat_snprintf(buf, buf_sz, "%.17g", d);
     }
-    if (flat_number_stor(v) == FLAT_NUM_STOR_F32) {
-        flat_snprintf(buf, buf_sz, "%.9g", (double)v->u.number.payload.f32);
-        return 0;
-    }
-    d = v->u.number.payload.f64;
-    if (isnan(d) || isinf(d)) {
+    if (n < 0 || (size_t)n >= buf_sz) {
+        buf[0] = '\0';
         return -1;
     }
-    flat_snprintf(buf, buf_sz, "%.17g", d);
     return 0;
 }

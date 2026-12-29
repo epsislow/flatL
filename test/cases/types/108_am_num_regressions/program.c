@@ -225,6 +225,18 @@ int main(void) {
     CHECK(flat_number_coerce_for_slot(&a, FLAT_SLOT_TYPE_U8, &out, NULL, 0) != 0);
     flat_number_fprint_decimal(NULL, &a);
 
+    /* Formatting must report truncation instead of returning a partial number. */
+    {
+        char tiny[2];
+        flat_number_set_whole_u64(&a, UINT64_MAX);
+        CHECK(flat_number_format_decimal_string(&a, tiny, sizeof tiny) != 0);
+        CHECK(tiny[0] == '\0');
+        flat_number_set_decimal_f64(&a, 1.25);
+        CHECK(flat_number_format_decimal_string(&a, tiny, sizeof tiny) != 0);
+        CHECK(tiny[0] == '\0');
+        CHECK(flat_number_format_decimal_string(&a, NULL, 0) != 0);
+    }
+
     puts("AM-NUM regression checks passed");
     return 0;
 }
