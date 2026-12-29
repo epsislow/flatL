@@ -1,0 +1,3 @@
+#main
+  str.repeat('x', 1e100) -> too_large
+  OK

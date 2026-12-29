@@ -1,0 +1,5 @@
+#main
+  str.len('x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x' . 'x') -> n
+  n == 33
+  io.outln('dot-33-ok')
+  OK

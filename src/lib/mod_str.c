@@ -21,7 +21,9 @@ static int split_two_args(char *inner, char **left, char **right) {
     char quote = 0;
     char *p;
     for (p = inner; *p; p++) {
-        if (!quote && (*p == '\'' || *p == '"')) {
+        if (quote && *p == '\\' && p[1]) {
+            p++;
+        } else if (!quote && (*p == '\'' || *p == '"')) {
             quote = *p;
         } else if (quote && *p == quote) {
             quote = 0;
@@ -48,7 +50,9 @@ static int split_three_args(char *inner, char **first, char **second, char **thi
     char *c1 = NULL;
     char *c2 = NULL;
     for (p = inner; *p; p++) {
-        if (!quote && (*p == '\'' || *p == '"')) {
+        if (quote && *p == '\\' && p[1]) {
+            p++;
+        } else if (!quote && (*p == '\'' || *p == '"')) {
             quote = *p;
         } else if (quote && *p == quote) {
             quote = 0;
@@ -93,7 +97,9 @@ static int split_variadic_args(char *inner, char *parts[], int max_parts, int *o
     parts[n++] = start;
     char quote = 0;
     for (p = start; *p; p++) {
-        if (!quote && (*p == '\'' || *p == '"')) {
+        if (quote && *p == '\\' && p[1]) {
+            p++;
+        } else if (!quote && (*p == '\'' || *p == '"')) {
             quote = *p;
         } else if (quote && *p == quote) {
             quote = 0;
@@ -169,19 +175,21 @@ static int emit_bytes(FlatNativeCtx *ctx, const void *data, size_t len) {
 
 static int parse_whole_number(FlatNativeCtx *ctx, const char *expr, double *out) {
     FlatValue v;
+    double n;
     if (flat_native_parse_expr(ctx, expr, &v) != 0 || v.tag != VAL_NUMBER) {
         return -1;
     }
-    if (flat_number_as_f64(&v) != floor(flat_number_as_f64(&v))) {
+    n = flat_number_as_f64(&v);
+    if (!isfinite(n) || n != trunc(n)) {
         return -1;
     }
-    *out = flat_number_as_f64(&v);
+    *out = n;
     return 0;
 }
 
 static int parse_nonneg_int(FlatNativeCtx *ctx, const char *expr, int *out) {
     double n;
-    if (parse_whole_number(ctx, expr, &n) != 0 || n < 0.0) {
+    if (parse_whole_number(ctx, expr, &n) != 0 || n < 0.0 || n > (double)INT_MAX) {
         return -1;
     }
     *out = (int)n;
@@ -190,7 +198,8 @@ static int parse_nonneg_int(FlatNativeCtx *ctx, const char *expr, int *out) {
 
 static int parse_int_expr(FlatNativeCtx *ctx, const char *expr, int *out) {
     double n;
-    if (parse_whole_number(ctx, expr, &n) != 0) {
+    if (parse_whole_number(ctx, expr, &n) != 0 ||
+        n < (double)INT_MIN || n > (double)INT_MAX) {
         return -1;
     }
     *out = (int)n;
@@ -248,7 +257,7 @@ static size_t find_substr(const uint8_t *hay, size_t hlen, const uint8_t *needle
     if (nlen == 0 || nlen > hlen) {
         return (size_t)-1;
     }
-    for (i = 0; i + nlen <= hlen; i++) {
+    for (i = 0; i <= hlen - nlen; i++) {
         if (memcmp(hay + i, needle, nlen) == 0) {
             return i;
         }
@@ -351,7 +360,8 @@ int flat_native_str_repeat(FlatNativeCtx *ctx) {
     FlatValue s;
     const uint8_t *bp;
     size_t slen;
-    int n;
+    double n_value;
+    size_t n;
     size_t total;
     char *buf;
 
@@ -366,22 +376,20 @@ int flat_native_str_repeat(FlatNativeCtx *ctx) {
     if (parse_str_arg(ctx, s_expr, &s) != 0) {
         return str_fail(ctx, "str.repeat.type");
     }
-    if (parse_nonneg_int(ctx, n_expr, &n) != 0) {
+    if (parse_whole_number(ctx, n_expr, &n_value) != 0 || n_value < 0.0) {
         return str_fail(ctx, "str.repeat.args");
     }
     if (str_bytes(&s, ctx->pool, &bp, &slen) != 0) {
         return str_fail(ctx, "str.repeat.type");
     }
-    if (n == 0) {
+    if (n_value == 0.0 || slen == 0) {
         return emit_bytes(ctx, "", 0);
     }
-    if (slen > 0 && (size_t)n > SIZE_MAX / slen) {
+    if (n_value > (double)(FLAT_POOL_MAX_CHUNK / slen)) {
         return str_fail(ctx, "str.repeat.size");
     }
-    total = slen * (size_t)n;
-    if (slen > 0 && total / slen != (size_t)n) {
-        return str_fail(ctx, "str.repeat.size");
-    }
+    n = (size_t)n_value;
+    total = slen * n;
     if (total > FLAT_POOL_MAX_CHUNK) {
         return str_fail(ctx, "str.repeat.size");
     }
@@ -390,7 +398,7 @@ int flat_native_str_repeat(FlatNativeCtx *ctx) {
         return str_fail(ctx, "str.repeat.memory");
     }
     {
-        int i;
+        size_t i;
         size_t off = 0;
         for (i = 0; i < n; i++) {
             memcpy(buf + off, bp, slen);
@@ -823,9 +831,12 @@ int flat_native_str_join(FlatNativeCtx *ctx) {
         FlatValue el;
         const uint8_t *bp;
         size_t elen;
-        flat_list_get(ctx->coll, list_v.u.coll_id, i, &el);
-        str_bytes(&el, ctx->pool, &bp, &elen);
-        memcpy(buf + off, bp, elen);
+        if (flat_list_get(ctx->coll, list_v.u.coll_id, i, &el) != 0 ||
+            str_bytes(&el, ctx->pool, &bp, &elen) != 0) {
+            free(buf);
+            return str_fail(ctx, "str.join.elem");
+        }
+        if (elen) memcpy(buf + off, bp, elen);
         off += elen;
         if (i + 1 < len) {
             memcpy(buf + off, sep_b, seplen);
@@ -922,9 +933,9 @@ static int replace_impl(FlatNativeCtx *ctx, int all) {
     size_t olen;
     size_t nlen;
     size_t pos = 0;
-    char *out;
-    size_t out_cap = 0;
     size_t out_len = 0;
+    size_t out_pos = 0;
+    char *out;
     const char *fn = all ? "str.replace_all" : "str.replace";
 
     if (!ctx->out || !ctx->io_status || !ctx->inner) {
@@ -939,63 +950,77 @@ static int replace_impl(FlatNativeCtx *ctx, int all) {
         parse_str_arg(ctx, new_e, &new_v) != 0) {
         return str_fail(ctx, all ? "str.replace_all.type" : "str.replace.type");
     }
-    if (str_bytes(&s, ctx->pool, &sb, &slen) != 0 || str_bytes(&old_v, ctx->pool, &ob, &olen) != 0 ||
+    if (str_bytes(&s, ctx->pool, &sb, &slen) != 0 ||
+        str_bytes(&old_v, ctx->pool, &ob, &olen) != 0 ||
         str_bytes(&new_v, ctx->pool, &nb, &nlen) != 0) {
         return str_fail(ctx, all ? "str.replace_all.type" : "str.replace.type");
     }
     if (olen == 0) {
         return str_fail(ctx, all ? "str.replace_all.old" : "str.replace.old");
     }
-    out = malloc(slen + 1);
+
+    /* First pass computes the exact result length without allocating a growing buffer. */
+    while (pos <= slen) {
+        size_t ix = find_substr(sb + pos, slen - pos, ob, olen);
+        size_t prefix_len;
+        if (ix == (size_t)-1) {
+            prefix_len = slen - pos;
+            if (prefix_len > (size_t)FLAT_POOL_MAX_CHUNK - out_len) {
+                return str_fail(ctx, all ? "str.replace_all.size" : "str.replace.size");
+            }
+            out_len += prefix_len;
+            break;
+        }
+        prefix_len = ix;
+        if (prefix_len > (size_t)FLAT_POOL_MAX_CHUNK - out_len ||
+            nlen > (size_t)FLAT_POOL_MAX_CHUNK - out_len - prefix_len) {
+            return str_fail(ctx, all ? "str.replace_all.size" : "str.replace.size");
+        }
+        out_len += prefix_len + nlen;
+        pos += ix + olen;
+        if (!all) {
+            size_t suffix_len = slen - pos;
+            if (suffix_len > (size_t)FLAT_POOL_MAX_CHUNK - out_len) {
+                return str_fail(ctx, "str.replace.size");
+            }
+            out_len += suffix_len;
+            break;
+        }
+    }
+
+    out = (char *)malloc(out_len ? out_len : 1);
     if (!out) {
         return str_fail(ctx, all ? "str.replace_all.memory" : "str.replace.memory");
     }
-    out_cap = slen + 1;
+
+    /* Second pass copies the already-sized result. */
+    pos = 0;
     while (pos <= slen) {
         size_t ix = find_substr(sb + pos, slen - pos, ob, olen);
         if (ix == (size_t)-1) {
             size_t rest = slen - pos;
-            if (out_len + rest > out_cap) {
-                free(out);
-                return str_fail(ctx, all ? "str.replace_all.size" : "str.replace.size");
-            }
-            memcpy(out + out_len, sb + pos, rest);
-            out_len += rest;
+            if (rest) memcpy(out + out_pos, sb + pos, rest);
+            out_pos += rest;
             break;
         }
-        ix += pos;
-        if (out_len + (ix - pos) + nlen > FLAT_POOL_MAX_CHUNK) {
-            free(out);
-            return str_fail(ctx, all ? "str.replace_all.size" : "str.replace.size");
-        }
-        if (out_len + (ix - pos) + nlen + (slen - ix - olen) > out_cap) {
-            out_cap = out_len + (ix - pos) + nlen + (slen - ix - olen) + 64;
-            {
-                char *n = realloc(out, out_cap);
-                if (!n) {
-                    free(out);
-                    return str_fail(ctx, all ? "str.replace_all.memory" : "str.replace.memory");
-                }
-                out = n;
-            }
-        }
-        memcpy(out + out_len, sb + pos, ix - pos);
-        out_len += ix - pos;
-        memcpy(out + out_len, nb, nlen);
-        out_len += nlen;
-        pos = ix + olen;
+        if (ix) memcpy(out + out_pos, sb + pos, ix);
+        out_pos += ix;
+        if (nlen) memcpy(out + out_pos, nb, nlen);
+        out_pos += nlen;
+        pos += ix + olen;
         if (!all) {
-            if (out_len + (slen - pos) > out_cap) {
-                free(out);
-                return str_fail(ctx, "str.replace.size");
-            }
-            memcpy(out + out_len, sb + pos, slen - pos);
-            out_len += slen - pos;
+            size_t rest = slen - pos;
+            if (rest) memcpy(out + out_pos, sb + pos, rest);
+            out_pos += rest;
             break;
         }
     }
-    if (emit_bytes(ctx, out, out_len) != 0) {
+
+    if (out_pos != out_len || emit_bytes(ctx, out, out_len) != 0) {
         free(out);
+        if (out_pos != out_len) {
+            return str_fail(ctx, all ? "str.replace_all" : "str.replace");
+        }
         return -1;
     }
     free(out);
@@ -1100,7 +1125,13 @@ static int from_num_format(double x, int decimals, int trim_frac, char group_ch,
         return -1;
     }
     scale = pow(10.0, (double)decimals);
-    rounded = from_num_round_half_away(x * scale) / scale;
+    if (fabs(x) > DBL_MAX / scale) {
+        /* At this magnitude the requested fractional precision is below the
+         * representable spacing; keep x rather than overflowing x * scale. */
+        rounded = x;
+    } else {
+        rounded = from_num_round_half_away(x * scale) / scale;
+    }
     negative = rounded < 0.0;
     ax = negative ? -rounded : rounded;
 

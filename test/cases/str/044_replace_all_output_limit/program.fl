@@ -1,0 +1,4 @@
+#main
+  str.repeat('a', 16777216) -> source
+  str.replace_all(source, 'a', 'aa') -> too_large
+  OK

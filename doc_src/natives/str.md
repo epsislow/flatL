@@ -120,9 +120,11 @@ Single token after trim, ASCII case-insensitive:
 
 | Call | Args | Returns | Panic (no modifier) |
 |------|------|---------|---------------------|
-| `concat(s1, s2, …)` | 1–32 STRINGs | STRING | **`str.concat.type`** / **`.args`** / **`.size`** / **`pool.full`** |
+| `concat(s1, s2, …)` | 1 or more STRINGs | STRING | **`str.concat.type`** / **`.args`** / **`.size`** / **`pool.full`** |
 
-**Sugar — spaced `.` (STRING only):** in assignment / `->` RHS and native argument expressions, a dot **surrounded by whitespace** concatenates STRINGs (same rules and errors as **`str.concat`**, up to 32 parts):
+There is no separate fixed argument-count limit; the expression must still fit the source/compiler representation.
+
+**Sugar — spaced `.` (STRING only):** in assignment / `->` RHS and native argument expressions, a dot **surrounded by whitespace** concatenates STRINGs (same output-size and type rules as **`str.concat`**):
 
 ```text
 msg = 'Hello ' . name . '!'
@@ -231,9 +233,9 @@ Trailing empty segments: if **`s`** ends with **`sep`**, the final part after th
 | Limit | Value | Applies to |
 |-------|-------|------------|
 | INLINE STRING | 127 bytes | Automatic choice in `emit` |
-| `concat` parts | 32 | Argument count |
+| `concat` parts | No module-specific cap | Bounded by source/compiler expression representation |
 | `split` parts | 1024 | **`FLAT_LIST_MAX_ELEMS`** |
-| Output size | **`FLAT_POOL_MAX_CHUNK`** (16 MiB) | **`concat`**, **`repeat`**, **`join`**, **`replace_*`** |
+| Output size | **`FLAT_POOL_MAX_CHUNK`** (16 MiB) | **`concat`** (including spaced-dot sugar), **`repeat`**, **`join`**, **`replace_*`** |
 | Slice indices | **`0 … len`** | **`str.slice`** only non-negative |
 
 See [LANGUAGE_TYPES.md](../LANGUAGE_TYPES.md) for pool and REF details.
@@ -256,7 +258,7 @@ See [LANGUAGE_TYPES.md](../LANGUAGE_TYPES.md) for pool and REF details.
 
 ## Tests
 
-Under **`test/cases/str/`** (len, repeat, concat, slice, search, trim, split/join, case, replace). See also **`test/cases/values/001_long_ref`** for **`str.slice`** on REF.
+Under **`test/cases/str/`** (len, repeat, concat, slice, search, trim, split/join, case, replace, conversions, dynamic argument counts and numeric boundaries). See also **`test/cases/values/001_long_ref`** for **`str.slice`** on REF.
 
 ## Byte-oriented behavior and edge cases
 

@@ -1,0 +1,9 @@
+suite = "str"
+id = 044
+desc = "replace_all rejects a result larger than FLAT_POOL_MAX_CHUNK"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flvm {tmp}/out.fb"
+expect_exit = 1
+stderr_contains = "str.replace_all.size"

@@ -1,0 +1,10 @@
+#main
+  str.from_num(1.7976931348623157e308, 1) -> formatted
+  str.len(formatted) -> n
+  n > 300
+  str.starts_with(formatted, '1797') -> prefix_ok
+  str.ends_with(formatted, '.0') -> suffix_ok
+  prefix_ok == true
+  suffix_ok == true
+  io.outln('dbmax-format-ok')
+  OK

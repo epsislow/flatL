@@ -11,6 +11,7 @@
 #include "flat_slot_type.h"
 
 #include <ctype.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -808,13 +809,13 @@ static int flat_value_concat_string_parts(FlatValue *out, FlatValue *parts, int 
             }
             return -1;
         }
-        total += plen;
-        if (total > FLAT_POOL_MAX_CHUNK) {
+        if (plen > (size_t)FLAT_POOL_MAX_CHUNK - total) {
             if (panic && panic_sz > 0) {
                 snprintf(panic, panic_sz, "str.concat.size");
             }
             return -1;
         }
+        total += plen;
     }
     buf = malloc(total ? total : 1u);
     if (!buf) {
@@ -862,15 +863,35 @@ static int flat_value_parse_str_dot_rhs(char *rhs, FlatValue *out, FlatStringPoo
                                         const FlatSchemaCatalog *schemas,
                                         FlatSlotType *literal_type_out, int *has_literal_type_out,
                                         char *panic, size_t panic_sz) {
-    char *parts[32];
-    FlatValue vals[32];
+    char **parts = NULL;
+    FlatValue *vals = NULL;
+    size_t rhs_len;
+    size_t max_parts;
     int count = 0;
     int i;
     int rc = -1;
 
-    memset(vals, 0, sizeof vals);
-    if (flat_rhs_split_spaced_str_dot(rhs, parts, 32, &count) != 0 || count < 2) {
+    if (!rhs) {
         return -1;
+    }
+    rhs_len = strlen(rhs);
+    max_parts = rhs_len / 3u + 1u;
+    if (max_parts < 2u || max_parts > (size_t)INT_MAX ||
+        max_parts > SIZE_MAX / sizeof(*parts) || max_parts > SIZE_MAX / sizeof(*vals)) {
+        return -1;
+    }
+    parts = (char **)malloc(max_parts * sizeof(*parts));
+    vals = (FlatValue *)calloc(max_parts, sizeof(*vals));
+    if (!parts || !vals) {
+        free(parts);
+        free(vals);
+        if (panic && panic_sz > 0) {
+            snprintf(panic, panic_sz, "str.concat.memory");
+        }
+        return -1;
+    }
+    if (flat_rhs_split_spaced_str_dot(rhs, parts, (int)max_parts, &count) != 0 || count < 2) {
+        goto done;
     }
     for (i = 0; i < count; i++) {
         if (flat_value_parse_assign_rhs_typed(parts[i], &vals[i], pool, coll, vars, var_count,
@@ -884,6 +905,8 @@ static int flat_value_parse_str_dot_rhs(char *rhs, FlatValue *out, FlatStringPoo
     }
     rc = 0;
 done:
+    free(parts);
+    free(vals);
     return rc;
 }
 
