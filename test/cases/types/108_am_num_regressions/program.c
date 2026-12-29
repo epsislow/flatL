@@ -209,6 +209,13 @@ int main(void) {
     flat_number_set_whole_i64(&b, INT64_MIN);
     CHECK(check_pair(&a, &b, -1, "negative infinity below s64 min") == 0);
 
+    /* Optional diagnostics and output handles must be safe when absent. */
+    CHECK(flat_number_kind_to_stor(FLAT_SLOT_TYPE_U8, NULL) != 0);
+    CHECK(flat_number_parse_for_slot_kind("not-a-number", FLAT_SLOT_TYPE_U8, &out,
+                                          NULL, 0) != 0);
+    CHECK(flat_number_coerce_for_slot(&a, FLAT_SLOT_TYPE_U8, &out, NULL, 0) != 0);
+    flat_number_fprint_decimal(NULL, &a);
+
     puts("AM-NUM regression checks passed");
     return 0;
 }

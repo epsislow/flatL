@@ -10,6 +10,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+static void set_number_panic(char *panic, size_t panic_sz, const char *detail) {
+    if (panic && panic_sz > 0) {
+        snprintf(panic, panic_sz, "%s", detail);
+    }
+}
+
 static void set_number_meta(FlatValue *v, FlatNumClass nc, FlatNumStor ns) {
     v->tag = VAL_NUMBER;
     v->u.number.num_class = (uint8_t)nc;
@@ -150,6 +156,9 @@ FlatSlotTypeKind flat_number_stor_to_slot_kind(FlatNumStor stor) {
 }
 
 int flat_number_kind_to_stor(FlatSlotTypeKind kind, FlatNumStor *out) {
+    if (!out) {
+        return -1;
+    }
     switch (kind) {
     case FLAT_SLOT_TYPE_F32:
         *out = FLAT_NUM_STOR_F32;
@@ -363,7 +372,7 @@ int flat_number_compare_rel(const FlatValue *a, const FlatValue *b, int op, char
     int cmp;
     if (!flat_number_is_number(a) || !flat_number_is_number(b)) return 0;
     if (flat_number_has_nan(a) || flat_number_has_nan(b)) {
-        if (panic && panic_sz > 0) snprintf(panic, panic_sz, "type.compare.nan");
+        set_number_panic(panic, panic_sz, "type.compare.nan");
         return -2;
     }
     cmp = flat_number_compare_value(a, b);
@@ -429,7 +438,7 @@ int flat_number_coerce_for_slot(const FlatValue *src, FlatSlotTypeKind kind, Fla
 
     if (!src || !out || src->tag != VAL_NUMBER) {
         if (panic && panic_sz) {
-            snprintf(panic, panic_sz, "type.assign.incompatible");
+            set_number_panic(panic, panic_sz, "type.assign.incompatible");
         }
         return -1;
     }
@@ -441,7 +450,7 @@ int flat_number_coerce_for_slot(const FlatValue *src, FlatSlotTypeKind kind, Fla
     case FLAT_SLOT_TYPE_F32:
         d = flat_number_as_f64(src);
         if (!f64_exact_in_f32(d, &f32)) {
-            snprintf(panic, panic_sz, "type.assign.loss");
+            set_number_panic(panic, panic_sz, "type.assign.loss");
             return -1;
         }
         flat_number_set_decimal_f32(out, f32);
@@ -452,19 +461,19 @@ int flat_number_coerce_for_slot(const FlatValue *src, FlatSlotTypeKind kind, Fla
     case FLAT_SLOT_TYPE_U64:
         if (flat_number_class(src) == FLAT_NUM_CLASS_WHOLE && whole_u64(src, &u) == 0) {
             if (!fits_unsigned(u, kind)) {
-                snprintf(panic, panic_sz, "type.assign.range");
+                set_number_panic(panic, panic_sz, "type.assign.range");
                 return -1;
             }
             return flat_number_set_for_slot_kind(out, kind, u, 0, 0.0);
         }
         if (flat_number_class(src) == FLAT_NUM_CLASS_WHOLE && whole_i64(src, &i) == 0) {
             if (i < 0) {
-                snprintf(panic, panic_sz, "type.assign.range");
+                set_number_panic(panic, panic_sz, "type.assign.range");
                 return -1;
             }
             u = (uint64_t)i;
             if (!fits_unsigned(u, kind)) {
-                snprintf(panic, panic_sz, "type.assign.range");
+                set_number_panic(panic, panic_sz, "type.assign.range");
                 return -1;
             }
             return flat_number_set_for_slot_kind(out, kind, u, 0, 0.0);
@@ -472,21 +481,21 @@ int flat_number_coerce_for_slot(const FlatValue *src, FlatSlotTypeKind kind, Fla
         d = flat_number_as_f64(src);
         if (flat_number_class(src) == FLAT_NUM_CLASS_DECIMAL) {
             if (!is_exact_uint(d, &u)) {
-                snprintf(panic, panic_sz, "type.assign.incompatible");
+                set_number_panic(panic, panic_sz, "type.assign.incompatible");
                 return -1;
             }
             /* Preserve the language's safe-integer rule for untyped decimal
                inputs. Full-width values must arrive as typed whole literals. */
             if (d > 9007199254740991.0) {
-                snprintf(panic, panic_sz, "type.assign.range.i64");
+                set_number_panic(panic, panic_sz, "type.assign.range.i64");
                 return -1;
             }
         } else {
-            snprintf(panic, panic_sz, "type.assign.incompatible");
+            set_number_panic(panic, panic_sz, "type.assign.incompatible");
             return -1;
         }
         if (!fits_unsigned(u, kind)) {
-            snprintf(panic, panic_sz, "type.assign.range");
+            set_number_panic(panic, panic_sz, "type.assign.range");
             return -1;
         }
         return flat_number_set_for_slot_kind(out, kind, u, 0, 0.0);
@@ -496,19 +505,19 @@ int flat_number_coerce_for_slot(const FlatValue *src, FlatSlotTypeKind kind, Fla
     case FLAT_SLOT_TYPE_S64:
         if (flat_number_class(src) == FLAT_NUM_CLASS_WHOLE && whole_i64(src, &i) == 0) {
             if (!fits_signed(i, kind)) {
-                snprintf(panic, panic_sz, "type.assign.range");
+                set_number_panic(panic, panic_sz, "type.assign.range");
                 return -1;
             }
             return flat_number_set_for_slot_kind(out, kind, 0, i, 0.0);
         }
         if (flat_number_class(src) == FLAT_NUM_CLASS_WHOLE && whole_u64(src, &u) == 0) {
             if (u > (uint64_t)INT64_MAX) {
-                snprintf(panic, panic_sz, "type.assign.range");
+                set_number_panic(panic, panic_sz, "type.assign.range");
                 return -1;
             }
             i = (int64_t)u;
             if (!fits_signed(i, kind)) {
-                snprintf(panic, panic_sz, "type.assign.range");
+                set_number_panic(panic, panic_sz, "type.assign.range");
                 return -1;
             }
             return flat_number_set_for_slot_kind(out, kind, 0, i, 0.0);
@@ -516,25 +525,25 @@ int flat_number_coerce_for_slot(const FlatValue *src, FlatSlotTypeKind kind, Fla
         d = flat_number_as_f64(src);
         if (flat_number_class(src) == FLAT_NUM_CLASS_DECIMAL) {
             if (!is_exact_int(d, &as_i)) {
-                snprintf(panic, panic_sz, "type.assign.incompatible");
+                set_number_panic(panic, panic_sz, "type.assign.incompatible");
                 return -1;
             }
             if (fabs(d) > 9007199254740991.0) {
-                snprintf(panic, panic_sz, "type.assign.range.i64");
+                set_number_panic(panic, panic_sz, "type.assign.range.i64");
                 return -1;
             }
             i = as_i;
         } else {
-            snprintf(panic, panic_sz, "type.assign.incompatible");
+            set_number_panic(panic, panic_sz, "type.assign.incompatible");
             return -1;
         }
         if (!fits_signed(i, kind)) {
-            snprintf(panic, panic_sz, "type.assign.range");
+            set_number_panic(panic, panic_sz, "type.assign.range");
             return -1;
         }
         return flat_number_set_for_slot_kind(out, kind, 0, i, 0.0);
     default:
-        snprintf(panic, panic_sz, "type.assign.incompatible");
+        set_number_panic(panic, panic_sz, "type.assign.incompatible");
         return -1;
     }
 }
@@ -652,15 +661,15 @@ int flat_number_parse_for_slot_kind(const char *token, FlatSlotTypeKind kind, Fl
 
     if (is_unsigned_kind(kind)) {
         if (token_has_decimal_point(p)) {
-            snprintf(panic, panic_sz, "type.io.expect");
+            set_number_panic(panic, panic_sz, "type.io.expect");
             return -1;
         }
         if (parse_digits_u64(p, &u) != 0) {
-            snprintf(panic, panic_sz, "type.io.expect");
+            set_number_panic(panic, panic_sz, "type.io.expect");
             return -1;
         }
         if (!fits_unsigned(u, kind)) {
-            snprintf(panic, panic_sz, "type.assign.range");
+            set_number_panic(panic, panic_sz, "type.assign.range");
             return -1;
         }
         return flat_number_set_for_slot_kind(out, kind, u, 0, 0.0);
@@ -672,15 +681,15 @@ int flat_number_parse_for_slot_kind(const char *token, FlatSlotTypeKind kind, Fl
     case FLAT_SLOT_TYPE_S32:
     case FLAT_SLOT_TYPE_S64:
         if (token_has_decimal_point(p)) {
-            snprintf(panic, panic_sz, "type.io.expect");
+            set_number_panic(panic, panic_sz, "type.io.expect");
             return -1;
         }
         if (parse_digits_i64(p, &i) != 0) {
-            snprintf(panic, panic_sz, "type.io.expect");
+            set_number_panic(panic, panic_sz, "type.io.expect");
             return -1;
         }
         if (!fits_signed(i, kind)) {
-            snprintf(panic, panic_sz, "type.assign.range");
+            set_number_panic(panic, panic_sz, "type.assign.range");
             return -1;
         }
         return flat_number_set_for_slot_kind(out, kind, 0, i, 0.0);
@@ -688,13 +697,13 @@ int flat_number_parse_for_slot_kind(const char *token, FlatSlotTypeKind kind, Fl
     case FLAT_SLOT_TYPE_F64:
         d = flat_strtod(p, &end);
         if (end == p || (end && *end != '\0')) {
-            snprintf(panic, panic_sz, "type.io.expect");
+            set_number_panic(panic, panic_sz, "type.io.expect");
             return -1;
         }
         if (kind == FLAT_SLOT_TYPE_F32) {
             float f;
             if (!isfinite(d) || d > (double)FLT_MAX || d < -(double)FLT_MAX) {
-                snprintf(panic, panic_sz, "type.assign.range");
+                set_number_panic(panic, panic_sz, "type.assign.range");
                 return -1;
             }
             f = (float)d;
@@ -704,7 +713,7 @@ int flat_number_parse_for_slot_kind(const char *token, FlatSlotTypeKind kind, Fl
         }
         return 0;
     default:
-        snprintf(panic, panic_sz, "type.io.expect");
+        set_number_panic(panic, panic_sz, "type.io.expect");
         return -1;
     }
 }
@@ -778,11 +787,11 @@ int flat_number_parse_literal_with_optional_suffix(const char *lit, FlatValue *o
 
     /* Reject schema-like or dynamic suffixes */
     if (colon[1] == '/') {
-        snprintf(panic, panic_sz, "invalid.literal.suffix");
+        set_number_panic(panic, panic_sz, "invalid.literal.suffix");
         return -1;
     }
     if (colon[1] == '<') {
-        snprintf(panic, panic_sz, "invalid.literal.suffix");
+        set_number_panic(panic, panic_sz, "invalid.literal.suffix");
         return -1;
     }
 
@@ -796,12 +805,12 @@ int flat_number_parse_literal_with_optional_suffix(const char *lit, FlatValue *o
 
     if (strcmp(suffix, "b") == 0 || suffix[0] == 't' || strcmp(suffix, "o") == 0 ||
         strcmp(suffix, "l") == 0) {
-        snprintf(panic, panic_sz, "invalid.literal.suffix");
+        set_number_panic(panic, panic_sz, "invalid.literal.suffix");
         return -1;
     }
 
     if (parse_suffix_kind(suffix, &sk) != 0) {
-        snprintf(panic, panic_sz, "invalid.literal.suffix");
+        set_number_panic(panic, panic_sz, "invalid.literal.suffix");
         return -1;
     }
 
@@ -850,7 +859,10 @@ void flat_number_fprint_decimal(FILE *out, const FlatValue *v) {
     char buf[96];
     double d;
 
-    if (!out || !flat_number_is_number(v)) {
+    if (!out) {
+        return;
+    }
+    if (!flat_number_is_number(v)) {
         fputs("0", out);
         return;
     }
