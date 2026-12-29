@@ -65,6 +65,15 @@ int main(void) {
               "18446744073709551615:u64", &out, &suffix, &had_suffix, panic, sizeof panic) == 0);
     CHECK(had_suffix && suffix == FLAT_SLOT_TYPE_U64);
     CHECK(out.u.number.payload.u64 == UINT64_MAX);
+    {
+        char long_literal[256];
+        memset(long_literal, '0', 200);
+        memcpy(long_literal + 200, "1:u64", 6);
+        CHECK(flat_number_parse_literal_with_optional_suffix(
+                  long_literal, &out, &suffix, &had_suffix, panic, sizeof panic) == 0);
+        CHECK(had_suffix && suffix == FLAT_SLOT_TYPE_U64);
+        CHECK(out.u.number.payload.u64 == 1);
+    }
     CHECK(flat_number_parse_literal_with_optional_suffix(
               "18446744073709551616:u64", &out, &suffix, &had_suffix, panic, sizeof panic) != 0);
 

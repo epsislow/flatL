@@ -767,8 +767,7 @@ static int parse_suffix_kind(const char *spec, FlatSlotTypeKind *out) {
 int flat_number_parse_literal_with_optional_suffix(const char *lit, FlatValue *out,
                                                    FlatSlotTypeKind *suffix_kind, int *had_suffix,
                                                    char *panic, size_t panic_sz) {
-    char numbuf[128];
-    char suffix[32];
+    char *numbuf;
     const char *colon;
     size_t nlen;
     FlatSlotTypeKind sk;
@@ -796,23 +795,23 @@ int flat_number_parse_literal_with_optional_suffix(const char *lit, FlatValue *o
     }
 
     nlen = (size_t)(colon - lit);
-    if (nlen >= sizeof numbuf) {
+    if (nlen == SIZE_MAX) {
+        return -1;
+    }
+
+    /* Suffixes are short, fixed language tokens; compare without truncating. */
+    if (parse_suffix_kind(colon + 1, &sk) != 0) {
+        set_number_panic(panic, panic_sz, "invalid.literal.suffix");
+        return -1;
+    }
+
+    numbuf = (char *)malloc(nlen + 1);
+    if (!numbuf) {
+        set_number_panic(panic, panic_sz, "out.of.memory");
         return -1;
     }
     memcpy(numbuf, lit, nlen);
     numbuf[nlen] = '\0';
-    snprintf(suffix, sizeof suffix, "%s", colon + 1);
-
-    if (strcmp(suffix, "b") == 0 || suffix[0] == 't' || strcmp(suffix, "o") == 0 ||
-        strcmp(suffix, "l") == 0) {
-        set_number_panic(panic, panic_sz, "invalid.literal.suffix");
-        return -1;
-    }
-
-    if (parse_suffix_kind(suffix, &sk) != 0) {
-        set_number_panic(panic, panic_sz, "invalid.literal.suffix");
-        return -1;
-    }
 
     if (had_suffix) {
         *had_suffix = 1;
@@ -821,7 +820,11 @@ int flat_number_parse_literal_with_optional_suffix(const char *lit, FlatValue *o
         *suffix_kind = sk;
     }
 
-    return flat_number_parse_for_slot_kind(numbuf, sk, out, panic, panic_sz);
+    {
+        int rc = flat_number_parse_for_slot_kind(numbuf, sk, out, panic, panic_sz);
+        free(numbuf);
+        return rc;
+    }
 }
 
 int flat_number_literal_suffix_matches_slot(const FlatSlotType *contract,
