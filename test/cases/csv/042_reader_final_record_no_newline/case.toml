@@ -1,0 +1,9 @@
+suite = "csv"
+id = 42
+desc = "CSV reader reports EOF after consuming a final record without a trailing newline"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "last-record\ntrue"

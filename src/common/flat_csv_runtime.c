@@ -849,6 +849,8 @@ static int read_record_into_buf(FILE *fp, FlatCsvSession *s, char *buf, size_t b
                                 size_t *out_len, int *at_eof) {
     size_t o = 0;
     int in_quotes = 0;
+    *out_len = 0;
+    *at_eof = 0;
     if (sess_seek_set(s, fp, s->pos) != 0) {
         return -1;
     }
@@ -856,6 +858,9 @@ static int read_record_into_buf(FILE *fp, FlatCsvSession *s, char *buf, size_t b
         int c = sess_getc(s, fp);
         if (c == EOF) {
             *at_eof = 1;
+            /* Commit the position after a final record without a line ending.
+             * Otherwise the next csv.next() seeks back to the same record. */
+            s->pos = sess_tell(s, fp);
             break;
         }
         if (in_quotes) {
@@ -916,7 +921,6 @@ static int read_record_into_buf(FILE *fp, FlatCsvSession *s, char *buf, size_t b
         return 1;
     }
     *out_len = o;
-    *at_eof = 0;
     return 0;
 }
 
@@ -1039,7 +1043,7 @@ int flat_csv_reader_next(FlatCsvRuntime *rt, FlatFileTable *files, uint32_t rid,
     s->cursor_row++;
     s->cursor_col = 0;
     s->cols_cached_row = -1;
-  if (at_eof && rlen == 0) {
+    if (at_eof) {
         s->eof = 1;
     }
     return 0;

@@ -1,0 +1,15 @@
+use native csv
+use native list
+
+#main
+  fp = file.createCtx('final.csv')
+  file.write(fp, 'last-record')
+  file.close(fp)
+
+  fp = file.readCtx('final.csv')
+  rid = csv.reader(fp)
+  row = csv.next(rid)
+  list.get(row, 0) -> value
+  io.outln(value)
+  io.outln(csv.isEof(rid))
+  OK
