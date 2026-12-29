@@ -820,11 +820,23 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
 
     if (c->kind == CASE_KIND_EXEC) {
         char cmd[FLAT_CASE_MAX_CMD];
+        char tmpdir[FLAT_CASE_MAX_PATH];
+        const char *tmp = NULL;
         char out[4096];
         int code = -1;
         double exec_ms = 0.0;
 
-        if (expand_placeholders(cmd, sizeof cmd, repo_root, c->case_dir, NULL, NULL, c->cmd) != 0) {
+        if (strstr(c->cmd, "{tmp}") != NULL) {
+            if (flat_port_make_temp_dir(tmpdir, sizeof tmpdir, repo_root) != 0) {
+                snprintf(err, (size_t)err_size,
+                         "no writable temp dir (try export TMPDIR=$HOME/tmp or PREFIX/tmp on Termux)");
+                timing_finish(timing, t_case, measure);
+                return -1;
+            }
+            flat_port_path_to_native(tmpdir);
+            tmp = tmpdir;
+        }
+        if (expand_placeholders(cmd, sizeof cmd, repo_root, c->case_dir, tmp, NULL, c->cmd) != 0) {
             snprintf(err, (size_t)err_size,
                      "expanded exec command exceeds limit (%u bytes)",
                      (unsigned)(sizeof cmd - 1));
@@ -839,7 +851,7 @@ int flat_case_run_ex(const FlatCase *c, const char *repo_root, int use_flatl,
                            strstr(cmd, " python3 ") != NULL || strstr(cmd, " python ") != NULL ||
                            strstr(cmd, "&& python3 ") != NULL || strstr(cmd, "&& python ") != NULL);
             inject_http_mock(cmd, sizeof cmd, c);
-            inject_case_env(cmd, sizeof cmd, c, repo_root, NULL, NULL);
+            inject_case_env(cmd, sizeof cmd, c, repo_root, tmp, NULL);
             inject_runner_cache_options(cmd, sizeof cmd, opts);
             if (inject) {
                 inject_tool_time(cmd, sizeof cmd);
