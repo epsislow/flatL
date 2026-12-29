@@ -64,6 +64,7 @@ Filtrele **include** (înainte de `-x`) și **exclude** definesc setul de cazuri
 2. **Serial preferat pe owner:** owner-ul suitei **S** rulează cazurile din **S** în ordinea id-urilor selectate, câte unul, cerând fiecare id de la părinte (`claim_next(S)` = cel mai mic id **nealocat** din **S**).
 3. **Furare:** când un worker **nu mai are suită** în coada globală **și** mai există cazuri nealocate în orice suită încă activă, workerul apelează `claim_steal()`; părintele îi dă un `(suite, id)` nealocat (politică: vezi mai jos). Workerul rulează **un** caz, apoi repetă furatul sau ia o suită nouă dacă a apărut.
 4. **Închidere suită:** când toate cazurile selectate din **S** sunt terminate, **S** iese din setul „active”; nu mai există claim pe **S**.
+5. **Închidere worker:** copilul primește shutdown (**`(end/left)`**) doar când **`(k/total)`** a atins **total** (toate cazurile raportate `done`). Până atunci, dacă nu mai are claim dar alți workeri rulează încă cazuri alocate, părintele trimite **`wait`** (re-`ready`), nu stop prematur.
 
 **Important:** „caz neînceput” = **nealocat** de dispecer. Owner-ul **nu** iterează local fără părinte — fiecare caz trece prin claim, altfel furatul nu poate distinge sigur ce e liber.
 
@@ -109,10 +110,24 @@ Plafon **N**: 2–16. **`--pfill`:** minim **2 cazuri** în selecție. **Fără 
 ## Output
 
 - Reutilizează banda globală `(k/total)`, `;` / `.` / `F` / `s` din `-p` (`SuiteMark` în părinte).
-- **Fără `-s`:** nu întrerupe banda la fiecare caz/suită; `(end/left N)` / handoff ca în CR-ul `-p`.
-- **Cu `-s`:** ca **`-p` + `-s`**: `-%d/W: suite (start)` înainte de **`===`**; handoff **`(done) => (start)`** după `par_progress_finish_line`; la furat `-%d/W: suite #id (steal)` (intercalat cu banda `;`/`.`). **`(end/left)`** ca la `-p`.
-- **Fără `-s`:** handoff și furat tăcute; **`(end/left)`** amânat la wrap.
+- **Fără `-s`:** nu întrerupe banda la fiecare caz/suită; `(end/left N)` amânat la wrap (ca CR-ul `-p` fără `-s`).
+- **Cu `-s`:** `-%d/W: suite (start)` înainte de **`===`**; handoff **`(done) => (start)`** după `par_progress_finish_line`; **`(end/left)`** când workerul primește shutdown (după `(total/total)`). **Fără** repetarea `===` la schimb de caz sau suită.
 - **Fără** repetarea `===` la schimb de caz sau suită.
+
+### Parallel output style (`pstyle` / `-y`) — decizie produs (neimplementat încă)
+
+Stil de afișare pentru **orice** **`-pN`** (suite-only **și** fill). Un singur nivel activ (întreg).
+
+| Formă | Nivel | Comportament |
+|--------|--------|----------------|
+| *(absent)*, **`--pstyle0`**, **`-y0`** | **0** (implicit) | Fără linii **`(steal)`** (și fără alte extra-uri viitoare de nivel 1). |
+| **`--pstyle1`**, **`-y1`** | **1** | La **`--pfill`**: `-%d/W: suite #id (steal)` la fiecare claim furat — **independent** de **`-s`**. La **`-pN` fără fill**: nivel 1 = **no-op** acum; rezervat pentru viitor pe același ax. |
+| **`--pstyle2`…`--pstyle9`**, **`-y2`…`-y9`** | 2–9 | **Eroare** („unknown parallel output style” sau similar) până se documentează și implementează. |
+| **`-y`** fără cifră | — | **Eroare**. |
+
+**Implementare curentă (temporar, până la `pstyle`):** `(steal)` este legat de **`-s`** — de înlocuit cu **`pstyle >= 1`** conform tabelului de mai sus.
+
+Niveluri viitoare (**2, 3, 4…**) vor extinde același `pstyle` fără flaguri noi; doar 0–1 documentate la prima livrare.
 
 ### Flaguri problematice
 

@@ -274,6 +274,10 @@ static int assign_run_case(int wr_fd, const char *suite, int id) {
     return write(wr_fd, buf, strlen(buf)) == (ssize_t)strlen(buf) ? 0 : -1;
 }
 
+static int assign_wait(int wr_fd) {
+    return write(wr_fd, "wait\t\n", 6) == 6 ? 0 : -1;
+}
+
 static int fill_suites_free(FillSuite *suites, int nsuites) {
     int i;
 
@@ -450,6 +454,9 @@ int run_tests_fill_worker_main(const char *repo, FlatCase *cases, int ncases,
         }
         if (assign_line[0] == '\0') {
             return exit_fail ? 1 : 0;
+        }
+        if (strncmp(assign_line, "wait\t", 5) == 0) {
+            continue;
         }
         if (strncmp(assign_line, "run\t", 4) == 0) {
             char suite[FLAT_CASE_SUITE_LEN];
@@ -830,6 +837,10 @@ static int fill_dispatch_work(WorkerProc *w, int W, FillSuite *suites, int nsuit
             fflush(stdout);
         }
         return assign_run_case(w->assign_wr, suite, id);
+    }
+
+    if (prog->run < prog->total) {
+        return assign_wait(w->assign_wr);
     }
 
     workers_left = active_workers - 1;
@@ -1353,11 +1364,6 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
                     } else if (strcmp(status, "skip") == 0) {
                         skipped++;
                     }
-                }
-                if (!w->fill_stopping &&
-                    fill_dispatch_work(w, W, fill_suites, nsuites, &suite_q, &prog, active_workers,
-                                       show_suites, &stole) != 0) {
-                    any_child_fail = 1;
                 }
             }
         }
