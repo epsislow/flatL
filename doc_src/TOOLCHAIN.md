@@ -482,15 +482,17 @@ Harness cases that invoke **`make`** coordinate through an exclusive lock on **`
 | **0** (omit, **`-y0`**) | Normal parallel output. |
 | **1** | With **`--pfill`**: **`-%d/W: suite #id (steal)`** on each stolen case (independent of **`-s`**). Suite-only **`-p`**: no-op. |
 | **2** | Before **`Passed:`**, a **`===`** line then one line per worker slot: **`-%d/W: N suites (M cases)`** or with fill **`(M cases + S steal)`** (always **`+ 0 steal`** when **S=0**). |
-| **3** | Every **20 s**: closes the dot line, then **`===`** and per-slot lines (suffix: suite name, **`-steal-`**, **`-end-`**, or **`-idle-`**). Run **&lt; 20 s** → no periodic block; final footer uses **`===`** like style **2** (no suffix). No live **`(steal)`** lines. |
-| **4–9** | Error. **`-y`** without a digit → error. Only one **`-yN`** / **`--pstyleN`** per command. |
+| **3** | Every **20 s**: **`===`** and per-slot **cumulative** stats (suffix: suite name, **`-steal-`**, **`-end-`**, **`-idle-`**). Run **&lt; 20 s** → no periodic block; final footer cumulative like **2**. |
+| **4** | Like **3**, but periodic line uses **(+Δ cases + Δ steal)** ( **`suites`** still cumulative); **(+0 …)** shown when idle in interval; final footer **cumulative** like **2**. |
+| **5–9** | Error. **`-y`** without a digit → error. Only one **`-yN`** per command. |
 
 ```bash
 bin/run_tests json io types math -p4 -v
 bin/run_tests -v -p5 -x dbmar_mysql dbmar_mariadb -s --pfill
 bin/run_tests -p2 str io json -f -y1    # fill + log stolen cases
 bin/run_tests -p2 str io json -f -y2    # fill + per-worker summary before Passed
-bin/run_tests -p5 -f -y3              # + worker stats every 20s while running
+bin/run_tests -p5 -f -y3              # + cumulative worker stats every 20s
+bin/run_tests -p5 -f -y4              # + delta stats per 20s interval
 ```
 
 `-o` / `--outlive` forwards child stdout/stderr as it arrives for cases that set **`outlive = true`** in `case.toml` (other cases keep buffered capture even when `-o` is passed). On POSIX the runner uses a pseudo-TTY so line-oriented output is not block-buffered on a pipe. Captured output used by assertions is still retained (tail buffer). Without `-o`, `show_output = true` replays captured output after the case as before.
@@ -564,7 +566,7 @@ bin/run_tests bench --categ=bench   # suite + category
 | `-c` | Bypass native C object/launcher cache for selected tests |
 | `-pN` / `--parallel-suites=N` | Parallel suite workers (**2–16**); POSIX only; not with **`-o`** |
 | `-f` / `--pfill` with **`-pN`** | Parallel **fill** (suite-first, then steal unstarted cases); not with **`-e`** or **`-o`** |
-| `-yN` / `--pstyleN` with **`-p`** | Parallel output style (**0** default; **1** = live **`(steal)`**; **2** = final worker summary; **3** = summary every **20 s** + final as **2**); one per run; **4–9** rejected |
+| `-yN` / `--pstyleN` with **`-p`** | Parallel output style (**0**–**4**); **3** = cumulative periodic; **4** = delta periodic; footer **2/3/4** cumulative; one per run; **5–9** rejected |
 | `-s` with **`-p`** | **`(done) => (start)`** on handoff (closes dot line first); **`(end/left)`** right after closing the dot line. Without **`-s`**, handoff is silent and **`(end/left)`** appears after the next **`(k/total)`** wrap |
 | **`-x`** / **`--exclude`** | Omit suites or `suite[id]` from the selection; include filters must appear before **`-x`** |
 | `--flatl` | Pipeline driver: **`[flatl]`** section or fallback (see **`make test-flatl`**) |

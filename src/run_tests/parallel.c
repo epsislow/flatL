@@ -38,6 +38,8 @@ typedef struct {
 typedef struct {
     int cases_owned;
     int cases_steal;
+    int snap_cases_owned;
+    int snap_cases_steal;
     char suites[RUN_TESTS_MAX_SUITES][FLAT_CASE_SUITE_LEN];
     int suite_n;
 } WorkerSlotStats;
@@ -734,51 +736,71 @@ static const char *worker_stats_live_suffix(const WorkerProc *w, int with_fill) 
 }
 
 static void par_print_worker_stats_lines(const WorkerProc *workers, int nw, int W, int with_fill,
-                                         int live_suffix) {
+                                         int live_suffix, int delta_mode) {
     int i;
 
     for (i = 0; i < nw; i++) {
         const WorkerProc *w = &workers[i];
         const WorkerSlotStats *st = &w->stats;
         const char *suffix = live_suffix ? worker_stats_live_suffix(w, with_fill) : NULL;
+        int co = st->cases_owned;
+        int cs = st->cases_steal;
+
+        if (delta_mode && live_suffix) {
+            co = st->cases_owned - st->snap_cases_owned;
+            cs = st->cases_steal - st->snap_cases_steal;
+        }
 
         if (with_fill) {
-            if (live_suffix) {
-                printf("-%d/%d: %d suites (%d cases + %d steal) %s\n", w->slot, W, st->suite_n,
-                       st->cases_owned, st->cases_steal, suffix);
+            if (live_suffix && delta_mode) {
+                printf("-%d/%d: %d suites (+%d cases + %d steal) %s\n", w->slot, W, st->suite_n,
+                       co, cs, suffix);
+            } else if (live_suffix) {
+                printf("-%d/%d: %d suites (%d cases + %d steal) %s\n", w->slot, W, st->suite_n, co,
+                       cs, suffix);
             } else {
-                printf("-%d/%d: %d suites (%d cases + %d steal)\n", w->slot, W, st->suite_n,
-                       st->cases_owned, st->cases_steal);
+                printf("-%d/%d: %d suites (%d cases + %d steal)\n", w->slot, W, st->suite_n, co,
+                       cs);
             }
+        } else if (live_suffix && delta_mode) {
+            printf("-%d/%d: %d suites (+%d cases) %s\n", w->slot, W, st->suite_n, co, suffix);
         } else if (live_suffix) {
-            printf("-%d/%d: %d suites (%d cases) %s\n", w->slot, W, st->suite_n, st->cases_owned,
-                   suffix);
+            printf("-%d/%d: %d suites (%d cases) %s\n", w->slot, W, st->suite_n, co, suffix);
         } else {
-            printf("-%d/%d: %d suites (%d cases)\n", w->slot, W, st->suite_n, st->cases_owned);
+            printf("-%d/%d: %d suites (%d cases)\n", w->slot, W, st->suite_n, co);
         }
     }
     fflush(stdout);
 }
 
 static void par_print_worker_stats_block(const WorkerProc *workers, int nw, int W, int with_fill,
-                                         int live_suffix) {
+                                         int live_suffix, int delta_mode) {
     printf("===\n");
-    par_print_worker_stats_lines(workers, nw, W, with_fill, live_suffix);
+    par_print_worker_stats_lines(workers, nw, W, with_fill, live_suffix, delta_mode);
+}
+
+static void worker_stats_snap_save(WorkerProc *workers, int nw) {
+    int i;
+
+    for (i = 0; i < nw; i++) {
+        workers[i].stats.snap_cases_owned = workers[i].stats.cases_owned;
+        workers[i].stats.snap_cases_steal = workers[i].stats.cases_steal;
+    }
 }
 
 static void par_print_pstyle_final_summary(const WorkerProc *workers, int nw, int W,
                                            int parallel_pstyle, int with_fill) {
-    if (parallel_pstyle != 2 && parallel_pstyle != 3) {
+    if (parallel_pstyle != 2 && parallel_pstyle != 3 && parallel_pstyle != 4) {
         return;
     }
-    par_print_worker_stats_block(workers, nw, W, with_fill, 0);
+    par_print_worker_stats_block(workers, nw, W, with_fill, 0, 0);
 }
 
 static int par_pstyle_poll_timeout_ms(int parallel_pstyle, double next_tick_ms) {
     double now;
     double remain;
 
-    if (parallel_pstyle != 3) {
+    if (parallel_pstyle != 3 && parallel_pstyle != 4) {
         return -1;
     }
     now = flat_time_monotonic_ms();
@@ -804,10 +826,15 @@ static void par_progress_finish_line(ParProgress *p) {
     }
 }
 
-static void par_pstyle3_snapshot(ParProgress *prog, const WorkerProc *workers, int nw, int W,
-                                 int with_fill) {
+static void par_pstyle_periodic_snapshot(ParProgress *prog, WorkerProc *workers, int nw, int W,
+                                         int with_fill, int parallel_pstyle) {
+    int delta_mode = parallel_pstyle == 4;
+
     par_progress_finish_line(prog);
-    par_print_worker_stats_block(workers, nw, W, with_fill, 1);
+    par_print_worker_stats_block(workers, nw, W, with_fill, 1, delta_mode);
+    if (delta_mode) {
+        worker_stats_snap_save(workers, nw);
+    }
 }
 
 static void par_progress_dot(ParProgress *p, const char *suite, const char *status, int dot_alt) {
@@ -1105,7 +1132,7 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
     fflush(stdout);
 
     {
-        double pstyle3_next_ms = session_t0 + PAR_PSTYLE3_INTERVAL_MS;
+        double pstyle_tick_next_ms = session_t0 + PAR_PSTYLE3_INTERVAL_MS;
 
         while (active_workers > 0) {
             struct pollfd pfds[RUN_TESTS_MAX_WORKERS];
@@ -1126,19 +1153,19 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
                 break;
             }
             pi = poll(pfds, (nfds_t)nfds,
-                      par_pstyle_poll_timeout_ms(parallel_pstyle, pstyle3_next_ms));
+                      par_pstyle_poll_timeout_ms(parallel_pstyle, pstyle_tick_next_ms));
             if (pi < 0) {
                 if (errno == EINTR) {
                     continue;
                 }
                 break;
             }
-            if (pi == 0 && parallel_pstyle == 3) {
+            if (pi == 0 && (parallel_pstyle == 3 || parallel_pstyle == 4)) {
                 double now = flat_time_monotonic_ms();
 
-                if (now >= pstyle3_next_ms) {
-                    par_pstyle3_snapshot(&prog, workers, nw, W, 0);
-                    pstyle3_next_ms += PAR_PSTYLE3_INTERVAL_MS;
+                if (now >= pstyle_tick_next_ms) {
+                    par_pstyle_periodic_snapshot(&prog, workers, nw, W, 0, parallel_pstyle);
+                    pstyle_tick_next_ms += PAR_PSTYLE3_INTERVAL_MS;
                 }
                 continue;
             }
@@ -1395,7 +1422,7 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
     fflush(stdout);
 
     {
-        double pstyle3_next_ms = session_t0 + PAR_PSTYLE3_INTERVAL_MS;
+        double pstyle_tick_next_ms = session_t0 + PAR_PSTYLE3_INTERVAL_MS;
 
         while (active_workers > 0) {
             struct pollfd pfds[RUN_TESTS_MAX_WORKERS];
@@ -1416,19 +1443,19 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
                 break;
             }
             pi = poll(pfds, (nfds_t)nfds,
-                      par_pstyle_poll_timeout_ms(parallel_pstyle, pstyle3_next_ms));
+                      par_pstyle_poll_timeout_ms(parallel_pstyle, pstyle_tick_next_ms));
             if (pi < 0) {
                 if (errno == EINTR) {
                     continue;
                 }
                 break;
             }
-            if (pi == 0 && parallel_pstyle == 3) {
+            if (pi == 0 && (parallel_pstyle == 3 || parallel_pstyle == 4)) {
                 double now = flat_time_monotonic_ms();
 
-                if (now >= pstyle3_next_ms) {
-                    par_pstyle3_snapshot(&prog, workers, nw, W, 1);
-                    pstyle3_next_ms += PAR_PSTYLE3_INTERVAL_MS;
+                if (now >= pstyle_tick_next_ms) {
+                    par_pstyle_periodic_snapshot(&prog, workers, nw, W, 1, parallel_pstyle);
+                    pstyle_tick_next_ms += PAR_PSTYLE3_INTERVAL_MS;
                 }
                 continue;
             }

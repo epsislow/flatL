@@ -104,8 +104,9 @@ static void print_help(const char *prog) {
     printf("  -yN, --pstyleN             parallel output style for -p (default 0; one per run):\n");
     printf("                             0 = normal; 1 = log each stolen case under --pfill;\n");
     printf("                             2 = per-worker summary before Passed;\n");
-    printf("                             3 = same summary every 20s (working/end) + final as 2;\n");
-    printf("                             4–9 rejected; only one -yN per command\n");
+    printf("                             3 = cumulative stats every 20s + final as 2;\n");
+    printf("                             4 = delta cases/steal every 20s + cumulative final;\n");
+    printf("                             5–9 rejected; only one -yN per command\n");
     printf("  --flatl                    pipeline: [flatl] in case.toml, else compile+run fallback\n");
     printf("  --categ=TAG[,TAG...]       run cases with categ TAG (default run: categ=default)\n");
     printf("  --categ=all                all categories (same as make test-all)\n");

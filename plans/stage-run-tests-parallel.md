@@ -187,8 +187,9 @@ Stil **opțional** de output pentru **orice** **`-pN`** (paralel **suite-only** 
 | *(absent)*, **`-y0`**, **`--pstyle0`** | **0** | implementat | Output paralel normal (fără extra-uri pstyle). |
 | **`-y1`**, **`--pstyle1`** | **1** | implementat | Cu **`--pfill`**: linie live **`-%d/W: suite #id (steal)`** la fiecare claim furat. **Fără fill**: no-op. **Independent** de **`-s`**. |
 | **`-y2`**, **`--pstyle2`** | **2** | implementat | Rezumat per worker **înainte** de **`Passed:`** (vezi **`pstyle2`**). **Fără** steal live. |
-| **`-y3`**, **`--pstyle3`** | **3** | implementat | Snapshot la **20 s** (vezi **`pstyle3`**) + **același footer** ca **`pstyle2`**. **Fără** steal live **`pstyle1`**. |
-| **`-y4`…`9`**, **`--pstyle4`…`9`** | 4–9 | — | **Eroare** până la documentare + implementare. |
+| **`-y3`**, **`--pstyle3`** | **3** | implementat | Snapshot la **20 s**, contoare **cumulate** (vezi **`pstyle3`**) + footer ca **`pstyle2`**. **Fără** steal live. |
+| **`-y4`**, **`--pstyle4`** | **4** | implementat | Ca **`pstyle3`**, snapshot = **delta** `cases`/`steal` (vezi **`pstyle4`**). Footer **cumulativ**. |
+| **`-y5`…`9`**, **`--pstyle5`…`9`** | 5–9 | — | **Eroare** până la documentare + implementare. |
 | **`-y`** fără cifră | — | implementat | **Eroare**. |
 | **A doua** **`-yN`** sau **`--pstyleM`** în aceeași comandă | — | implementat | **Eroare** (ex. **`-y1 -y2`**, **`-y2 -y3`** interzise; nu „ultimul câștigă”). |
 
@@ -205,7 +206,7 @@ Passed: … Failed: … Total: …
 Total tests time: …
 ```
 
-tipărește **`===`** pe linie proprie, apoi **câte o linie per slot** worker, în ordine **`k = 1 … W`** (la fel pentru snapshot **`pstyle3`** și footer **`pstyle2`** / final **`pstyle3`**):
+tipărește **`===`** pe linie proprie, apoi **câte o linie per slot** worker, în ordine **`k = 1 … W`** (footer **`pstyle2`** / **`pstyle3`** / **`pstyle4`**; snapshot **`pstyle3`** cumulativ, **`pstyle4`** delta):
 
 **Fără `--pfill`** (paralel suite-only):
 
@@ -287,17 +288,44 @@ Verificare: **Σ (cases + steal)** pe toți workerii = **`Total`** din summary (
 -1/2: 2 suites (20 cases) io
 -2/2: 2 suites (37 cases) -end-
 ```
-- La **fill**, în practică toți rămân **`working`** până la închiderea globală (protocol **`wait`**). Orice linie **cu fill** (snapshot **`pstyle3`** sau footer **`pstyle2`**) include **mereu** **`+ S steal`**, inclusiv **`+ 0 steal`** când workerul n-a furat încă.
+- La **fill**, în practică toți rămân activi până la închiderea globală (protocol **`wait`**). Orice linie **cu fill** (snapshot sau footer **`pstyle2`**) include **mereu** **`+ S steal`**, inclusiv **`+ 0 steal`**.
 
-**La final:** același bloc ca **`pstyle2`** (fără `working`/`end`), apoi **`Passed:`** / **`Total tests time:`**.
+**La final:** același bloc ca **`pstyle2`** (fără sufix suită), apoi **`Passed:`** / **`Total tests time:`**.
 
-**Nu include:** linii live **`(steal)`** din **`pstyle1`** — alege **`-y1`** sau **`-y3`**, nu ambele.
+**Nu include:** linii live **`(steal)`** din **`pstyle1`**.
 
-##### Implementare (schita)
+#### `pstyle4` — snapshot periodic **delta** + footer cumulativ (implementat)
 
-- Timer în bucla **`poll`** din **`run_tests_parallel_run`** / **`run_tests_parallel_fill_run`**.
-- Funcție comună de print per slot (snapshot vs footer: parametru `show_state` / `final`).
-- Stare **`end`**: `!workers[i].active` sau flag shutdown echivalent **`fill_stopping`** după assign gol.
+La fel ca **`-y3`** pentru timer (**20 s**), **`===`**, întrerupere bandă, sufixe per slot (nume suită / **`-steal-`** / **`-end-`** / **`-idle-`**), run **< 20 s** fără periodic. **Fără** linii live **`(steal)`** (**`pstyle1`**).
+
+| Decizie | Regulă |
+|---------|--------|
+| **Footer final** | **Mereu cumulativ** — identic cu **`pstyle2`** / final **`pstyle3`** (nu delta). |
+| **Snapshot periodic** | **`suites`** = **cumulativ** (ca **`-y3`**). **`cases`** / **`steal`** pe linie = **delta** de la **ultimul** snapshot (sau de la 0 la primul tick). |
+| **Delta zero** | **Afișăm** linia: `(+0 cases + 0 steal)` cu fill, `(+0 cases)` fără fill — nu omitem slotul. |
+| **Fill + delta** | Formă: `-k/W: N suites (+Δcases + Δsteal) suffix` — **`+ 0 steal`** explicit când Δsteal = 0. |
+| **CLI** | **Un singur** **`-yN`**; **nu** combinați **`-y1`…`-y4`**. |
+
+**Exemplu periodic (cu `--pfill`)** — valorile din paranteză sunt doar ultimele 20 s:
+
+```text
+===
+-1/5: 22 suites (+4 cases + 0 steal) io
+-2/5: 12 suites (+31 cases + 2 steal) -steal-
+```
+
+**Exemplu footer** — tot cumulativ, ca **`-y2`**:
+
+```text
+===
+-1/5: 22 suites (366 cases + 0 steal)
+```
+
+##### Contorizare (implementare)
+
+- Păstrează **totaluri** per worker (`WorkerSlotStats`).
+- Per worker, după fiecare snapshot **`-y4`**: salvează baseline `(cases_owned, cases_steal)`; la următorul tick: `Δ = total − baseline`; după print, baseline := total.
+- Print snapshot: flag `delta_mode` vs footer `cumulativ` (același helper ca **`-y3`**, alt format numeric).
 
 #### Relație între niveluri
 
@@ -305,10 +333,11 @@ Verificare: **Σ (cases + steal)** pe toți workerii = **`Total`** din summary (
 |-------|----------------|------------|
 | **0** | bandă (+ `-s` opțional) | — |
 | **1** | + linii **`(steal)`** (doar fill) | — |
-| **2** | ca **0** (fără steal live) | + rezumat per worker (static) |
-| **3** | + snapshot la **20 s** (`working` / `end`) | + **același** rezumat ca **2** |
+| **2** | ca **0** (fără steal live) | + rezumat per worker (static, cumulativ) |
+| **3** | + snapshot la **20 s** (cumulativ + sufix) | + rezumat cumulativ ca **2** |
+| **4** | + snapshot la **20 s** (**delta** cases/steal, **suites** cumulativ + sufix) | + rezumat cumulativ ca **2** |
 
-**`-y1`**, **`-y2`**, **`-y3`** — **un singur** nivel per comandă; **eroare** la combinații.
+**`-y1`…`-y4`** — **un singur** nivel per comandă; **eroare** la combinații.
 
 ## Protocol copil → părinte (schita)
 

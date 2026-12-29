@@ -6,7 +6,7 @@
 #define RUN_TESTS_PARALLEL_MIN 2
 #define RUN_TESTS_PARALLEL_MAX 16
 /** Highest implemented parallel output style (`-yN` / `--pstyleN`); values above this are rejected. */
-#define RUN_TESTS_PARALLEL_PSTYLE_MAX 3
+#define RUN_TESTS_PARALLEL_PSTYLE_MAX 4
 
 typedef struct {
     char suite[FLAT_CASE_SUITE_LEN];
