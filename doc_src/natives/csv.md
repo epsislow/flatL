@@ -41,8 +41,11 @@ it controls the bytes emitted between rows.
 
 Selects UTF-8, UTF-8 with BOM, or UTF-16 little-/big-endian. Readers normally
 auto-detect a BOM; use an explicit setting when a UTF-16 file has no BOM or
-when the source encoding is known. Writers use UTF-8 when encoding remains
-automatic; UTF-8-BOM and UTF-16 output include a BOM when flushed.
+when the source encoding is known. Invalid UTF-16 code units are decoded as
+U+FFFD; an incomplete trailing code unit is also replaced. UTF-16 output
+conversion rejects malformed UTF-8 rather than emitting invalid surrogate
+values. Writers use UTF-8 when encoding remains automatic; UTF-8-BOM and
+UTF-16 output include a BOM when flushed.
 
 ### `csv.setQuote(sess, quote)`
 

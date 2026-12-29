@@ -614,12 +614,22 @@ static int utf8_push(char **buf, size_t *cap, size_t *used, unsigned int cp) {
         seq[3] = (unsigned char)(0x80u | (cp & 0x3fu));
         n = 4;
     }
+    if (*used > SIZE_MAX - n - 1) {
+        return -1;
+    }
     need = *used + n + 1;
     if (need > *cap) {
-        size_t nc = *cap ? *cap * 2 : 4096;
+        size_t nc = *cap ? *cap : 4096;
         char *nb;
         while (nc < need) {
+            if (nc > SIZE_MAX / 2) {
+                nc = need;
+                break;
+            }
             nc *= 2;
+        }
+        if (nc < need) {
+            return -1;
         }
         nb = realloc(*buf, nc);
         if (!nb) {
@@ -642,7 +652,7 @@ int flat_csv_utf16_to_utf8(const unsigned char *data, size_t data_len, FlatCsvEn
     size_t off;
     int le;
 
-    if (!data || !out_utf8 || !out_len) {
+    if ((!data && data_len != 0) || !out_utf8 || !out_len) {
         return -1;
     }
     if (enc != FLAT_CSV_ENC_UTF16_LE && enc != FLAT_CSV_ENC_UTF16_BE) {
@@ -650,7 +660,7 @@ int flat_csv_utf16_to_utf8(const unsigned char *data, size_t data_len, FlatCsvEn
     }
     le = enc == FLAT_CSV_ENC_UTF16_LE;
     off = utf16_bom_skip(data, data_len, enc);
-    while (off + 1 < data_len) {
+    while (data_len - off >= 2) {
         uint16_t cu;
         unsigned int cp;
         if (le) {
@@ -661,21 +671,22 @@ int flat_csv_utf16_to_utf8(const unsigned char *data, size_t data_len, FlatCsvEn
         off += 2;
         if (cu >= 0xd800u && cu <= 0xdbffu) {
             uint16_t lo;
-            if (off + 1 >= data_len) {
-                cp = 0xfffd;
-            } else {
+            if (data_len - off >= 2) {
                 if (le) {
                     lo = (uint16_t)(data[off] | ((uint16_t)data[off + 1] << 8));
                 } else {
                     lo = (uint16_t)(((uint16_t)data[off] << 8) | data[off + 1]);
                 }
-                off += 2;
                 if (lo >= 0xdc00u && lo <= 0xdfffu) {
-                    cp =
-                        0x10000u + (((unsigned int)(cu - 0xd800u) << 10) | (unsigned int)(lo - 0xdc00u));
+                    off += 2;
+                    cp = 0x10000u + (((unsigned int)(cu - 0xd800u) << 10) |
+                                     (unsigned int)(lo - 0xdc00u));
                 } else {
+                    /* Preserve the following code unit; only the high surrogate is invalid. */
                     cp = 0xfffd;
                 }
+            } else {
+                cp = 0xfffd;
             }
         } else if (cu >= 0xdc00u && cu <= 0xdfffu) {
             cp = 0xfffd;
@@ -686,6 +697,11 @@ int flat_csv_utf16_to_utf8(const unsigned char *data, size_t data_len, FlatCsvEn
             free(buf);
             return -1;
         }
+    }
+    /* An incomplete final UTF-16 code unit is represented by U+FFFD. */
+    if (off < data_len && utf8_push(&buf, &cap, &used, 0xfffdu) != 0) {
+        free(buf);
+        return -1;
     }
     *out_utf8 = buf ? buf : calloc(1, 1);
     if (!*out_utf8) {
@@ -716,19 +732,19 @@ static int utf8_next_cp(const char *s, size_t len, size_t *pos, unsigned int *ou
         *pos = i + 1;
         return 0;
     }
-    if ((c0 & 0xe0u) == 0xc0u) {
+    if (c0 >= 0xc2u && c0 <= 0xdfu) {
         need = 2;
         cp = c0 & 0x1fu;
-    } else if ((c0 & 0xf0u) == 0xe0u) {
+    } else if (c0 >= 0xe0u && c0 <= 0xefu) {
         need = 3;
         cp = c0 & 0x0fu;
-    } else if ((c0 & 0xf8u) == 0xf0u) {
+    } else if (c0 >= 0xf0u && c0 <= 0xf4u) {
         need = 4;
         cp = c0 & 0x07u;
     } else {
         return -1;
     }
-    if (i + (size_t)need > len) {
+    if ((size_t)need > len - i) {
         return -1;
     }
     for (j = 1; j < need; j++) {
@@ -737,6 +753,12 @@ static int utf8_next_cp(const char *s, size_t len, size_t *pos, unsigned int *ou
             return -1;
         }
         cp = (cp << 6) | (c & 0x3fu);
+    }
+    /* Reject overlong forms, UTF-16 surrogate values, and non-Unicode scalars. */
+    if ((need == 2 && cp < 0x80u) || (need == 3 && cp < 0x800u) ||
+        (need == 4 && cp < 0x10000u) || (cp >= 0xd800u && cp <= 0xdfffu) ||
+        cp > 0x10ffffu) {
+        return -1;
     }
     *out_cp = cp;
     *pos = i + (size_t)need;
@@ -757,12 +779,22 @@ static int u16_push(unsigned char **buf, size_t *cap, size_t *used, uint16_t cu,
         b[0] = (unsigned char)((cu >> 8) & 0xffu);
         b[1] = (unsigned char)(cu & 0xffu);
     }
+    if (*used > SIZE_MAX - 2) {
+        return -1;
+    }
     need = *used + 2;
     if (need > *cap) {
-        size_t nc = *cap ? *cap * 2 : 4096;
+        size_t nc = *cap ? *cap : 4096;
         unsigned char *nb;
         while (nc < need) {
+            if (nc > SIZE_MAX / 2) {
+                nc = need;
+                break;
+            }
             nc *= 2;
+        }
+        if (nc < need) {
+            return -1;
         }
         nb = realloc(*buf, nc);
         if (!nb) {

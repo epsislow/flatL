@@ -1,0 +1,7 @@
+suite = "csv"
+id = 39
+desc = "CSV Unicode conversion handles malformed UTF-16 and rejects non-scalar UTF-8"
+kind = "exec"
+cmd = "cc -std=c99 -I{root}/include {root}/test/cases/csv/039_encoding_edge_cases/encoding_test.c {root}/src/common/flat_csv.c -o {tmp}/csv_encoding_test && {tmp}/csv_encoding_test"
+expect_exit = 0
+stdout_contains = "csv-encoding-edge-cases-ok"
