@@ -68,7 +68,7 @@ line ending or the quote character itself. The default quote is `"`.
 | `nextRecord(id)` | OBJECT | `csv.nextRecord` |
 | `getCollection(id, offset, limit)` | OBJECT (column-oriented) | `csv.getCollection`, `csv.objHeaders.length` |
 
-CSV records are read through a **65,536-byte record buffer** (maximum **65,535
+CSV records are read through a **65,536-byte record buffer** (maximum **65,536
 bytes per record**) and the parser accepts up to **1024 fields** in a row. The
 object-shaped APIs (`setObjHeaders`, `nextRecord`, `getCollection`,
 `writeRecords`, and `writeCollection`) are limited by the FlatL OBJECT key

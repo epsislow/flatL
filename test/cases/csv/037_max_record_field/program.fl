@@ -1,0 +1,20 @@
+use native csv
+use native list with L
+
+#main
+  fp = file.createCtx('large.csv')
+  for(512, i, "#write_chunk")
+  file.close(fp)
+  fp = file.readCtx('large.csv')
+  rid = csv.reader(fp)
+  row = csv.next(rid)
+  csv.close(rid)
+  file.close(fp)
+  L.get(row, 0) -> value
+  str.len(value) == 65536
+  io.outln('csv-large-field-ok')
+  OK
+
+#write_chunk
+  file.write(fp, 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx')
+  next

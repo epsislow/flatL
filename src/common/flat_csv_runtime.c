@@ -862,7 +862,7 @@ static int read_record_into_buf(FILE *fp, FlatCsvSession *s, char *buf, size_t b
             if (c == (unsigned char)s->fmt.quote) {
                 int n = sess_getc(s, fp);
                 if (n == (unsigned char)s->fmt.quote) {
-                    if (o + 1 >= buf_sz) {
+                    if (o >= buf_sz) {
                         return -1;
                     }
                     buf[o++] = (char)s->fmt.quote;
@@ -874,7 +874,7 @@ static int read_record_into_buf(FILE *fp, FlatCsvSession *s, char *buf, size_t b
                 in_quotes = 0;
                 continue;
             }
-            if (o + 1 >= buf_sz) {
+            if (o >= buf_sz) {
                 return -1;
             }
             buf[o++] = (char)c;
@@ -894,7 +894,7 @@ static int read_record_into_buf(FILE *fp, FlatCsvSession *s, char *buf, size_t b
             s->pos = sess_tell(s, fp);
             break;
         }
-        if (o + 1 >= buf_sz) {
+        if (o >= buf_sz) {
             return -1;
         }
         buf[o++] = (char)c;
@@ -1143,7 +1143,7 @@ static int csv_reader_cols_at_internal(FlatCsvRuntime *rt, FlatFileTable *files,
                                        int row, int *out_cols) {
     FlatCsvSession *session = sess_by_id(rt, rid);
     FILE *fp;
-    char arena_buf[FLAT_CSV_RECORD_SZ];
+    char arena_buf[FLAT_CSV_ARENA_SZ];
     FlatCsvArena arena = {arena_buf, sizeof arena_buf, 0};
     char *fields[FLAT_CSV_MAX_FIELDS];
     size_t lens[FLAT_CSV_MAX_FIELDS];
@@ -1191,7 +1191,7 @@ int flat_csv_reader_get_cells(FlatCsvRuntime *rt, FlatFileTable *files, uint32_t
         FlatValue row_vals[FLAT_LIST_MAX_ELEMS];
         uint32_t row_ids[FLAT_LIST_MAX_ELEMS];
         {
-            char arena_buf[FLAT_CSV_RECORD_SZ];
+            char arena_buf[FLAT_CSV_ARENA_SZ];
             FlatCsvArena arena = {arena_buf, sizeof arena_buf, 0};
             for (y = 0; y < yLen; y++) {
             char *fields[FLAT_CSV_MAX_FIELDS];
@@ -1241,7 +1241,7 @@ int flat_csv_reader_get_cells(FlatCsvRuntime *rt, FlatFileTable *files, uint32_t
         if (xLen > FLAT_CSV_MAX_FIELDS) {
             return panic_msg(panic, panic_sz, "csv.getCells");
         }
-        char arena_buf[FLAT_CSV_RECORD_SZ];
+        char arena_buf[FLAT_CSV_ARENA_SZ];
         FlatCsvArena arena = {arena_buf, sizeof arena_buf, 0};
         for (r = 0; r < xLen; r++) {
             FlatValue cells[FLAT_LIST_MAX_ELEMS];

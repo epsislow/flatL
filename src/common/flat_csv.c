@@ -244,19 +244,26 @@ int flat_csv_detect_encoding(const unsigned char *data, size_t data_len, FlatCsv
     return 0;
 }
 
-static int arena_push_field(FlatCsvArena *arena, const char *bytes, size_t len, char **out_ptr) {
-    if (!arena || !out_ptr) {
+static int arena_field_append(FlatCsvArena *arena, size_t field_start, size_t *field_len,
+                              char value) {
+    if (!arena || !field_len || field_start > arena->cap ||
+        *field_len >= arena->cap - field_start) {
         return -1;
     }
-    if (arena->used + len + 1 > arena->cap) {
+    arena->base[field_start + *field_len] = value;
+    (*field_len)++;
+    return 0;
+}
+
+static int arena_field_finish(FlatCsvArena *arena, size_t field_start, size_t field_len,
+                              char **out_field) {
+    if (!arena || !out_field || field_start > arena->cap ||
+        field_len >= arena->cap - field_start) {
         return -1;
     }
-    *out_ptr = arena->base + arena->used;
-    if (len > 0 && bytes) {
-        memcpy(arena->base + arena->used, bytes, len);
-    }
-    arena->base[arena->used + len] = '\0';
-    arena->used += len + 1;
+    arena->base[field_start + field_len] = '\0';
+    *out_field = arena->base + field_start;
+    arena->used = field_start + field_len + 1;
     return 0;
 }
 
@@ -264,26 +271,26 @@ int flat_csv_parse_record(const char *buf, size_t buf_len, size_t *pos, char quo
                           FlatCsvArena *arena, char **out_fields, size_t *out_lens, int max_fields,
                           int *out_count) {
     int count = 0;
-    char field[8192];
+    size_t field_start;
     size_t flen = 0;
     size_t i;
     int in_quotes = 0;
 
-    if (!buf || !pos || !arena || !out_fields || !out_lens || !out_count || max_fields <= 0) {
+    if (!buf || !pos || !arena || !arena->base || !out_fields || !out_lens || !out_count ||
+        max_fields <= 0) {
         return -1;
     }
-    if (*pos > buf_len) {
+    if (*pos > buf_len || arena->used > arena->cap) {
         return -1;
     }
     arena->used = 0;
+    field_start = 0;
     i = *pos;
     while (i <= buf_len) {
         if (i == buf_len) {
             if (flen > 0 || count > 0) {
-                if (count >= max_fields) {
-                    return -1;
-                }
-                if (arena_push_field(arena, field, flen, &out_fields[count]) != 0) {
+                if (count >= max_fields ||
+                    arena_field_finish(arena, field_start, flen, &out_fields[count]) != 0) {
                     return -1;
                 }
                 out_lens[count] = flen;
@@ -298,10 +305,9 @@ int flat_csv_parse_record(const char *buf, size_t buf_len, size_t *pos, char quo
             if (in_quotes) {
                 if (c == quote) {
                     if (i + 1 < buf_len && buf[i + 1] == quote) {
-                        if (flen + 1 >= sizeof field) {
+                        if (arena_field_append(arena, field_start, &flen, quote) != 0) {
                             return -1;
                         }
-                        field[flen++] = quote;
                         i += 2;
                         continue;
                     }
@@ -309,10 +315,9 @@ int flat_csv_parse_record(const char *buf, size_t buf_len, size_t *pos, char quo
                     i++;
                     continue;
                 }
-                if (flen + 1 >= sizeof field) {
+                if (arena_field_append(arena, field_start, &flen, c) != 0) {
                     return -1;
                 }
-                field[flen++] = c;
                 i++;
                 continue;
             }
@@ -322,14 +327,13 @@ int flat_csv_parse_record(const char *buf, size_t buf_len, size_t *pos, char quo
                 continue;
             }
             if (c == sep) {
-                if (count >= max_fields) {
-                    return -1;
-                }
-                if (arena_push_field(arena, field, flen, &out_fields[count]) != 0) {
+                if (count >= max_fields ||
+                    arena_field_finish(arena, field_start, flen, &out_fields[count]) != 0) {
                     return -1;
                 }
                 out_lens[count] = flen;
                 count++;
+                field_start = arena->used;
                 flen = 0;
                 i++;
                 continue;
@@ -339,10 +343,8 @@ int flat_csv_parse_record(const char *buf, size_t buf_len, size_t *pos, char quo
                 if (i + 1 < buf_len && buf[i + 1] == '\n') {
                     adv = 2;
                 }
-                if (count >= max_fields) {
-                    return -1;
-                }
-                if (arena_push_field(arena, field, flen, &out_fields[count]) != 0) {
+                if (count >= max_fields ||
+                    arena_field_finish(arena, field_start, flen, &out_fields[count]) != 0) {
                     return -1;
                 }
                 out_lens[count] = flen;
@@ -352,10 +354,8 @@ int flat_csv_parse_record(const char *buf, size_t buf_len, size_t *pos, char quo
                 return 0;
             }
             if (c == '\n') {
-                if (count >= max_fields) {
-                    return -1;
-                }
-                if (arena_push_field(arena, field, flen, &out_fields[count]) != 0) {
+                if (count >= max_fields ||
+                    arena_field_finish(arena, field_start, flen, &out_fields[count]) != 0) {
                     return -1;
                 }
                 out_lens[count] = flen;
@@ -364,10 +364,9 @@ int flat_csv_parse_record(const char *buf, size_t buf_len, size_t *pos, char quo
                 *out_count = count;
                 return 0;
             }
-            if (flen + 1 >= sizeof field) {
+            if (arena_field_append(arena, field_start, &flen, c) != 0) {
                 return -1;
             }
-            field[flen++] = c;
             i++;
         }
     }
