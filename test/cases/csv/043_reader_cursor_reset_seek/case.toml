@@ -1,0 +1,9 @@
+suite = "csv"
+id = 43
+desc = "reader reset and setRow restore cursor state after EOF"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cd {tmp} && {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "a|1|0|a,b|0|c,d|true|false|0|0|a,b|c,d|true|1|0|c,d|true"

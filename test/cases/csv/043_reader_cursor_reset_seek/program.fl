@@ -1,0 +1,84 @@
+use native csv
+use native list
+
+#main
+  fp = file.createCtx('cursor.csv')
+  file.write(fp, 'a,b\nc,d')
+  file.close(fp)
+
+  fp = file.readCtx('cursor.csv')
+  rid = csv.reader(fp)
+
+  part = csv.nextCells(rid, 1)
+  list.get(part, 0) -> p
+  csv.getCol(rid) -> col
+  io.out(p)
+  io.out('|')
+  io.out(col)
+  io.out('|')
+
+  csv.getRow(rid) -> row
+  io.out(row)
+  io.out('|')
+  first = csv.next(rid)
+  list.get(first, 0) -> a
+  list.get(first, 1) -> b
+  io.out(a)
+  io.out(',')
+  io.out(b)
+  io.out('|')
+  csv.getCol(rid) -> col
+  io.out(col)
+  io.out('|')
+
+  second = csv.next(rid)
+  list.get(second, 0) -> c
+  list.get(second, 1) -> d
+  io.out(c)
+  io.out(',')
+  io.out(d)
+  io.out('|')
+  io.out(csv.isEof(rid))
+  io.out('|')
+
+  csv.reset(rid)
+  io.out(csv.isEof(rid))
+  io.out('|')
+  io.out(csv.getRow(rid))
+  io.out('|')
+  io.out(csv.getCol(rid))
+  io.out('|')
+  first = csv.next(rid)
+  list.get(first, 0) -> a
+  list.get(first, 1) -> b
+  io.out(a)
+  io.out(',')
+  io.out(b)
+  io.out('|')
+  second = csv.next(rid)
+  list.get(second, 0) -> c
+  list.get(second, 1) -> d
+  io.out(c)
+  io.out(',')
+  io.out(d)
+  io.out('|')
+  io.out(csv.isEof(rid))
+  io.out('|')
+
+  csv.setRow(rid, 1)
+  io.out(csv.getRow(rid))
+  io.out('|')
+  io.out(csv.getCol(rid))
+  io.out('|')
+  second = csv.next(rid)
+  list.get(second, 0) -> c
+  list.get(second, 1) -> d
+  io.out(c)
+  io.out(',')
+  io.out(d)
+  io.out('|')
+  io.out(csv.isEof(rid))
+  io.outln('')
+  csv.close(rid)
+  file.close(fp)
+  OK

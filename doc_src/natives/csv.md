@@ -100,6 +100,18 @@ the column cursor. `len` must be positive and the requested field range must fit
 inside the current record.
 
 
+The reader row cursor is zero-based and identifies the next record to consume:
+`getRow(rid)` starts at `0`, advances by one after each successful `next()`, and
+is set directly by `setRow(rid, row)`. The column cursor is also zero-based;
+`getCol(rid)` reports the next field for `nextCells()`. A successful `next()`
+resets the column cursor to `0`. `reset()` returns both cursors to `0`, and
+`setRow()` resets the column cursor to `0`; both operations clear the EOF state.
+
+`isEof(rid)` becomes true as soon as `next()` returns the final record, whether
+or not the file ends with a line ending. A final line ending does not require an
+extra `next()` call merely to discover EOF.
+
+
 ### Object records and collections
 
 `setObjHeaders(id, keys)` configures the property names used by `nextRecord()` and

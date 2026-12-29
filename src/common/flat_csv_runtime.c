@@ -849,6 +849,7 @@ static int read_record_into_buf(FILE *fp, FlatCsvSession *s, char *buf, size_t b
                                 size_t *out_len, int *at_eof) {
     size_t o = 0;
     int in_quotes = 0;
+    int ended_by_line_ending = 0;
     *out_len = 0;
     *at_eof = 0;
     if (sess_seek_set(s, fp, s->pos) != 0) {
@@ -909,6 +910,15 @@ static int read_record_into_buf(FILE *fp, FlatCsvSession *s, char *buf, size_t b
                 }
             }
             s->pos = sess_tell(s, fp);
+            ended_by_line_ending = 1;
+            {
+                int next = sess_getc(s, fp);
+                if (next == EOF) {
+                    *at_eof = 1;
+                } else {
+                    sess_ungetc(s, fp, next);
+                }
+            }
             break;
         }
         if (o >= buf_sz) {
@@ -916,7 +926,7 @@ static int read_record_into_buf(FILE *fp, FlatCsvSession *s, char *buf, size_t b
         }
         buf[o++] = (char)c;
     }
-    if (o == 0 && *at_eof) {
+    if (o == 0 && *at_eof && !ended_by_line_ending) {
         s->eof = 1;
         return 1;
     }

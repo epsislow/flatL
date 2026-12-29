@@ -1,0 +1,39 @@
+use native csv
+use native list
+
+#main
+  fp = file.createCtx('eof.csv')
+  file.writeln(fp, 'first')
+  file.writeln(fp, 'last')
+  file.close(fp)
+
+  fp = file.readCtx('eof.csv')
+  rid = csv.reader(fp)
+  row = csv.next(rid)
+  list.get(row, 0) -> value
+  io.out(value)
+  io.out('|')
+  io.out(csv.isEof(rid))
+  io.out('|')
+
+  row = csv.next(rid)
+  list.get(row, 0) -> value
+  io.out(value)
+  io.out('|')
+  io.out(csv.isEof(rid))
+  io.out('|')
+
+  csv.reset(rid)
+  io.out(csv.isEof(rid))
+  io.out('|')
+  csv.setRow(rid, 1)
+  io.out(csv.getRow(rid))
+  io.out('|')
+  row = csv.next(rid)
+  list.get(row, 0) -> value
+  io.out(value)
+  io.out('|')
+  io.outln(csv.isEof(rid))
+  csv.close(rid)
+  file.close(fp)
+  OK
