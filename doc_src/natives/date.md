@@ -54,7 +54,7 @@ Token **`Z`** in a format string returns **UTC − local** offset in minutes (sa
 | `format(src)` | STRING or NUMBER (sec/ms) | STRING | **`date.format.args`** / **`.src`** |
 | `format(src, fmt)` | + format pattern | STRING | **`date.format.args`** / **`.src`** / **`.fmt`** |
 
-Default format when the second argument is omitted: **`YYYY-MM-DD`**.
+Default format when the second argument is omitted: **`YYYY-MM-DD`**. Formatting fails with **`date.format.fmt`** if the expanded result does not fit the output buffer.
 
 Format tokens (longest match; **`U`** = UTC component):
 

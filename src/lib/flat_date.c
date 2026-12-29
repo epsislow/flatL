@@ -595,7 +595,7 @@ int flat_date_parse_strict(const char *s, const char *fmt, int64_t *out_utc_sec,
 
 static int append_str(char *out, size_t out_sz, size_t *pos, const char *piece) {
     size_t n = strlen(piece);
-    if (*pos + n + 1 > out_sz) {
+    if (*pos >= out_sz || n > out_sz - *pos - 1) {
         return -1;
     }
     memcpy(out + *pos, piece, n);
@@ -660,62 +660,94 @@ int flat_date_format(int64_t utc_sec, const char *fmt, char *out, size_t out_sz,
                 }
                 if (strchr(toks[ti], 'U') != NULL) {
                     if (strcmp(toks[ti], "YYYYU") == 0) {
-                        append_int(out, out_sz, &op, uy);
+                        if (append_int(out, out_sz, &op, uy) != 0) {
+                            return -1;
+                        }
                     } else if (strcmp(toks[ti], "MMU") == 0) {
                         pad2(umo, p2);
-                        append_str(out, out_sz, &op, p2);
+                        if (append_str(out, out_sz, &op, p2) != 0) {
+                            return -1;
+                        }
                     } else if (strcmp(toks[ti], "DDU") == 0) {
                         pad2(ud, p2);
-                        append_str(out, out_sz, &op, p2);
+                        if (append_str(out, out_sz, &op, p2) != 0) {
+                            return -1;
+                        }
                     } else if (strcmp(toks[ti], "HHU") == 0) {
                         pad2(uh, p2);
-                        append_str(out, out_sz, &op, p2);
+                        if (append_str(out, out_sz, &op, p2) != 0) {
+                            return -1;
+                        }
                     } else if (strcmp(toks[ti], "hhU") == 0) {
                         h12 = uh % 12;
                         if (h12 == 0) {
                             h12 = 12;
                         }
                         pad2(h12, p2);
-                        append_str(out, out_sz, &op, p2);
+                        if (append_str(out, out_sz, &op, p2) != 0) {
+                            return -1;
+                        }
                     } else if (strcmp(toks[ti], "mmU") == 0) {
                         pad2(umi, p2);
-                        append_str(out, out_sz, &op, p2);
+                        if (append_str(out, out_sz, &op, p2) != 0) {
+                            return -1;
+                        }
                     } else if (strcmp(toks[ti], "ssU") == 0) {
                         pad2(uss, p2);
-                        append_str(out, out_sz, &op, p2);
+                        if (append_str(out, out_sz, &op, p2) != 0) {
+                            return -1;
+                        }
                     } else if (strcmp(toks[ti], "AU") == 0) {
                         ampm = uh >= 12 ? "PM" : "AM";
-                        append_str(out, out_sz, &op, ampm);
+                        if (append_str(out, out_sz, &op, ampm) != 0) {
+                            return -1;
+                        }
                     }
                     break;
                 }
                 if (strcmp(toks[ti], "YYYY") == 0) {
-                    append_int(out, out_sz, &op, ly);
+                    if (append_int(out, out_sz, &op, ly) != 0) {
+                        return -1;
+                    }
                 } else if (strcmp(toks[ti], "MM") == 0) {
                     pad2(lmo, p2);
-                    append_str(out, out_sz, &op, p2);
+                    if (append_str(out, out_sz, &op, p2) != 0) {
+                        return -1;
+                    }
                 } else if (strcmp(toks[ti], "DD") == 0) {
                     pad2(ld, p2);
-                    append_str(out, out_sz, &op, p2);
+                    if (append_str(out, out_sz, &op, p2) != 0) {
+                        return -1;
+                    }
                 } else if (strcmp(toks[ti], "HH") == 0) {
                     pad2(lh, p2);
-                    append_str(out, out_sz, &op, p2);
+                    if (append_str(out, out_sz, &op, p2) != 0) {
+                        return -1;
+                    }
                 } else if (strcmp(toks[ti], "hh") == 0) {
                     h12 = lh % 12;
                     if (h12 == 0) {
                         h12 = 12;
                     }
                     pad2(h12, p2);
-                    append_str(out, out_sz, &op, p2);
+                    if (append_str(out, out_sz, &op, p2) != 0) {
+                        return -1;
+                    }
                 } else if (strcmp(toks[ti], "mm") == 0) {
                     pad2(lmi, p2);
-                    append_str(out, out_sz, &op, p2);
+                    if (append_str(out, out_sz, &op, p2) != 0) {
+                        return -1;
+                    }
                 } else if (strcmp(toks[ti], "ss") == 0) {
                     pad2(lss, p2);
-                    append_str(out, out_sz, &op, p2);
+                    if (append_str(out, out_sz, &op, p2) != 0) {
+                        return -1;
+                    }
                 } else if (strcmp(toks[ti], "A") == 0) {
                     ampm = lh >= 12 ? "PM" : "AM";
-                    append_str(out, out_sz, &op, ampm);
+                    if (append_str(out, out_sz, &op, ampm) != 0) {
+                        return -1;
+                    }
                 }
                 break;
             }
