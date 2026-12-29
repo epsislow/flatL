@@ -1,4 +1,5 @@
 #include "flat_csv_runtime.h"
+#include "flat_runtime_limits.h"
 
 #include <stdio.h>
 #include <limits.h>
@@ -10,11 +11,54 @@
 #include <unistd.h>
 #endif
 
+/* Default field cap when no collection pool is available (column probe). */
 #define FLAT_CSV_MAX_FIELDS FLAT_LIST_MAX_ELEMS
 #define FLAT_CSV_SAMPLE_SZ 65536
 #define FLAT_CSV_ARENA_SZ 262144
 #define FLAT_CSV_RECORD_SZ 65536
 #define FLAT_CSV_MAX_VIEWS 128
+
+static int32_t csv_field_limit(const FlatCollectionPool *coll) {
+    int32_t lim;
+
+    if (!coll) {
+        return FLAT_LIST_MAX_ELEMS;
+    }
+    lim = flat_coll_limit_list_elems(coll);
+    return lim > 0 ? lim : FLAT_LIST_MAX_ELEMS;
+}
+
+typedef struct CsvFieldScratch {
+    char **fields;
+    size_t *lens;
+    int32_t cap;
+} CsvFieldScratch;
+
+static int csv_field_scratch_init(CsvFieldScratch *sc, const FlatCollectionPool *coll) {
+    int32_t cap;
+
+    if (!sc) {
+        return -1;
+    }
+    cap = csv_field_limit(coll);
+    if (cap <= 0 || (size_t)cap > SIZE_MAX / (sizeof(char *) + sizeof(size_t))) {
+        return -1;
+    }
+    sc->cap = cap;
+    sc->fields = calloc((size_t)cap, sizeof(char *));
+    sc->lens = calloc((size_t)cap, sizeof(size_t));
+    return (sc->fields && sc->lens) ? 0 : -1;
+}
+
+static void csv_field_scratch_free(CsvFieldScratch *sc) {
+    if (!sc) {
+        return;
+    }
+    free(sc->fields);
+    free(sc->lens);
+    sc->fields = NULL;
+    sc->lens = NULL;
+}
 
 typedef struct {
     unsigned char in_use;
@@ -992,18 +1036,38 @@ int flat_csv_reader_cols(FlatCsvRuntime *rt, FlatFileTable *files, uint32_t rid,
 
 static int list_from_fields(FlatCollectionPool *coll, FlatStringPool *pool, char **fields,
                             size_t *lens, int from, int count, uint32_t *out_id) {
-    FlatValue items[FLAT_CSV_MAX_FIELDS];
+    FlatValue *items;
     int i;
+    int32_t lim;
+
+    if (!coll || count < 0) {
+        return -1;
+    }
+    lim = csv_field_limit(coll);
+    if (count > lim) {
+        return -1;
+    }
+    if (count == 0) {
+        return flat_list_empty(coll, pool, out_id);
+    }
+    items = calloc((size_t)count, sizeof(FlatValue));
+    if (!items) {
+        return -1;
+    }
     for (i = 0; i < count; i++) {
         uint32_t ref;
         if (flat_pool_alloc_copy(pool, fields[from + i], lens[from + i], &ref) != 0) {
+            free(items);
             return -1;
         }
         if (flat_value_set_str_ref(&items[i], ref) != 0) {
+            free(items);
             return -1;
         }
     }
-    return flat_list_build(coll, pool, items, count, out_id);
+    i = flat_list_build(coll, pool, items, count, out_id);
+    free(items);
+    return i;
 }
 
 int flat_csv_reader_next(FlatCsvRuntime *rt, FlatFileTable *files, uint32_t rid,
@@ -1013,42 +1077,46 @@ int flat_csv_reader_next(FlatCsvRuntime *rt, FlatFileTable *files, uint32_t rid,
     char rec[FLAT_CSV_RECORD_SZ];
     char arena_buf[FLAT_CSV_ARENA_SZ];
     FlatCsvArena arena = {arena_buf, sizeof arena_buf, 0};
-    char *fields[FLAT_CSV_MAX_FIELDS];
-    size_t lens[FLAT_CSV_MAX_FIELDS];
+    CsvFieldScratch scratch;
     size_t pos = 0;
     int nfields = 0;
     size_t rlen;
     int at_eof = 0;
     FILE *fp;
+    int rc = -1;
 
+    memset(&scratch, 0, sizeof scratch);
     if (!s || s->kind != FLAT_CSV_SESS_READER || !coll || !pool || !out_list_id) {
         return panic_msg(panic, panic_sz, "csv.next");
     }
-    if (s->eof) {
+    if (csv_field_scratch_init(&scratch, coll) != 0) {
         return panic_msg(panic, panic_sz, "csv.next");
+    }
+    if (s->eof) {
+        goto done;
     }
     fp = sess_fp(s, files);
     if (!fp || sess_ensure_detect(s, fp) != 0) {
-        return panic_msg(panic, panic_sz, "csv.next");
+        goto done;
     }
     if (read_record_into_buf(fp, s, rec, sizeof rec, &rlen, &at_eof) == 1) {
-        return panic_msg(panic, panic_sz, "csv.next");
+        goto done;
     }
-    if (flat_csv_parse_record(rec, rlen, &pos, s->fmt.quote, s->fmt.separator, &arena, fields, lens,
-                              FLAT_CSV_MAX_FIELDS, &nfields) != 0) {
-        return panic_msg(panic, panic_sz, "csv.next");
+    if (flat_csv_parse_record(rec, rlen, &pos, s->fmt.quote, s->fmt.separator, &arena,
+                              scratch.fields, scratch.lens, (int)scratch.cap, &nfields) != 0) {
+        goto done;
     }
-    if (nfields > FLAT_LIST_MAX_ELEMS) {
-        return panic_msg(panic, panic_sz, "csv.next");
+    if (nfields > scratch.cap) {
+        goto done;
     }
     if (nfields == 0) {
         nfields = 1;
-        fields[0] = arena_buf;
-        lens[0] = 0;
+        scratch.fields[0] = arena_buf;
+        scratch.lens[0] = 0;
         arena_buf[0] = '\0';
     }
-    if (list_from_fields(coll, pool, fields, lens, 0, nfields, out_list_id) != 0) {
-        return panic_msg(panic, panic_sz, "csv.next");
+    if (list_from_fields(coll, pool, scratch.fields, scratch.lens, 0, nfields, out_list_id) != 0) {
+        goto done;
     }
     s->cursor_row++;
     s->cursor_col = 0;
@@ -1056,7 +1124,10 @@ int flat_csv_reader_next(FlatCsvRuntime *rt, FlatFileTable *files, uint32_t rid,
     if (at_eof) {
         s->eof = 1;
     }
-    return 0;
+    rc = 0;
+done:
+    csv_field_scratch_free(&scratch);
+    return rc != 0 ? panic_msg(panic, panic_sz, "csv.next") : 0;
 }
 
 int flat_csv_reader_next_cells(FlatCsvRuntime *rt, FlatFileTable *files, uint32_t rid, int len,
@@ -1194,15 +1265,18 @@ int flat_csv_reader_get_cells(FlatCsvRuntime *rt, FlatFileTable *files, uint32_t
     FILE *fp;
     int r;
     int y;
+    int32_t field_lim;
 
     if (!s || s->kind != FLAT_CSV_SESS_READER || !coll || !pool || !out_coll_id || !out_is_object) {
         return panic_msg(panic, panic_sz, "csv.getCells");
     }
+    field_lim = csv_field_limit(coll);
+
     if (xLen < 1 || yLen < 1) {
         return panic_msg(panic, panic_sz, "bounds");
     }
-    if (xLen > FLAT_LIST_MAX_ELEMS || yLen > FLAT_LIST_MAX_ELEMS ||
-        xLen > FLAT_LIST_MAX_ELEMS / yLen || x0 + xLen > FLAT_CSV_MAX_FIELDS) {
+    if (field_lim <= 0 || xLen > field_lim || yLen > field_lim ||
+        yLen > field_lim / (xLen > 0 ? xLen : 1) || x0 + xLen > field_lim) {
         return panic_msg(panic, panic_sz, "csv.getCells");
     }
     fp = sess_fp(s, files);
@@ -1214,105 +1288,134 @@ int flat_csv_reader_get_cells(FlatCsvRuntime *rt, FlatFileTable *files, uint32_t
     }
 
     if (!as_object) {
-        FlatValue row_vals[FLAT_LIST_MAX_ELEMS];
-        uint32_t row_ids[FLAT_LIST_MAX_ELEMS];
-        {
-            char arena_buf[FLAT_CSV_ARENA_SZ];
-            FlatCsvArena arena = {arena_buf, sizeof arena_buf, 0};
-            for (y = 0; y < yLen; y++) {
-            char *fields[FLAT_CSV_MAX_FIELDS];
-            size_t lens[FLAT_CSV_MAX_FIELDS];
+        FlatValue *row_vals = calloc((size_t)yLen, sizeof(FlatValue));
+        uint32_t *row_ids = calloc((size_t)yLen, sizeof(uint32_t));
+        CsvFieldScratch scratch;
+        char **selected = calloc((size_t)xLen, sizeof(char *));
+        size_t *selected_lens = calloc((size_t)xLen, sizeof(size_t));
+        char arena_buf[FLAT_CSV_ARENA_SZ];
+        FlatCsvArena arena = {arena_buf, sizeof arena_buf, 0};
+        int rc = -1;
+
+        memset(&scratch, 0, sizeof scratch);
+        if (!row_vals || !row_ids || !selected || !selected_lens ||
+            csv_field_scratch_init(&scratch, coll) != 0) {
+            goto list_cells_done;
+        }
+        for (y = 0; y < yLen; y++) {
             int nfields = 0;
-            if (parse_row_at(s, fp, y0 + y, &arena, fields, lens, FLAT_CSV_MAX_FIELDS,
-                             &nfields) != 0) {
-                return panic_msg(panic, panic_sz, "csv.getCells");
+            int c;
+
+            if (parse_row_at(s, fp, y0 + y, &arena, scratch.fields, scratch.lens,
+                             (int)scratch.cap, &nfields) != 0) {
+                goto list_cells_done;
             }
-            {
-                static char empty_field[] = "";
-                char *selected[FLAT_CSV_MAX_FIELDS];
-                size_t selected_lens[FLAT_CSV_MAX_FIELDS];
-                int c;
-                for (c = 0; c < xLen; c++) {
-                    int source = x0 + c;
-                    if (source < nfields) { selected[c] = fields[source]; selected_lens[c] = lens[source]; }
-                    else { selected[c] = empty_field; selected_lens[c] = 0; }
+            for (c = 0; c < xLen; c++) {
+                int source = x0 + c;
+                if (source < nfields) {
+                    selected[c] = scratch.fields[source];
+                    selected_lens[c] = scratch.lens[source];
+                } else {
+                    selected[c] = (char *)"";
+                    selected_lens[c] = 0;
                 }
-                if (list_from_fields(coll, pool, selected, selected_lens, 0, xLen, &row_ids[y]) != 0) {
-                    return panic_msg(panic, panic_sz, "csv.getCells");
-                }
+            }
+            if (list_from_fields(coll, pool, selected, selected_lens, 0, xLen, &row_ids[y]) != 0) {
+                goto list_cells_done;
             }
             if (flat_value_set_list(&row_vals[y], row_ids[y]) != 0) {
-                return panic_msg(panic, panic_sz, "csv.getCells");
+                goto list_cells_done;
             }
             flat_value_retain(coll, pool, &row_vals[y]);
-            }
         }
         if (yLen == 1) {
             *out_coll_id = row_ids[0];
         } else if (flat_list_build(coll, pool, row_vals, yLen, out_coll_id) != 0) {
-            return panic_msg(panic, panic_sz, "csv.getCells");
+            goto list_cells_done;
         }
-        /* For a single row, row_ids[0] is returned directly, so keep its retained
-         * reference alive. For multiple rows, the outer list owns the child rows. */
         if (yLen > 1) {
-            for (y = 0; y < yLen; y++) flat_value_release(coll, pool, &row_vals[y]);
+            for (y = 0; y < yLen; y++) {
+                flat_value_release(coll, pool, &row_vals[y]);
+            }
         }
         *out_is_object = 0;
-        return 0;
+        rc = 0;
+list_cells_done:
+        csv_field_scratch_free(&scratch);
+        free(selected_lens);
+        free(selected);
+        free(row_ids);
+        free(row_vals);
+        return rc != 0 ? panic_msg(panic, panic_sz, "csv.getCells") : 0;
     }
 
     {
-        FlatValue cols[FLAT_CSV_MAX_FIELDS];
-        char key_bufs[FLAT_CSV_MAX_FIELDS][FLAT_OBJ_KEY_MAX + 1];
-        if (xLen > FLAT_CSV_MAX_FIELDS) {
-            return panic_msg(panic, panic_sz, "csv.getCells");
-        }
+        FlatValue *cols = calloc((size_t)xLen, sizeof(FlatValue));
+        char (*key_bufs)[FLAT_OBJ_KEY_MAX + 1] = calloc((size_t)xLen, FLAT_OBJ_KEY_MAX + 1);
+        FlatValue *cells = calloc((size_t)yLen, sizeof(FlatValue));
+        CsvFieldScratch scratch;
         char arena_buf[FLAT_CSV_ARENA_SZ];
         FlatCsvArena arena = {arena_buf, sizeof arena_buf, 0};
+        int rc = -1;
+
+        memset(&scratch, 0, sizeof scratch);
+        if (xLen > field_lim || !cols || !key_bufs || !cells ||
+            csv_field_scratch_init(&scratch, coll) != 0) {
+            goto obj_cells_done;
+        }
         for (r = 0; r < xLen; r++) {
-            FlatValue cells[FLAT_LIST_MAX_ELEMS];
             uint32_t col_id;
-            snprintf(key_bufs[r], sizeof key_bufs[r], "%d", r);
+
+            snprintf(key_bufs[r], FLAT_OBJ_KEY_MAX + 1, "%d", r);
             for (y = 0; y < yLen; y++) {
-                char *fields[FLAT_CSV_MAX_FIELDS];
-                size_t lens[FLAT_CSV_MAX_FIELDS];
                 int nfields = 0;
                 uint32_t ref;
-                if (parse_row_at(s, fp, y0 + y, &arena, fields, lens, FLAT_CSV_MAX_FIELDS,
-                                 &nfields) != 0) {
-                    return panic_msg(panic, panic_sz, "csv.getCells");
+
+                if (parse_row_at(s, fp, y0 + y, &arena, scratch.fields, scratch.lens,
+                                 (int)scratch.cap, &nfields) != 0) {
+                    goto obj_cells_done;
                 }
                 if (x0 + r >= nfields) {
-                    if (flat_value_set_str_inline(&cells[y], "", 0) != 0)
-                        return panic_msg(panic, panic_sz, "csv.getCells");
+                    if (flat_value_set_str_inline(&cells[y], "", 0) != 0) {
+                        goto obj_cells_done;
+                    }
                     continue;
                 }
-                if (flat_pool_alloc_copy(pool, fields[x0 + r], lens[x0 + r], &ref) != 0) {
-                    return panic_msg(panic, panic_sz, "csv.getCells");
+                if (flat_pool_alloc_copy(pool, scratch.fields[x0 + r], scratch.lens[x0 + r],
+                                         &ref) != 0) {
+                    goto obj_cells_done;
                 }
                 if (flat_value_set_str_ref(&cells[y], ref) != 0) {
-                    return panic_msg(panic, panic_sz, "csv.getCells");
+                    goto obj_cells_done;
                 }
             }
             if (flat_list_build(coll, pool, cells, yLen, &col_id) != 0) {
-                return panic_msg(panic, panic_sz, "csv.getCells");
+                goto obj_cells_done;
             }
             if (flat_value_set_list(&cols[r], col_id) != 0) {
-                return panic_msg(panic, panic_sz, "csv.getCells");
+                goto obj_cells_done;
             }
             flat_value_retain(coll, pool, &cols[r]);
         }
-        if (flat_obj_build(coll, pool, key_bufs, cols, xLen, out_coll_id) != 0) {
-            for (r = 0; r < xLen; r++) {
-                flat_value_release(coll, pool, &cols[r]);
-            }
-            return panic_msg(panic, panic_sz, "csv.getCells");
-        }
-        for (r = 0; r < xLen; r++) {
-            flat_value_release(coll, pool, &cols[r]);
+        if (flat_obj_build(coll, pool, (const char (*)[FLAT_OBJ_KEY_MAX + 1])key_bufs, cols, xLen,
+                           out_coll_id) != 0) {
+            goto obj_cells_done;
         }
         *out_is_object = 1;
-        return 0;
+        rc = 0;
+obj_cells_done:
+        if (cols) {
+            for (r = 0; r < xLen; r++) {
+                if (rc != 0) {
+                    flat_value_release(coll, pool, &cols[r]);
+                }
+            }
+        }
+        csv_field_scratch_free(&scratch);
+        free(cells);
+        free(key_bufs);
+        free(cols);
+        return rc != 0 ? panic_msg(panic, panic_sz, "csv.getCells") : 0;
     }
 }
 

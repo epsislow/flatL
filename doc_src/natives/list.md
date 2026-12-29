@@ -162,6 +162,8 @@ Shape metadata: a typed assignment or typed list literal may stamp the `list_id`
 
 **`range`** follows Python-style half-open bounds (same spirit as **`list.slice`**). Element count is limited by the active per-program **`@list:maxElements`** setting; without an override, the default is **`FLAT_LIST_MAX_ELEMS` (1024)**. The generated elements are NUMBER values. The `range` arguments themselves must be whole-number NUMBER values. The configured limit is applied by the LIST operations that create or transform elements.
 
+Native handlers copy the call operand text (`ctx->inner`) onto the **heap** before splitting arguments (no variable-length stack buffers). **`list.pack`** counts top-level operands against **`flat_coll_limit_list_elems`** (from `@list:maxElements` / PLMT) **before** split/parse; too many operands → **`list.elems`**. Parse/build failures set **`list.pack.args`** / **`list.full`** / **`list.elems`** explicitly (no generic fallback that masks an earlier reason).
+
 **`repeat`** does not deep-clone LIST/OBJECT internals beyond normal LIST construction (same element **`FlatValue`** repeated **`n`** times).
 
 Elements may be any value type (not only numbers).

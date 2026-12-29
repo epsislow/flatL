@@ -1,5 +1,6 @@
 #include "flat_csv_runtime.h"
 #include "flat_file.h"
+#include "flat_runtime_limits.h"
 #include "flat_native_mod.h"
 #include "flat_native_util.h"
 #include "flat_number.h"
@@ -755,7 +756,12 @@ int flat_native_csv_get_collection(FlatNativeCtx *ctx) {
         return csv_fail(ctx, "csv.getCollection");
     actual = rows - offset;
     if (actual > limit) actual = limit;
-    if (width > FLAT_LIST_MAX_ELEMS / (actual > 0 ? actual : 1)) return csv_fail(ctx, "csv.getCollection");
+    {
+        int32_t lim = flat_coll_limit_list_elems(ctx->coll);
+        if (lim > 0 && width > lim / (actual > 0 ? actual : 1)) {
+            return csv_fail(ctx, "csv.getCollection");
+        }
+    }
     configured = flat_csv_obj_headers_count(rt(ctx), id);
     if (configured && configured != width) return csv_fail(ctx, "csv.objHeaders.length");
     ctx->panic_detail[0] = '\0';

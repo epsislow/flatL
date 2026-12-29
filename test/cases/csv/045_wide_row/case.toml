@@ -1,0 +1,11 @@
+suite = "csv"
+id = 45
+desc = "CSV reader.next respects @list:maxElements above legacy 1024 field cap"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cp {case}/wide.csv {tmp}/wide.csv && cd {tmp} && printf '' | {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "1100"
+stdout_contains_2 = "v0"
+stdout_contains_3 = "v1099"

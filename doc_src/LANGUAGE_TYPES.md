@@ -160,7 +160,7 @@ Overflow → **PANIC** with a stable reason (`pool.full`, `list.full`, `list.ele
 | `@string:poolSlots` | Live STRING REF slots | 4096 |
 | `@string:poolTotalBytes` | Total owned STRING bytes | 64 MiB |
 
-Each directive accepts a positive integer or **`-1`** (no FlatL-level cap; host memory and allocator limits still apply). Directives are serialized in the FB7 **PLMT** section. `@string:maxInline` cannot exceed **`FLAT_INLINE_STR_MAX`** (127-byte inline storage). These settings change core pool limits; individual native APIs with fixed-size temporary buffers or external format limits may impose lower independent ceilings. See [SPECIFICATION.md](./SPECIFICATION.md) §1.1.
+Each directive accepts a positive integer or **`-1`** (no practical FlatL-level cap; host memory and allocator limits still apply). In the runtime, **`-1`** is resolved by `flat_runtime_limit_resolve` to **`INT32_MAX / 4`** (about **536 870 911**) for list elements, object fields, and the corresponding live-pool caps — not mathematical infinity. Directives are serialized in the FB7 **PLMT** section. `@string:maxInline` cannot exceed **`FLAT_INLINE_STR_MAX`** (127-byte inline storage). These settings change core pool limits; individual native APIs with fixed-size temporary buffers or external format limits may impose lower independent ceilings. See [SPECIFICATION.md](./SPECIFICATION.md) §1.1.
 
 **VCX vs pools:** each context has its own name table (capacity `vars_max`); STRING REF, LIST, and OBJECT limits above are **per VM run** (shared by all contexts). See [natives/vcx.md](./natives/vcx.md) § *VCX capacity vs value payload* and [natives/mem.md](./natives/mem.md) § *Names vs payload*.
 

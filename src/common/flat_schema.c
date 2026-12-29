@@ -1,5 +1,6 @@
 #include "flat_list_typed.h"
 #include "flat_ascii.h"
+#include "flat_runtime_limits.h"
 #include "flat_schema.h"
 
 #include <stdio.h>
@@ -515,39 +516,55 @@ int flat_schema_check_field_value(const FlatSchemaField *field, const FlatValue 
             return flat_list_typed_check_value(&field->slot, val, pool, coll, cat, inout_val,
                                                panic, panic_sz);
         }
-        FlatValue items[FLAT_LIST_MAX_ELEMS];
+        FlatValue *items = NULL;
         uint32_t new_id;
+        int32_t elem_lim;
 
         if (val->tag != VAL_LIST || !coll ||
             flat_list_len(coll, val->u.coll_id, &len) != 0) {
             snprintf(panic, panic_sz, "type.assign.incompatible");
             return -1;
         }
+        elem_lim = flat_coll_limit_list_elems(coll);
+        if (elem_lim <= 0) {
+            elem_lim = FLAT_LIST_MAX_ELEMS;
+        }
         if (field->slot.list_max > 0 && len > (int)field->slot.list_max) {
             snprintf(panic, panic_sz, "type.assign.list.len");
             return -1;
         }
-        if (len > FLAT_LIST_MAX_ELEMS) {
+        if (len > elem_lim) {
             snprintf(panic, panic_sz, "type.assign.list.len");
             return -1;
+        }
+        if (len > 0) {
+            items = calloc((size_t)len, sizeof(FlatValue));
+            if (!items) {
+                snprintf(panic, panic_sz, "type.assign.incompatible");
+                return -1;
+            }
         }
         for (i = 0; i < len; i++) {
             FlatValue el;
             if (flat_list_get(coll, val->u.coll_id, i, &el) != 0) {
+                free(items);
                 snprintf(panic, panic_sz, "type.assign.incompatible");
                 return -1;
             }
             checked = el;
             if (flat_slot_type_check_value(&field->slot, &el, pool, coll, cat, &checked, panic,
                                            panic_sz) != 0) {
+                free(items);
                 return -1;
             }
             items[i] = checked;
         }
         if (flat_list_build(coll, pool, items, len, &new_id) != 0) {
+            free(items);
             snprintf(panic, panic_sz, "type.assign.incompatible");
             return -1;
         }
+        free(items);
         if (inout_val) {
             flat_value_set_list(inout_val, new_id);
         }

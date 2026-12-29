@@ -64,24 +64,23 @@ line ending or the quote character itself. The default quote is `"`.
 | `cols(rid)` | NUMBER (fields on current row) | `csv.cols` |
 | `getRow(rid)` / `getCol(rid)` | NUMBER | `csv.getRow` / `csv.getCol` |
 | `setRow(rid, row)` | — | `csv.setRow` |
-| `next(rid)` | LIST STRING | `csv.next` (invalid session/read failure or more than 1024 fields) |
+| `next(rid)` | LIST STRING | `csv.next` (invalid session/read failure or more fields than **`@list:maxElements`**) |
 | `nextCells(rid, len)` | LIST STRING | `csv.nextCells` (invalid session, non-positive length, read failure, or range past the current row) |
-| `getCells(rid, x0, y0, xLen, yLen, mode?)` | LIST (rows) or OBJECT | `csv.getCells`, `bounds` (region / field range); product **`xLen*yLen > 1024`** |
+| `getCells(rid, x0, y0, xLen, yLen, mode?)` | LIST (rows) or OBJECT | `csv.getCells`, `bounds` (region exceeds active list-element limit) |
 | `setObjHeaders(id, keys)` | — | `csv.setObjHeaders`, `csv.objHeaders.empty`, `csv.objHeaders.duplicate`, `csv.objHeaders.length` |
 | `nextRecord(id)` | OBJECT | `csv.nextRecord` |
 | `getCollection(id, offset, limit)` | OBJECT (column-oriented) | `csv.getCollection`, `csv.objHeaders.length` |
 
 CSV records are read through a **65,536-byte record buffer** (maximum **65,536
-bytes per record**) and the parser accepts up to **1024 fields** in a row. Quoted
+bytes per record**). Field count per row and rectangular **`getCells`** / **`getCollection`** slices follow the active **`@list:maxElements`** setting (default **1024**; **`-1`** resolves to about **536 870 911**). Quoted
 fields may contain separators and embedded line endings; doubled quote characters
 inside a quoted field decode to one quote. Automatic delimiter detection treats
 embedded line endings inside quoted fields as part of the same logical record.
 The object-shaped APIs (`setObjHeaders`, `nextRecord`, `getCollection`,
 `writeRecords`, and `writeCollection`) are limited by the FlatL OBJECT key
-capacity of **128 columns**; ordinary `next()` rows can contain up to 1024
-fields.
+capacity of **128 columns** (override with **`@obj:maxFields`**); ordinary **`next()`** row width uses **`@list:maxElements`**.
 
-**`getCells`** — rectangle from top-left **`(x0, y0)`** with size **`xLen × yLen`**. Both dimensions must be positive and the requested rectangle may contain at most **1024 cells**; the column range must also fit the CSV field limit. Default **`mode`** **`"list"`** → LIST of LIST (row-major). **`"obj"`** → OBJECT with keys **`"0"`…** and LIST values (column-major); requires **`use native obj`** at compile time. Numeric object keys: **`obj.get(grid, '"0"')`** (path DSL, see **`obj.get`**).
+**`getCells`** — rectangle from top-left **`(x0, y0)`** with size **`xLen × yLen`**. Both dimensions must be positive and each side must fit **`@list:maxElements`** (including **`x0 + xLen`** for field indices). Default **`mode`** **`"list"`** → LIST of LIST (row-major). **`"obj"`** → OBJECT with keys **`"0"`…** and LIST values (column-major); requires **`use native obj`** at compile time. Numeric object keys: **`obj.get(grid, '"0"')`** (path DSL, see **`obj.get`**).
 
 Returned cells are **untyped STRING** values (not `t255` in storage). **Cap and rect** come from the **typed slot on assign** (AM-LIST-LIT + assign check), not from `getCells`:
 
@@ -141,7 +140,7 @@ do not inherit their parent's custom headers. All CSV values remain strings. Row
   relative to the reader or view, and this operation does not change the `nextRecord()`
   cursor.
 
-`getCollection()` materializes its requested range in memory. The requested rectangle is subject to the existing 1024-cell collection cap. Keep `limit` bounded,
+`getCollection()` materializes its requested range in memory. The product **`width × rows`** must fit **`@list:maxElements`**. Keep `limit` bounded,
 especially for large files. An offset equal to the row count returns an object with empty lists. The existing `next()`, `row()`, and `getCells()` operations
 retain their existing return formats.
 

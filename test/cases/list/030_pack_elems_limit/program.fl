@@ -1,0 +1,7 @@
+@list:maxElements 2
+
+use native list with L
+
+#main
+  xs = L.pack(1, 2, 3)
+  OK

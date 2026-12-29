@@ -1,9 +1,21 @@
 #include "flat_list_typed.h"
 
 #include "flat_list_shape.h"
+#include "flat_runtime_limits.h"
 #include "flat_schema.h"
 
+#include <stdlib.h>
 #include <string.h>
+
+static int32_t list_typed_elem_limit(const FlatCollectionPool *coll) {
+    int32_t lim;
+
+    if (!coll) {
+        return FLAT_LIST_MAX_ELEMS;
+    }
+    lim = flat_coll_limit_list_elems(coll);
+    return lim > 0 ? lim : FLAT_LIST_MAX_ELEMS;
+}
 
 static void stamp_list_assign(FlatCollectionPool *coll, const FlatSlotType *contract,
                               const FlatValue *inout_val, FlatListShapeSource src) {
@@ -281,13 +293,15 @@ static int rebuild_schema_list_rank_gt1(const FlatSlotType *contract, FlatValue 
                                         FlatStringPool *pool, FlatCollectionPool *coll,
                                         const FlatSchemaCatalog *schemas, char *panic,
                                         size_t panic_sz) {
-    FlatValue src[FLAT_LIST_MAX_ELEMS];
-    FlatValue items[FLAT_LIST_MAX_ELEMS];
     FlatSlotType inner;
+    FlatValue *src = NULL;
+    FlatValue *items = NULL;
     int len = 0;
     int n = 0;
     int i;
     uint32_t new_id;
+    int32_t elem_lim;
+    int rc = -1;
 
     if (!contract || contract->list_rank < 2 || !io_val || !pool || !coll || !schemas ||
         contract->kind != FLAT_SLOT_TYPE_SCHEMA) {
@@ -302,20 +316,26 @@ static int rebuild_schema_list_rank_gt1(const FlatSlotType *contract, FlatValue 
         snprintf(panic, panic_sz, "type.assign.incompatible");
         return -1;
     }
+    elem_lim = list_typed_elem_limit(coll);
     if (flat_list_len(coll, io_val->u.coll_id, &len) != 0) {
         snprintf(panic, panic_sz, "type.assign.incompatible");
         return -1;
     }
-    if (len > FLAT_LIST_MAX_ELEMS) {
+    if (len > elem_lim) {
         snprintf(panic, panic_sz, "type.assign.list.len");
         return -1;
+    }
+    if (len > 0) {
+        src = calloc((size_t)len, sizeof(FlatValue));
+        items = calloc((size_t)len, sizeof(FlatValue));
+        if (!src || !items) {
+            goto done;
+        }
     }
     flat_value_retain(coll, pool, io_val);
     for (i = 0; i < len; i++) {
         if (flat_list_get(coll, io_val->u.coll_id, i, &src[i]) != 0) {
-            snprintf(panic, panic_sz, "type.assign.incompatible");
-            flat_value_release(coll, pool, io_val);
-            return -1;
+            goto done;
         }
         flat_value_retain(coll, pool, &src[i]);
     }
@@ -324,25 +344,34 @@ static int rebuild_schema_list_rank_gt1(const FlatSlotType *contract, FlatValue 
         if (inner.list_rank == 1) {
             int row_len = 0;
             int j;
-            FlatValue row_src[FLAT_LIST_MAX_ELEMS];
-            FlatValue row_items[FLAT_LIST_MAX_ELEMS];
+            FlatValue *row_src = NULL;
+            FlatValue *row_items = NULL;
             int row_n = 0;
             uint32_t row_id;
 
             if (el.tag != VAL_LIST || flat_list_len(coll, el.u.coll_id, &row_len) != 0) {
-                snprintf(panic, panic_sz, "type.assign.incompatible");
-                return -1;
+                goto done;
             }
-            if (row_len > FLAT_LIST_MAX_ELEMS) {
+            if (row_len > elem_lim) {
                 snprintf(panic, panic_sz, "type.assign.list.len");
-                return -1;
+                goto done;
+            }
+            if (row_len > 0) {
+                row_src = calloc((size_t)row_len, sizeof(FlatValue));
+                row_items = calloc((size_t)row_len, sizeof(FlatValue));
+                if (!row_src || !row_items) {
+                    free(row_src);
+                    free(row_items);
+                    goto done;
+                }
             }
             flat_value_retain(coll, pool, &el);
             for (j = 0; j < row_len; j++) {
                 if (flat_list_get(coll, el.u.coll_id, j, &row_src[j]) != 0) {
                     flat_value_release(coll, pool, &el);
-                    snprintf(panic, panic_sz, "type.assign.incompatible");
-                    return -1;
+                    free(row_src);
+                    free(row_items);
+                    goto done;
                 }
                 flat_value_retain(coll, pool, &row_src[j]);
             }
@@ -354,52 +383,57 @@ static int rebuild_schema_list_rank_gt1(const FlatSlotType *contract, FlatValue 
                     for (j = 0; j < row_len; j++) {
                         flat_value_release(coll, pool, &row_src[j]);
                     }
-                    return -1;
-                }
-                if (row_n >= FLAT_LIST_MAX_ELEMS) {
-                    snprintf(panic, panic_sz, "type.assign.list.len");
-                    return -1;
+                    free(row_src);
+                    free(row_items);
+                    goto done;
                 }
                 row_items[row_n++] = cell;
             }
             for (j = 0; j < row_len; j++) {
                 flat_value_release(coll, pool, &row_src[j]);
             }
+            free(row_src);
             if (flat_list_build(coll, pool, row_items, row_n, &row_id) != 0) {
-                snprintf(panic, panic_sz, "type.assign.incompatible");
-                return -1;
+                free(row_items);
+                goto done;
             }
+            free(row_items);
             flat_value_set_list(&el, row_id);
         } else if (rebuild_schema_list_rank_gt1(&inner, &el, pool, coll, schemas, panic,
                                                  panic_sz) != 0) {
-            return -1;
-        }
-        if (n >= FLAT_LIST_MAX_ELEMS) {
-            snprintf(panic, panic_sz, "type.assign.list.len");
-            return -1;
+            goto done;
         }
         items[n++] = el;
     }
-    for (i = 0; i < len; i++) {
-        flat_value_release(coll, pool, &src[i]);
-    }
     flat_value_release(coll, pool, io_val);
     if (flat_list_build(coll, pool, items, n, &new_id) != 0) {
-        snprintf(panic, panic_sz, "type.assign.incompatible");
-        return -1;
+        goto done;
     }
-    return flat_value_set_list(io_val, new_id);
+    rc = flat_value_set_list(io_val, new_id);
+done:
+    if (src) {
+        for (i = 0; i < len; i++) {
+            flat_value_release(coll, pool, &src[i]);
+        }
+        free(src);
+    }
+    free(items);
+    if (rc != 0 && panic[0] == '\0') {
+        snprintf(panic, panic_sz, "type.assign.incompatible");
+    }
+    return rc;
 }
 
 int flat_list_typed_check_value(const FlatSlotType *contract, const FlatValue *val,
                                 FlatStringPool *pool, FlatCollectionPool *coll,
                                 const FlatSchemaCatalog *schemas, FlatValue *inout_val,
                                 char *panic, size_t panic_sz) {
-    FlatValue items[FLAT_LIST_MAX_ELEMS];
+    FlatValue *items = NULL;
     int n = 0;
     int i;
     int len = 0;
     uint32_t new_id;
+    int32_t elem_lim = list_typed_elem_limit(coll);
 
     if (!contract || contract->list_rank == 0) {
         snprintf(panic, panic_sz, "type.assign.incompatible");
@@ -447,19 +481,32 @@ int flat_list_typed_check_value(const FlatSlotType *contract, const FlatValue *v
     }
     if (contract->kind == FLAT_SLOT_TYPE_SCHEMA && schemas) {
         if (contract->list_rank == 1) {
-            FlatValue src[FLAT_LIST_MAX_ELEMS];
+            FlatValue *src = NULL;
 
             if (flat_list_len(coll, val->u.coll_id, &len) != 0) {
                 snprintf(panic, panic_sz, "type.assign.incompatible");
                 return -1;
             }
-            if (len > FLAT_LIST_MAX_ELEMS) {
+            if (len > elem_lim) {
                 snprintf(panic, panic_sz, "type.assign.list.len");
                 return -1;
+            }
+            if (len > 0) {
+                src = calloc((size_t)len, sizeof(FlatValue));
+                items = calloc((size_t)len, sizeof(FlatValue));
+                if (!src || !items) {
+                    free(src);
+                    free(items);
+                    flat_value_release(coll, pool, val);
+                    snprintf(panic, panic_sz, "type.assign.incompatible");
+                    return -1;
+                }
             }
             for (i = 0; i < len; i++) {
                 if (flat_list_get(coll, val->u.coll_id, i, &src[i]) != 0) {
                     flat_value_release(coll, pool, val);
+                    free(src);
+                    free(items);
                     snprintf(panic, panic_sz, "type.assign.incompatible");
                     return -1;
                 }
@@ -474,10 +521,8 @@ int flat_list_typed_check_value(const FlatSlotType *contract, const FlatValue *v
                     for (j = 0; j < len; j++) {
                         flat_value_release(coll, pool, &src[j]);
                     }
-                    return -1;
-                }
-                if (n >= FLAT_LIST_MAX_ELEMS) {
-                    snprintf(panic, panic_sz, "type.assign.list.len");
+                    free(src);
+                    free(items);
                     return -1;
                 }
                 items[n++] = checked;
@@ -485,10 +530,13 @@ int flat_list_typed_check_value(const FlatSlotType *contract, const FlatValue *v
             for (i = 0; i < len; i++) {
                 flat_value_release(coll, pool, &src[i]);
             }
+            free(src);
             if (flat_list_build(coll, pool, items, n, &new_id) != 0) {
+                free(items);
                 snprintf(panic, panic_sz, "type.assign.incompatible");
                 return -1;
             }
+            free(items);
             flat_value_set_list(inout_val, new_id);
             stamp_list_assign(coll, contract, inout_val, FLAT_LIST_SHAPE_SRC_CONTRACT);
             return 0;
@@ -516,12 +564,24 @@ int flat_list_typed_check_value(const FlatSlotType *contract, const FlatValue *v
         snprintf(panic, panic_sz, "type.assign.incompatible");
         return -1;
     }
+    if (len > elem_lim) {
+        snprintf(panic, panic_sz, "type.assign.list.len");
+        return -1;
+    }
+    if (len > 0) {
+        items = calloc((size_t)len, sizeof(FlatValue));
+        if (!items) {
+            snprintf(panic, panic_sz, "type.assign.incompatible");
+            return -1;
+        }
+    }
     for (i = 0; i < len; i++) {
         FlatValue el;
         FlatValue checked;
         FlatSlotType scalar;
 
         if (flat_list_get(coll, val->u.coll_id, i, &el) != 0) {
+            free(items);
             snprintf(panic, panic_sz, "type.assign.incompatible");
             return -1;
         }
@@ -531,18 +591,17 @@ int flat_list_typed_check_value(const FlatSlotType *contract, const FlatValue *v
         checked = el;
         if (flat_slot_type_check_value(&scalar, &el, pool, coll, schemas, &checked, panic,
                                        panic_sz) != 0) {
-            return -1;
-        }
-        if (n >= FLAT_LIST_MAX_ELEMS) {
-            snprintf(panic, panic_sz, "type.assign.list.len");
+            free(items);
             return -1;
         }
         items[n++] = checked;
     }
     if (flat_list_build(coll, pool, items, n, &new_id) != 0) {
+        free(items);
         snprintf(panic, panic_sz, "type.assign.incompatible");
         return -1;
     }
+    free(items);
     flat_value_set_list(inout_val, new_id);
     stamp_list_assign(coll, contract, inout_val, FLAT_LIST_SHAPE_SRC_CONTRACT);
     return 0;

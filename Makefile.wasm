@@ -233,7 +233,8 @@ PORT_SRC = src/port/flat_port_posix.c
 FB_SRC = src/common/fb_format.c src/common/fb_v7_writer.c src/common/fb_v7_loader.c src/common/fb_v7_code.c src/common/fb_v7_values.c
 
 WASM_MATH = src/lib/mod_math_trig.c src/lib/mod_math_stats.c src/lib/mod_math_mdim.c \
-            src/lib/mod_math.c src/lib/flat_math_calc.c src/lib/mod_list.c src/lib/mod_list_values_to.c \
+            src/lib/mod_math.c src/lib/flat_math_calc.c src/lib/flat_math_units.c \
+            src/lib/mod_list.c src/lib/mod_list_values_to.c \
             src/lib/mod_obj.c \
             src/lib/mod_csv.c \
             src/lib/mod_vcx.c \
@@ -249,6 +250,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 $(WASM_MATH) src/lib/native_plugin_host.c
 
 VM_SRC = src/common/flat_locale.c src/common/flat_runtime_log.c src/common/flat_host_config.c \
+         src/common/flat_runtime_limits.c \
          src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c \
          src/common/flat_shutdown_coordinator.c \
          src/common/flat_runtime.c src/common/flat_runtime_topic.c src/common/flat_runtime_socket_event.c \

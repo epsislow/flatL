@@ -1,0 +1,18 @@
+@list:maxElements 1100
+
+use native csv
+use native list
+
+#main
+  fp = file.readCtx('wide.csv')
+  rid = csv.reader(fp)
+  row = csv.next(rid)
+  list.len(row) -> n
+  list.get(row, 0) -> c0
+  list.get(row, 1099) -> c_last
+  io.outln(n)
+  io.outln(c0)
+  io.outln(c_last)
+  csv.close(rid)
+  file.close(fp)
+  OK
