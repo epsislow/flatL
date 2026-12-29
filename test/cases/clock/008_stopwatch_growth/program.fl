@@ -1,0 +1,18 @@
+use native list with L
+
+#main
+  L.range(1000) -> items
+  last_id = 0
+  foreach(items, item, '#create')
+  last_id == 1000
+  mem.infoResId(last_id, 'clock') -> kind
+  kind == 'sw'
+  clock.close(last_id)
+  reused_id = clock.create()
+  reused_id == last_id
+  io.outln('clock stopwatch growth ok')
+  OK
+
+#create
+  clock.create() -> last_id
+  next

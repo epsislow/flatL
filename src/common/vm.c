@@ -2027,6 +2027,7 @@ static void vm_teardown(VmState *st, int rc) {
     free(st->guard_slot_ty);
     st->guard_slot_ty = NULL;
     flat_external_error_clear(&st->external_error);
+    flat_clock_runtime_destroy(&st->clock);
 #if !defined(_WIN32) && !defined(FLAT_WASM_BUILD)
     if (!st->runtime_context) flat_native_proc_owner_destroy((void *)st->pool);
 #endif

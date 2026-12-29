@@ -1,0 +1,13 @@
+suite = "clock"
+id = 8
+desc = "stopwatch slots grow beyond the former 64-resource limit"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flvm {tmp}/out.fb </dev/null"
+expect_exit = 0
+stdout_contains = "clock stopwatch growth ok"
+
+[flatl]
+crun = "{root}/bin/flatl crun -o {tmp}/out.fb {src}"
+expect_exit = 0

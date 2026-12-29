@@ -1,0 +1,25 @@
+use native list with L
+
+#main
+  L.range(300) -> items
+  sw = clock.create()
+  clock.start(sw)
+  foreach(items, item, '#lap')
+  clock.lapCount(sw) -> count
+  count == 300
+  clock.lapGet(sw, 299) -> last_total
+  last_total >= 0
+  clock.lapClear(sw)
+  clock.lapCount(sw) -> count_after_clear
+  count_after_clear == 0
+  clock.lap(sw) -> lap_after_clear
+  lap_after_clear >= 0
+  clock.lapCount(sw) -> count_after_clear
+  count_after_clear == 1
+  clock.close(sw)
+  io.outln('clock lap growth ok')
+  OK
+
+#lap
+  clock.lap(sw)
+  next

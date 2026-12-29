@@ -442,7 +442,7 @@ static int info_parse_id_for_hint(int hint_kind, const FlatValue *v, uint32_t *o
         *out_id = (uint32_t)d;
         return 0;
     }
-    if (hint_kind == INFO_HINT_CLOCK && (d < 1.0 || d > (double)FLAT_CLOCK_MAX_STOPWATCHES)) return -1;
+    if (hint_kind == INFO_HINT_CLOCK && (d < 1.0 || d >= (double)UINT32_MAX)) return -1;
 #if FLAT_WITH_HTTP
     if (hint_kind == INFO_HINT_HTTP && (d < 1.0 || d > (double)FLAT_HTTP_MAX_REQUESTS)) return -1;
 #else

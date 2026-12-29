@@ -165,6 +165,14 @@ bin/port_check
 ```
 
 
+## Clock suite (`cases/clock/`)
+
+Nine pipeline tests for monotonic time and stopwatch resources, including dynamic growth beyond the former 64-stopwatch and 256-lap limits. Spec: [doc_src/natives/clock.md](../doc_src/natives/clock.md).
+
+```bash
+bin/run_tests clock -v
+```
+
 ## Date suite (`cases/date/`)
 
 Ninety-five pipeline tests for **`date.*`** and **`str.to_date` / `to_time` / `to_datetime`** (format tokens, `parse_auto`, offset, epoch, modifiers). Spec: [doc_src/natives/date.md](../doc_src/natives/date.md).

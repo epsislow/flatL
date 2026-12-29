@@ -3,8 +3,8 @@
 
 #include <stdint.h>
 
-#define FLAT_CLOCK_MAX_STOPWATCHES 64u
-#define FLAT_CLOCK_MAX_LAPS 256u
+#define FLAT_CLOCK_INITIAL_STOPWATCH_CAPACITY 16u
+#define FLAT_CLOCK_INITIAL_LAP_CAPACITY 16u
 
 typedef struct {
     int live;
@@ -13,13 +13,16 @@ typedef struct {
     double started_ms;
     double last_lap_ms;
     uint32_t lap_count;
-    double laps[FLAT_CLOCK_MAX_LAPS]; /* cumulative elapsed time at each lap */
+    uint32_t lap_capacity;
+    double *laps; /* cumulative elapsed time at each lap */
 } FlatClockStopwatch;
 
 typedef struct FlatClockRuntime {
-    FlatClockStopwatch sw[FLAT_CLOCK_MAX_STOPWATCHES + 1u];
+    FlatClockStopwatch *sw; /* slot zero is reserved; IDs are slot indexes */
+    uint32_t sw_capacity;
 } FlatClockRuntime;
 
+void flat_clock_runtime_destroy(FlatClockRuntime *rt);
 int flat_clock_stopwatch_live(const FlatClockRuntime *rt, uint32_t id);
 
 #endif

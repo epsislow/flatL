@@ -9,6 +9,8 @@
 
 #include <stdio.h>
 #include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int io_ok(FlatNativeCtx *ctx) {
@@ -553,7 +555,76 @@ int flat_native_clock_now_us(FlatNativeCtx *ctx) {
 
 /* Stopwatch resources share the VM's monotonic clock and are owned by one VM run. */
 int flat_clock_stopwatch_live(const FlatClockRuntime *rt, uint32_t id) {
-    return rt && id >= 1u && id <= FLAT_CLOCK_MAX_STOPWATCHES && rt->sw[id].live;
+    return rt && rt->sw && id >= 1u && id < rt->sw_capacity && rt->sw[id].live;
+}
+
+void flat_clock_runtime_destroy(FlatClockRuntime *rt) {
+    uint32_t i;
+    if (!rt) return;
+    if (rt->sw) {
+        for (i = 0; i < rt->sw_capacity; ++i) {
+            free(rt->sw[i].laps);
+            rt->sw[i].laps = NULL;
+        }
+    }
+    free(rt->sw);
+    rt->sw = NULL;
+    rt->sw_capacity = 0;
+}
+
+static int clock_sw_reserve_slots(FlatClockRuntime *rt, uint32_t needed) {
+    uint32_t cap;
+    FlatClockStopwatch *sw;
+    if (!rt) return -1;
+    if (needed <= rt->sw_capacity) return 0;
+    cap = rt->sw_capacity ? rt->sw_capacity : FLAT_CLOCK_INITIAL_STOPWATCH_CAPACITY;
+    while (cap < needed) {
+        if (cap > UINT32_MAX / 2u) {
+            cap = UINT32_MAX;
+            break;
+        }
+        cap *= 2u;
+    }
+    if (cap < needed) return -1;
+#if SIZE_MAX <= UINT32_MAX
+    if ((size_t)cap > SIZE_MAX / sizeof(*sw)) return -1;
+#endif
+    sw = (FlatClockStopwatch *)realloc(rt->sw, (size_t)cap * sizeof(*sw));
+    if (!sw) return -1;
+    memset(sw + rt->sw_capacity, 0, (size_t)(cap - rt->sw_capacity) * sizeof(*sw));
+    rt->sw = sw;
+    rt->sw_capacity = cap;
+    return 0;
+}
+
+static int clock_sw_reserve_laps(FlatClockStopwatch *sw, uint32_t needed) {
+    uint32_t cap;
+    double *laps;
+    if (!sw) return -1;
+    if (needed <= sw->lap_capacity) return 0;
+    cap = sw->lap_capacity ? sw->lap_capacity : FLAT_CLOCK_INITIAL_LAP_CAPACITY;
+    while (cap < needed) {
+        if (cap > UINT32_MAX / 2u) {
+            cap = UINT32_MAX;
+            break;
+        }
+        cap *= 2u;
+    }
+    if (cap < needed) return -1;
+#if SIZE_MAX <= UINT32_MAX
+    if ((size_t)cap > SIZE_MAX / sizeof(*laps)) return -1;
+#endif
+    laps = (double *)realloc(sw->laps, (size_t)cap * sizeof(*laps));
+    if (!laps) return -1;
+    sw->laps = laps;
+    sw->lap_capacity = cap;
+    return 0;
+}
+
+static void clock_sw_release(FlatClockStopwatch *sw) {
+    if (!sw) return;
+    free(sw->laps);
+    memset(sw, 0, sizeof(*sw));
 }
 
 static int clock_sw_out_num(FlatNativeCtx *ctx, double n) {
@@ -594,7 +665,8 @@ static int clock_sw_args(FlatNativeCtx *ctx, double *a, double *b, int need_two)
 
 static int clock_sw_resolve(FlatNativeCtx *ctx, uint32_t *id) {
     double n;
-    if (clock_sw_args(ctx, &n, NULL, 0) != 0 || n < 1.0 || n > (double)FLAT_CLOCK_MAX_STOPWATCHES || floor(n) != n) return -1;
+    if (clock_sw_args(ctx, &n, NULL, 0) != 0 || n < 1.0 ||
+        n >= (double)UINT32_MAX || floor(n) != n) return -1;
     *id = (uint32_t)n;
     return flat_clock_stopwatch_live(ctx->clock, *id) ? 0 : -1;
 }
@@ -605,15 +677,23 @@ static double clock_sw_elapsed_at(const FlatClockStopwatch *sw, double now) {
 
 int flat_native_clock_create(FlatNativeCtx *ctx) {
     uint32_t i;
+    FlatClockRuntime *rt;
     if (!ctx || !ctx->clock) return clock_sw_fail(ctx, "clock.create");
-    for (i = 1; i <= FLAT_CLOCK_MAX_STOPWATCHES; ++i) {
-        if (!ctx->clock->sw[i].live) {
-            memset(&ctx->clock->sw[i], 0, sizeof ctx->clock->sw[i]);
-            ctx->clock->sw[i].live = 1;
-            return clock_sw_out_num(ctx, (double)i);
+    rt = ctx->clock;
+    for (;;) {
+        for (i = 1; i < rt->sw_capacity; ++i) {
+            if (!rt->sw[i].live) {
+                memset(&rt->sw[i], 0, sizeof rt->sw[i]);
+                rt->sw[i].live = 1;
+                return clock_sw_out_num(ctx, (double)i);
+            }
+        }
+        if (rt->sw_capacity == UINT32_MAX) return clock_sw_fail(ctx, "clock.create.limit");
+        {
+            uint32_t needed = rt->sw_capacity ? rt->sw_capacity + 1u : FLAT_CLOCK_INITIAL_STOPWATCH_CAPACITY;
+            if (clock_sw_reserve_slots(rt, needed) != 0) return clock_sw_fail(ctx, "clock.create.alloc");
         }
     }
-    return clock_sw_fail(ctx, "clock.create.limit");
 }
 
 int flat_native_clock_start(FlatNativeCtx *ctx) {
@@ -635,7 +715,7 @@ int flat_native_clock_stop(FlatNativeCtx *ctx) {
 int flat_native_clock_reset(FlatNativeCtx *ctx) {
     uint32_t id;
     if (clock_sw_resolve(ctx, &id) != 0) return clock_sw_fail(ctx, "clock.reset.id");
-    memset(&ctx->clock->sw[id], 0, sizeof ctx->clock->sw[id]); ctx->clock->sw[id].live = 1;
+    clock_sw_release(&ctx->clock->sw[id]); ctx->clock->sw[id].live = 1;
     *ctx->io_status = FLAT_IO_OK; return 0;
 }
 
@@ -656,7 +736,8 @@ int flat_native_clock_lap(FlatNativeCtx *ctx) {
     if (clock_sw_resolve(ctx, &id) != 0) return clock_sw_fail(ctx, "clock.lap.id");
     sw = &ctx->clock->sw[id];
     if (!sw->running) return clock_sw_fail(ctx, "clock.lap.stopped");
-    if (sw->lap_count >= FLAT_CLOCK_MAX_LAPS) return clock_sw_fail(ctx, "clock.lap.limit");
+    if (sw->lap_count == UINT32_MAX) return clock_sw_fail(ctx, "clock.lap.limit");
+    if (clock_sw_reserve_laps(sw, sw->lap_count + 1u) != 0) return clock_sw_fail(ctx, "clock.lap.alloc");
     total = clock_sw_elapsed_at(sw, flat_time_monotonic_ms());
     lap = total - sw->last_lap_ms;
     sw->last_lap_ms = total;
@@ -681,7 +762,9 @@ int flat_native_clock_lap_last(FlatNativeCtx *ctx) {
 
 int flat_native_clock_lap_get(FlatNativeCtx *ctx) {
     double did, dindex; uint32_t id, index;
-    if (clock_sw_args(ctx, &did, &dindex, 1) != 0 || did < 1.0 || did > FLAT_CLOCK_MAX_STOPWATCHES || floor(did) != did || dindex < 0.0 || dindex >= FLAT_CLOCK_MAX_LAPS || floor(dindex) != dindex) return clock_sw_fail(ctx, "clock.lapGet.arg");
+    if (clock_sw_args(ctx, &did, &dindex, 1) != 0 || did < 1.0 || did >= (double)UINT32_MAX ||
+        floor(did) != did || dindex < 0.0 || dindex >= (double)UINT32_MAX || floor(dindex) != dindex)
+        return clock_sw_fail(ctx, "clock.lapGet.arg");
     id = (uint32_t)did; index = (uint32_t)dindex;
     if (!flat_clock_stopwatch_live(ctx->clock, id)) return clock_sw_fail(ctx, "clock.lapGet.id");
     if (index >= ctx->clock->sw[id].lap_count) return clock_sw_fail(ctx, "clock.lapGet.index");
@@ -691,13 +774,15 @@ int flat_native_clock_lap_get(FlatNativeCtx *ctx) {
 int flat_native_clock_lap_clear(FlatNativeCtx *ctx) {
     uint32_t id; FlatClockStopwatch *sw;
     if (clock_sw_resolve(ctx, &id) != 0) return clock_sw_fail(ctx, "clock.lapClear.id");
-    sw = &ctx->clock->sw[id]; sw->lap_count = 0; sw->last_lap_ms = clock_sw_elapsed_at(sw, flat_time_monotonic_ms());
+    sw = &ctx->clock->sw[id];
+    free(sw->laps); sw->laps = NULL; sw->lap_count = 0; sw->lap_capacity = 0;
+    sw->last_lap_ms = clock_sw_elapsed_at(sw, flat_time_monotonic_ms());
     *ctx->io_status = FLAT_IO_OK; return 0;
 }
 
 int flat_native_clock_close(FlatNativeCtx *ctx) {
     uint32_t id;
     if (clock_sw_resolve(ctx, &id) != 0) return clock_sw_fail(ctx, "clock.close.id");
-    memset(&ctx->clock->sw[id], 0, sizeof ctx->clock->sw[id]);
+    clock_sw_release(&ctx->clock->sw[id]);
     *ctx->io_status = FLAT_IO_OK; return 0;
 }

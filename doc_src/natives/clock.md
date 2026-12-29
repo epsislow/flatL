@@ -10,13 +10,13 @@ Unlike [`date`](./date.md), which represents calendar time and Unix timestamps, 
 |------|------|---------|---------------------|
 | `clock.now()` | — | NUMBER (ms, fractional OK) | **`clock.now`** (internal only) |
 | `clock.now_us()` | — | NUMBER (µs) | **`clock.now_us`** (internal only) |
-| `clock.create()` | — | NUMBER (resource ID) | **`clock.create`** / **`.limit`** (max 64 live) |
+| `clock.create()` | — | NUMBER (resource ID) | **`clock.create`** / **`.alloc`** / **`.limit`** |
 | `clock.start(id)` | NUMBER id | — | **`clock.start.id`** |
 | `clock.stop(id)` | NUMBER id | — | **`clock.stop.id`** |
 | `clock.reset(id)` | NUMBER id | — | **`clock.reset.id`** |
 | `clock.elapsed(id)` | NUMBER id | NUMBER (ms) | **`clock.elapsed.id`** |
 | `clock.running(id)` | NUMBER id | BOOL | **`clock.running.id`** |
-| `clock.lap(id)` | NUMBER id | NUMBER (ms) | **`clock.lap.id`** / **`.stopped`** / **`.limit`** |
+| `clock.lap(id)` | NUMBER id | NUMBER (ms) | **`clock.lap.id`** / **`.stopped`** / **`.alloc`** / **`.limit`** |
 | `clock.lapCount(id)` | NUMBER id | NUMBER | **`clock.lapCount.id`** |
 | `clock.lapLast(id)` | NUMBER id | NUMBER (ms) | **`clock.lapLast.id`** / **`.empty`** |
 | `clock.lapGet(id, index)` | NUMBER id, NUMBER index | NUMBER (ms) | **`clock.lapGet.arg`** / **`.id`** / **`.index`** |
@@ -108,8 +108,7 @@ Lap indexes are zero-based: `0` is the first lap, `1` the second, and so on. `la
 - `clock.close(id)` releases the resource. It may be called while running; the stopwatch is discarded without needing a prior `stop()`.
 - A closed or otherwise invalid ID panics with **`clock.<fn>.id`** (e.g. **`clock.elapsed.id`**). `mem.infoResId(id, 'clock')` returns `unknown` after close and `sw` while the stopwatch is live.
 - Stopwatch IDs belong to the current VM execution. All remaining stopwatch resources are discarded when that execution ends.
-- A stopwatch can store up to 256 lap records. `clock.lap()` panics with **`clock.lap.limit`** if this limit is reached; `clock.lapClear()` allows recording again. Lap on a stopped watch → **`clock.lap.stopped`**.
-- The runtime supports up to 64 simultaneously live stopwatches per VM execution.
+- Stopwatch slots and lap records grow dynamically as needed. There is no fixed per-execution stopwatch count or fixed per-stopwatch lap count. Growth is limited by available memory and the numeric resource/index representation; allocation failure is reported as **`clock.create.alloc`** or **`clock.lap.alloc`**. A representational limit reports **`.limit`**. Lap on a stopped watch → **`clock.lap.stopped`**.
 
 ## Measuring durations directly
 
@@ -183,7 +182,7 @@ Do not use `date.now()` to measure short operations: it has second-level granula
 
 ## Tests
 
-**`test/cases/clock/`** — monotonic readings, unit consistency, stopwatch lifecycle, lap recording, closed-ID (**`clock.elapsed.id`**), lap-on-stopped (**`.stopped`**), empty **`lapLast`**, and out-of-range **`lapGet`**.
+**`test/cases/clock/`** — monotonic readings, unit consistency, stopwatch lifecycle, dynamic growth beyond 64 stopwatches and 256 laps, lap recording, closed-ID (**`clock.elapsed.id`**), lap-on-stopped (**`.stopped`**), empty **`lapLast`**, and out-of-range **`lapGet`**.
 
 ## Function behavior in detail
 
@@ -191,20 +190,20 @@ Do not use `date.now()` to measure short operations: it has second-level granula
 |----------|----------------|
 | `now()` | Reads the monotonic source and returns milliseconds as NUMBER. The origin is process/runtime-specific and is not a Unix timestamp. |
 | `now_us()` | Reads the same monotonic time base in microseconds. Use differences, not absolute values. |
-| `create()` | Allocates the first free stopwatch slot and returns its numeric ID. At most 64 stopwatches may be live in one VM execution. |
+| `create()` | Allocates the first free stopwatch slot, growing the slot table as needed, and returns its numeric ID. There is no fixed live-stopwatch count. |
 | `start(id)` | Starts a stopped watch. If already running, it is a no-op; previously accumulated time and lap history are retained. |
 | `stop(id)` | Accumulates the current running interval. If already stopped, it is a no-op. |
 | `reset(id)` | Clears accumulated elapsed time and lap history and leaves the watch stopped. |
 | `elapsed(id)` | Returns accumulated time plus the current interval if the watch is running. It does not stop the watch. |
 | `running(id)` | Reports whether the watch is currently running. |
-| `lap(id)` | Requires a running watch. Stores cumulative elapsed time since the original start/resume timeline and returns the interval since the preceding lap (or since start / the most recent `lapClear`). |
+| `lap(id)` | Requires a running watch. Grows lap storage as needed, stores cumulative elapsed time since the original start/resume timeline, and returns the interval since the preceding lap (or since start / the most recent `lapClear`). |
 | `lapCount(id)` | Returns the number of stored lap records. |
 | `lapLast(id)` | Returns the most recent lap interval, not the cumulative elapsed time at that lap. It panics with `.empty` when no lap is stored. |
 | `lapGet(id, index)` | Returns the cumulative elapsed time recorded at the zero-based lap index. |
 | `lapClear(id)` | Drops all lap records without resetting elapsed time or changing running/stopped state. The next lap interval starts at the time `lapClear` is called. |
 | `close(id)` | Releases the slot immediately, including when the watch is still running. The ID is no longer valid afterwards. |
 
-Stopwatch IDs must be integral and in the live ID range. Every operation other than `create`, `now`, and `now_us` validates that the referenced slot is currently live. `lapGet` separately validates the lap index against the current lap count. The lap buffer holds at most 256 records; clear it to record more laps.
+Stopwatch IDs must be integral and in the live ID range. Every operation other than `create`, `now`, and `now_us` validates that the referenced slot is currently live. `lapGet` separately validates the lap index against the current lap count. Lap storage grows dynamically as records are added. `lapClear()` releases the stored lap buffer and resets the lap baseline.
 
 ## Worked example — pause, resume, and lap reset
 
