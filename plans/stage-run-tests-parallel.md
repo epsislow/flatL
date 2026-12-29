@@ -173,7 +173,92 @@ F
 | `-s` / `--suites` | Vezi tabelul de mai sus (handoff între suite). |
 | `-w` | Wrap pe banda globală. |
 | `-t` / `--time` | De specificat la implementare (per caz în protocol sau doar footer). |
+| `-yN` / `--pstyleN` | Stil de afișare paralel (vezi secțiunea următoare); independent de `-s`. |
 | culori | Părintele aplică aceleași reguli TTY / `NO_COLOR`. |
+
+### Parallel output style (`pstyle` / `-y`)
+
+Stil **opțional** de output pentru **orice** **`-pN`** (paralel **suite-only** și **`-pN` + `--pfill`**). **Un singur nivel** per rulare — nu se cumulează stiluri.
+
+#### CLI
+
+| Formă | Nivel | Status | Comportament |
+|--------|--------|--------|----------------|
+| *(absent)*, **`-y0`**, **`--pstyle0`** | **0** | implementat | Output paralel normal (fără extra-uri pstyle). |
+| **`-y1`**, **`--pstyle1`** | **1** | implementat | Cu **`--pfill`**: linie live **`-%d/W: suite #id (steal)`** la fiecare claim furat. **Fără fill**: no-op. **Independent** de **`-s`**. |
+| **`-y2`**, **`--pstyle2`** | **2** | plan | Rezumat per worker **înainte** de **`Passed:`** (vezi mai jos). **Fără** steal live (nu înlocuiește nivelul 1). |
+| **`-y3`…`9`**, **`--pstyle3`…`9`** | 3–9 | — | **Eroare** până la documentare + implementare. |
+| **`-y`** fără cifră | — | implementat | **Eroare**. |
+| **A doua** **`-yN`** sau **`--pstyleM`** în aceeași comandă | — | plan | **Eroare** (ex. **`-y1 -y2`** interzis; nu „ultimul câștigă”). |
+
+Constantă implementare: **`RUN_TESTS_PARALLEL_PSTYLE_MAX`** în `run_tests_shared.h` (ridicată când apare un nivel nou). Parse în `shared.c`; efect în `parallel.c` (suite + fill).
+
+**`-s`** rămâne doar pentru start / handoff / `(end/left)` în timpul run-ului — **nu** controlează pstyle.
+
+#### `pstyle2` — rezumat per worker (înainte de totaluri)
+
+După închiderea benzii **`(k/total)`** (și după flush eventuale **`Fails list:`** / footer timing — exact ca banda compactă), **înainte** de:
+
+```text
+Passed: … Failed: … Total: …
+Total tests time: …
+```
+
+tipărește **câte o linie per slot** worker, în ordine **`k = 1 … W`**:
+
+**Fără `--pfill`** (paralel suite-only):
+
+```text
+-1/3: 5 suites (20 cases)
+-2/3: 10 suites (30 cases)
+-3/3: 2 suites (40 cases)
+Passed: 433 Failed: 0 Total: 433
+Total tests time: 1191 ms
+```
+
+**Cu `--pfill`**:
+
+```text
+-1/3: 5 suites (20 cases + 3 steal)
+-2/3: 10 suites (30 cases + 10 steal)
+-3/3: 2 suites (40 cases + 12 steal)
+Passed: 433 Failed: 0 Total: 433
+Total tests time: 1191 ms
+```
+
+##### Semnificația contoarelor (per worker / slot)
+
+| Câmp | Definiție |
+|------|-----------|
+| **`suites`** | Număr de **suite distincte** în care workerul a **executat** cel puțin un caz (owned sau furat). Ex.: a terminat owned pe **A** și a furat din **B** → **2 suites**. |
+| **`cases`** | Cazuri rulate ca **owned** — claim pe suită deținută de worker (include serial pe suite în mod **`-p`** fără fill; în fill, claim-uri cât workerul e owner pe acea suită). **Nu** include furatul. |
+| **`steal`** | Cazuri rulate după **`claim_steal`** / dispatch furat (**doar cu `--pfill`**). Apare ca **`+ S steal`** pe linie. |
+
+**`S` nu este legat de `M`:** `+ steal` poate fi **mai mare** decât `cases` (sau chiar mult mai mare). Exemplu **`-p2`**, suite **A** = 30 cazuri, **B** = 100:
+
+- **1/2** termină **A** (30 owned), apoi fură masiv din **B** în timp ce **2/2** e încă owner pe **B**:  
+  `1/2: 2 suites (30 cases + 60 steal)`
+- **2/2** pe **B**, multe id-uri luate de **1/2**:  
+  `2/2: 1 suites (40 cases)`  
+  (fără `+ steal` dacă nu a furat el)
+
+Verificare: **Σ (cases + steal)** pe toți workerii = **`Total`** din summary (433 = 20+3 + 30+10 + 40+12 în exemplul schematic).
+
+##### Contorizare (implementare viitoare)
+
+- Părintele incrementează la fiecare **`run suite id`** trimis copilului: **`cases_owned++`** sau **`cases_steal++`** după tip dispatch; **`suite` set** per worker pentru cardinality **`suites`**.
+- Mod **suite-only** `-p`: tot **`cases_owned++`** per caz; **`steal`** absent pe linie.
+- **`pstyle2`** fără **`pstyle1`**: niciun **`(steal)`** în timpul rulării.
+
+#### Relație între niveluri
+
+| Nivel | Timpul rulării | După bandă |
+|-------|----------------|------------|
+| **0** | bandă (+ `-s` opțional) | — |
+| **1** | + linii **`(steal)`** (doar fill) | — |
+| **2** | ca **0** (fără steal live) | + rezumat per worker |
+
+Combinarea **`-y1`** și **`-y2`** pe aceeași comandă = **eroare**, nu „1+2”. Dacă vreodată e nevoie de ambele, se introduce explicit un nivel superior (ex. **`pstyle3`**) în plan.
 
 ## Protocol copil → părinte (schita)
 

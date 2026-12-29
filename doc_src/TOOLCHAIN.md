@@ -473,11 +473,14 @@ On POSIX (Linux, WSL, macOS), **`-p2` … `-p16`** (also **`-p N`**, **`--parall
 
 Harness cases that invoke **`make`** coordinate through an exclusive lock on **`bin/test-obj/.run_tests_make.lock`** so parallel workers do not corrupt the shared object cache.
 
-**Output (parallel):** one **`[W/W children]`** header, one line per worker slot **`-%d/W: suite (start)`** (before **`===`**), then a global progress band (`;` / `.` / `F` / `s` with **`(k/total)`** wraps like **`-w`**). Dots are **not** interrupted on worker suite handoff unless **`-s` / `--suites`** is set (handoff then prints **`-%d/W: old (done) => new (start)`** after closing the current dot line). **`-%d/W: suite (end/left N)`** (`N` = workers still running after this slot exits) is always emitted: **immediately** after a closed dot line with **`-s`**, or **deferred** until the next **`(k/total)`** wrap (or before the summary) in the default **`-p`** run so the progress band stays continuous. Slot status lines are never printed on the same line as dots. With **`-e`**, each case start is logged on the worker line; with **`-v`**, failure details appear after the progress band is closed for that failure. Without **`-e`**, **`Fails list:`** is printed after **Total tests time:** (sorted by suite name then id in `-p`; serial keeps discovery order).
+**Output (parallel):** one **`[W/W children]`** header, one line per worker slot **`-%d/W: suite (start)`** (before **`===`**), then a global progress band (`;` / `.` / `F` / `s` with **`(k/total)`** wraps like **`-w`**). Dots are **not** interrupted on worker suite handoff unless **`-s` / `--suites`** is set (handoff then prints **`-%d/W: old (done) => new (start)`** after closing the current dot line). **`-%d/W: suite (end/left N)`** (`N` = workers still running after this slot exits) is always emitted: **immediately** after a closed dot line with **`-s`**, or **deferred** until the next **`(k/total)`** wrap (or before the summary) in the default **`-p`** run so the progress band stays continuous. With **`--pfill`**, workers shutdown only after **`(total/total)`** (no **`(end/left)`** while cases are still running). Slot status lines are never printed on the same line as dots. With **`-e`**, each case start is logged on the worker line; with **`-v`**, failure details appear after the progress band is closed for that failure. Without **`-e`**, **`Fails list:`** is printed after **Total tests time:** (sorted by suite name then id in `-p`; serial keeps discovery order).
+
+**Parallel output style (`-yN`, `--pstyleN`, default **0**):** optional verbosity for **`-p`** runs. **`-y0`** / **`--pstyle0`** (or omit) is normal output. **`-y1`** / **`--pstyle1`** with **`--pfill`** also prints **`-%d/W: suite #id (steal)`** on each stolen case (independent of **`-s`**). On suite-only **`-p`**, style **1** is a no-op today (reserved). **`-y`** without a digit and **`--pstyle2`…`9`** / **`-y2`…`9`** are errors until those levels exist.
 
 ```bash
 bin/run_tests json io types math -p4 -v
 bin/run_tests -v -p5 -x dbmar_mysql dbmar_mariadb -s --pfill
+bin/run_tests -p2 str io json -f -y1    # fill + log stolen cases
 ```
 
 `-o` / `--outlive` forwards child stdout/stderr as it arrives for cases that set **`outlive = true`** in `case.toml` (other cases keep buffered capture even when `-o` is passed). On POSIX the runner uses a pseudo-TTY so line-oriented output is not block-buffered on a pipe. Captured output used by assertions is still retained (tail buffer). Without `-o`, `show_output = true` replays captured output after the case as before.
@@ -551,6 +554,7 @@ bin/run_tests bench --categ=bench   # suite + category
 | `-c` | Bypass native C object/launcher cache for selected tests |
 | `-pN` / `--parallel-suites=N` | Parallel suite workers (**2–16**); POSIX only; not with **`-o`** |
 | `-f` / `--pfill` with **`-pN`** | Parallel **fill** (suite-first, then steal unstarted cases); not with **`-e`** or **`-o`** |
+| `-yN` / `--pstyleN` with **`-p`** | Parallel output style (**0** default, **1** = log **`(steal)`** under **`--pfill`**); **2–9** rejected |
 | `-s` with **`-p`** | **`(done) => (start)`** on handoff (closes dot line first); **`(end/left)`** right after closing the dot line. Without **`-s`**, handoff is silent and **`(end/left)`** appears after the next **`(k/total)`** wrap |
 | **`-x`** / **`--exclude`** | Omit suites or `suite[id]` from the selection; include filters must appear before **`-x`** |
 | `--flatl` | Pipeline driver: **`[flatl]`** section or fallback (see **`make test-flatl`**) |

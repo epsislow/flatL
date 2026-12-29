@@ -307,6 +307,28 @@ static int filter_push_arg(RunTestsFilterList *fl, const char *arg) {
     return 0;
 }
 
+static int parse_parallel_pstyle(const char *s, int *out) {
+    char *end;
+    long v;
+
+    if (!s || !*s) {
+        return -1;
+    }
+    v = strtol(s, &end, 10);
+    if (end == s || *end != '\0' || v < 0 || v > 9) {
+        fprintf(stderr, "run_tests: parallel output style must be a digit 0–9 (got \"%s\")\n", s);
+        return -1;
+    }
+    if (v > RUN_TESTS_PARALLEL_PSTYLE_MAX) {
+        fprintf(stderr,
+                "run_tests: parallel output style %ld is not supported (use 0 or %d)\n", v,
+                RUN_TESTS_PARALLEL_PSTYLE_MAX);
+        return -1;
+    }
+    *out = (int)v;
+    return 0;
+}
+
 static int filter_push_tokens(RunTestsFilterList *fl, const char *value) {
     const char *p;
 
@@ -342,13 +364,14 @@ int run_tests_parse_args(int argc, char **argv, RunTestsFilterList *fl, RunTests
                          int *help, int *progress_width, int *use_flatl, int *show_time,
                          int *list_only, int *listcat_only, int *list_cases, int *no_fb_cache,
                          int *no_cc_cache, int *live_output, int *parallel_jobs, int *parallel_fill,
-                         int *worker_mode, int *worker_fill_mode, int *worker_slot, int *worker_wtotal,
-                         int *worker_assign_fd, int *worker_evt_fd) {
+                         int *parallel_pstyle, int *worker_mode, int *worker_fill_mode, int *worker_slot,
+                         int *worker_wtotal, int *worker_assign_fd, int *worker_evt_fd) {
     int i;
     int exclude_mode = 0;
 
     *parallel_jobs = 0;
     *parallel_fill = 0;
+    *parallel_pstyle = 0;
     *worker_mode = 0;
     *worker_fill_mode = 0;
     for (i = 1; i < argc; i++) {
@@ -402,6 +425,30 @@ int run_tests_parse_args(int argc, char **argv, RunTestsFilterList *fl, RunTests
         } else if (strcmp(arg, "-s") == 0 || strcmp(arg, "--suites") == 0) {
             exclude_mode = 0;
             *show_suites = 1;
+        } else if (strcmp(arg, "-y") == 0) {
+            exclude_mode = 0;
+            fprintf(stderr, "run_tests: -y requires a digit 0–9 (e.g. -y0, -y1)\n");
+            return -1;
+        } else if (arg[0] == '-' && arg[1] == 'y' && arg[2] != '\0' &&
+                   isdigit((unsigned char)arg[2])) {
+            exclude_mode = 0;
+            if (parse_parallel_pstyle(arg + 2, parallel_pstyle) != 0) {
+                return -1;
+            }
+        } else if (strncmp(arg, "--pstyle", 8) == 0) {
+            const char *rest = arg + 8;
+
+            exclude_mode = 0;
+            if (*rest == '=') {
+                rest++;
+            }
+            if (*rest == '\0') {
+                fprintf(stderr, "run_tests: %s requires a digit 0–9 (e.g. --pstyle1)\n", arg);
+                return -1;
+            }
+            if (parse_parallel_pstyle(rest, parallel_pstyle) != 0) {
+                return -1;
+            }
         } else if (strcmp(arg, "-t") == 0 || strcmp(arg, "--time") == 0) {
             exclude_mode = 0;
             *show_time = 1;

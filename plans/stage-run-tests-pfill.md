@@ -114,20 +114,19 @@ Plafon **N**: 2–16. **`--pfill`:** minim **2 cazuri** în selecție. **Fără 
 - **Cu `-s`:** `-%d/W: suite (start)` înainte de **`===`**; handoff **`(done) => (start)`** după `par_progress_finish_line`; **`(end/left)`** când workerul primește shutdown (după `(total/total)`). **Fără** repetarea `===` la schimb de caz sau suită.
 - **Fără** repetarea `===` la schimb de caz sau suită.
 
-### Parallel output style (`pstyle` / `-y`) — decizie produs (neimplementat încă)
+### Parallel output style (`pstyle` / `-y`)
 
-Stil de afișare pentru **orice** **`-pN`** (suite-only **și** fill). Un singur nivel activ (întreg).
+Specificația completă (niveluri **0–2**, CLI, **`pstyle2`** footer per worker, contoare **cases** vs **steal**, invarianți) este în [`stage-run-tests-parallel.md`](./stage-run-tests-parallel.md) — secțiunea **Parallel output style**.
 
-| Formă | Nivel | Comportament |
-|--------|--------|----------------|
-| *(absent)*, **`--pstyle0`**, **`-y0`** | **0** (implicit) | Fără linii **`(steal)`** (și fără alte extra-uri viitoare de nivel 1). |
-| **`--pstyle1`**, **`-y1`** | **1** | La **`--pfill`**: `-%d/W: suite #id (steal)` la fiecare claim furat — **independent** de **`-s`**. La **`-pN` fără fill**: nivel 1 = **no-op** acum; rezervat pentru viitor pe același ax. |
-| **`--pstyle2`…`--pstyle9`**, **`-y2`…`-y9`** | 2–9 | **Eroare** („unknown parallel output style” sau similar) până se documentează și implementează. |
-| **`-y`** fără cifră | — | **Eroare**. |
+**Fill-relevant (rezumat):**
 
-**Implementare curentă (temporar, până la `pstyle`):** `(steal)` este legat de **`-s`** — de înlocuit cu **`pstyle >= 1`** conform tabelului de mai sus.
+| Nivel | Cu **`--pfill`** |
+|--------|-------------------|
+| **0** | Fără **`(steal)`** live; fără footer pstyle2. |
+| **1** | Implementat: **`(steal)`** live la fiecare furat (`fill_dispatch_work`). |
+| **2** | Plan: footer **`+ S steal`**; **`cases`** = owned, **`S`** independent de **`M`**. |
 
-Niveluri viitoare (**2, 3, 4…**) vor extinde același `pstyle` fără flaguri noi; doar 0–1 documentate la prima livrare.
+**`-s`** nu controlează steal; **`-y1`** și **`-y2`** nu se combină pe aceeași comandă (eroare).
 
 ### Flaguri problematice
 
@@ -181,10 +180,12 @@ Niveluri viitoare (**2, 3, 4…**) vor extinde același `pstyle` fără flaguri 
 ### WP4 — Output și reuse
 
 - Integrare cu `parallel.c` (sau modul nou partajat): `ParProgress`, fail list, lock `case.c`.
+- **`pstyle1`**: steal live (done).
+- **`pstyle2`**: contoare per worker în dispecer; `par_worker_summary_print()` înainte de `Passed:` (suite + fill).
 
 ### WP5 — Docs
 
-- `doc_src/TOOLCHAIN.md`, `run_tests -h`; referință la `-p` și `-x`.
+- `doc_src/TOOLCHAIN.md`, `run_tests -h`; referință la `-p`, `-x`, `-y` / `--pstyleN`.
 
 ## Validare
 

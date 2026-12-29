@@ -782,7 +782,8 @@ static int dispatch_next_suite(WorkerProc *w, int W, char suites[][FLAT_CASE_SUI
 }
 
 static int fill_dispatch_work(WorkerProc *w, int W, FillSuite *suites, int nsuites, int *suite_q,
-                              ParProgress *prog, int active_workers, int show_suites, int *stole) {
+                              ParProgress *prog, int active_workers, int show_suites,
+                              int parallel_pstyle, int *stole) {
     char suite[FLAT_CASE_SUITE_LEN];
     char prev_suite[FLAT_CASE_SUITE_LEN];
     int id;
@@ -832,7 +833,7 @@ static int fill_dispatch_work(WorkerProc *w, int W, FillSuite *suites, int nsuit
     if (si >= 0 && fill_suite_claim(suites, si, suite, &id)) {
         *stole = 1;
         snprintf(w->cur_suite, sizeof w->cur_suite, "%s", suite);
-        if (show_suites) {
+        if (parallel_pstyle >= 1) {
             printf("-%d/%d: %s #%d (steal)\n", w->slot, W, suite, id);
             fflush(stdout);
         }
@@ -874,8 +875,10 @@ static void close_worker_pipes(WorkerProc *w) {
 int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
                            const RunTestsFilterList *filters, const RunTestsFilterList *exclude,
                            const RunTestsCategFilter *categ, int parallel_jobs, int verbose,
-                           int each, int show_suites, int progress_width, int use_flatl,
-                           int show_time, int no_fb_cache, int no_cc_cache, int color_enabled) {
+                           int each, int show_suites, int parallel_pstyle, int progress_width,
+                           int use_flatl, int show_time, int no_fb_cache, int no_cc_cache,
+                           int color_enabled) {
+    (void)parallel_pstyle;
     char suites[RUN_TESTS_MAX_SUITES][FLAT_CASE_SUITE_LEN];
     int nsuites;
     int W;
@@ -1136,8 +1139,8 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
 int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
                                 const RunTestsFilterList *filters, const RunTestsFilterList *exclude,
                                 const RunTestsCategFilter *categ, int parallel_jobs, int verbose,
-                                int show_suites, int progress_width, int use_flatl, int show_time,
-                                int no_fb_cache, int no_cc_cache, int color_enabled) {
+                                int show_suites, int parallel_pstyle, int progress_width, int use_flatl,
+                                int show_time, int no_fb_cache, int no_cc_cache, int color_enabled) {
     char suite_names[RUN_TESTS_MAX_SUITES][FLAT_CASE_SUITE_LEN];
     int nsuites;
     int ncases_sel;
@@ -1329,7 +1332,7 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
             dot_alt = (w->slot % 2) == 0;
             if (strcmp(line, "ready") == 0) {
                 if (fill_dispatch_work(w, W, fill_suites, nsuites, &suite_q, &prog, active_workers,
-                                       show_suites, &stole) != 0) {
+                                       show_suites, parallel_pstyle, &stole) != 0) {
                     any_child_fail = 1;
                 }
                 (void)stole;
@@ -1399,9 +1402,11 @@ int run_tests_parallel_available(void) {
 int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
                            const RunTestsFilterList *filters, const RunTestsFilterList *exclude,
                            const RunTestsCategFilter *categ, int parallel_jobs, int verbose,
-                           int each, int show_suites, int progress_width, int use_flatl,
-                           int show_time, int no_fb_cache, int no_cc_cache, int color_enabled) {
+                           int each, int show_suites, int parallel_pstyle, int progress_width,
+                           int use_flatl, int show_time, int no_fb_cache, int no_cc_cache,
+                           int color_enabled) {
     (void)show_suites;
+    (void)parallel_pstyle;
     (void)repo;
     (void)cases;
     (void)ncases;
@@ -1447,8 +1452,8 @@ int run_tests_worker_main(const char *repo, FlatCase *cases, int ncases,
 int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
                                 const RunTestsFilterList *filters, const RunTestsFilterList *exclude,
                                 const RunTestsCategFilter *categ, int parallel_jobs, int verbose,
-                                int show_suites, int progress_width, int use_flatl, int show_time,
-                                int no_fb_cache, int no_cc_cache, int color_enabled) {
+                                int show_suites, int parallel_pstyle, int progress_width, int use_flatl,
+                                int show_time, int no_fb_cache, int no_cc_cache, int color_enabled) {
     (void)repo;
     (void)cases;
     (void)ncases;
@@ -1458,6 +1463,7 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
     (void)parallel_jobs;
     (void)verbose;
     (void)show_suites;
+    (void)parallel_pstyle;
     (void)progress_width;
     (void)use_flatl;
     (void)show_time;

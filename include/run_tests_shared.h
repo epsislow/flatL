@@ -5,6 +5,8 @@
 
 #define RUN_TESTS_PARALLEL_MIN 2
 #define RUN_TESTS_PARALLEL_MAX 16
+/** Highest implemented parallel output style (`-yN` / `--pstyleN`); values above this are rejected. */
+#define RUN_TESTS_PARALLEL_PSTYLE_MAX 1
 
 typedef struct {
     char suite[FLAT_CASE_SUITE_LEN];
@@ -32,8 +34,8 @@ int run_tests_parse_args(int argc, char **argv, RunTestsFilterList *fl, RunTests
                          int *help, int *progress_width, int *use_flatl, int *show_time,
                          int *list_only, int *listcat_only, int *list_cases, int *no_fb_cache,
                          int *no_cc_cache, int *live_output, int *parallel_jobs, int *parallel_fill,
-                         int *worker_mode, int *worker_fill_mode, int *worker_slot, int *worker_wtotal,
-                         int *worker_assign_fd, int *worker_evt_fd);
+                         int *parallel_pstyle, int *worker_mode, int *worker_fill_mode, int *worker_slot,
+                         int *worker_wtotal, int *worker_assign_fd, int *worker_evt_fd);
 
 void run_tests_categ_filter_init_default(RunTestsCategFilter *cf);
 void run_tests_filters_free(RunTestsFilterList *fl);
