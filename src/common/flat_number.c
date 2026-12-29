@@ -913,7 +913,11 @@ int flat_number_format_decimal_string(const FlatValue *v, char *buf, size_t buf_
             n = snprintf(buf, buf_sz, "%" PRIu64, v->u.number.payload.u64);
         }
     } else if (flat_number_stor(v) == FLAT_NUM_STOR_F32) {
-        n = flat_snprintf(buf, buf_sz, "%.9g", (double)v->u.number.payload.f32);
+        d = (double)v->u.number.payload.f32;
+        if (!isfinite(d)) {
+            return -1;
+        }
+        n = flat_snprintf(buf, buf_sz, "%.9g", d);
     } else {
         d = v->u.number.payload.f64;
         if (isnan(d) || isinf(d)) {

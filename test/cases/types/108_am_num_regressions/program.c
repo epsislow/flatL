@@ -235,6 +235,13 @@ int main(void) {
         CHECK(flat_number_format_decimal_string(&a, tiny, sizeof tiny) != 0);
         CHECK(tiny[0] == '\0');
         CHECK(flat_number_format_decimal_string(&a, NULL, 0) != 0);
+
+        flat_number_set_decimal_f32(&a, INFINITY);
+        CHECK(flat_number_format_decimal_string(&a, tiny, sizeof tiny) != 0);
+        CHECK(tiny[0] == '\0');
+        flat_number_set_decimal_f32(&a, NAN);
+        CHECK(flat_number_format_decimal_string(&a, tiny, sizeof tiny) != 0);
+        CHECK(tiny[0] == '\0');
     }
 
     puts("AM-NUM regression checks passed");
