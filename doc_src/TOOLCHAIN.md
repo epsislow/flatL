@@ -481,8 +481,8 @@ Harness cases that invoke **`make`** coordinate through an exclusive lock on **`
 |-------|--------|
 | **0** (omit, **`-y0`**) | Normal parallel output. |
 | **1** | With **`--pfill`**: **`-%d/W: suite #id (steal)`** on each stolen case (independent of **`-s`**). Suite-only **`-p`**: no-op. |
-| **2** | Before **`Passed:`**, one line per worker slot: **`-%d/W: N suites (M cases)`** or with fill **`(M cases + S steal)`** (always **`+ 0 steal`** when **S=0**). |
-| **3** | Every **20 s** during the run: same counters with suffix **`working`** or **`end`** (closes the dot line first; independent of **`-s`**). Run **&lt; 20 s** → no periodic lines. After the run, the same static footer as style **2**. No live **`(steal)`** lines. |
+| **2** | Before **`Passed:`**, a **`===`** line then one line per worker slot: **`-%d/W: N suites (M cases)`** or with fill **`(M cases + S steal)`** (always **`+ 0 steal`** when **S=0**). |
+| **3** | Every **20 s**: closes the dot line, then **`===`** and per-slot lines (suffix: suite name, **`-steal-`**, **`-end-`**, or **`-idle-`**). Run **&lt; 20 s** → no periodic block; final footer uses **`===`** like style **2** (no suffix). No live **`(steal)`** lines. |
 | **4–9** | Error. **`-y`** without a digit → error. Only one **`-yN`** / **`--pstyleN`** per command. |
 
 ```bash

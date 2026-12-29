@@ -51,6 +51,7 @@ typedef struct {
     char cur_suite[FLAT_CASE_SUITE_LEN];
     int fill_owned_si;
     int fill_stopping;
+    int cur_case_steal;
     WorkerSlotStats stats;
 } WorkerProc;
 
@@ -719,6 +720,19 @@ static void worker_stats_note_case(WorkerSlotStats *st, const char *suite, int i
     }
 }
 
+static const char *worker_stats_live_suffix(const WorkerProc *w, int with_fill) {
+    if (!w->active) {
+        return "-end-";
+    }
+    if (with_fill && w->cur_case_steal) {
+        return "-steal-";
+    }
+    if (w->cur_suite[0] != '\0') {
+        return w->cur_suite;
+    }
+    return "-idle-";
+}
+
 static void par_print_worker_stats_lines(const WorkerProc *workers, int nw, int W, int with_fill,
                                          int live_suffix) {
     int i;
@@ -726,19 +740,19 @@ static void par_print_worker_stats_lines(const WorkerProc *workers, int nw, int 
     for (i = 0; i < nw; i++) {
         const WorkerProc *w = &workers[i];
         const WorkerSlotStats *st = &w->stats;
-        const char *state = w->active ? "working" : "end";
+        const char *suffix = live_suffix ? worker_stats_live_suffix(w, with_fill) : NULL;
 
         if (with_fill) {
             if (live_suffix) {
                 printf("-%d/%d: %d suites (%d cases + %d steal) %s\n", w->slot, W, st->suite_n,
-                       st->cases_owned, st->cases_steal, state);
+                       st->cases_owned, st->cases_steal, suffix);
             } else {
                 printf("-%d/%d: %d suites (%d cases + %d steal)\n", w->slot, W, st->suite_n,
                        st->cases_owned, st->cases_steal);
             }
         } else if (live_suffix) {
             printf("-%d/%d: %d suites (%d cases) %s\n", w->slot, W, st->suite_n, st->cases_owned,
-                   state);
+                   suffix);
         } else {
             printf("-%d/%d: %d suites (%d cases)\n", w->slot, W, st->suite_n, st->cases_owned);
         }
@@ -746,12 +760,18 @@ static void par_print_worker_stats_lines(const WorkerProc *workers, int nw, int 
     fflush(stdout);
 }
 
+static void par_print_worker_stats_block(const WorkerProc *workers, int nw, int W, int with_fill,
+                                         int live_suffix) {
+    printf("===\n");
+    par_print_worker_stats_lines(workers, nw, W, with_fill, live_suffix);
+}
+
 static void par_print_pstyle_final_summary(const WorkerProc *workers, int nw, int W,
                                            int parallel_pstyle, int with_fill) {
     if (parallel_pstyle != 2 && parallel_pstyle != 3) {
         return;
     }
-    par_print_worker_stats_lines(workers, nw, W, with_fill, 0);
+    par_print_worker_stats_block(workers, nw, W, with_fill, 0);
 }
 
 static int par_pstyle_poll_timeout_ms(int parallel_pstyle, double next_tick_ms) {
@@ -787,7 +807,7 @@ static void par_progress_finish_line(ParProgress *p) {
 static void par_pstyle3_snapshot(ParProgress *prog, const WorkerProc *workers, int nw, int W,
                                  int with_fill) {
     par_progress_finish_line(prog);
-    par_print_worker_stats_lines(workers, nw, W, with_fill, 1);
+    par_print_worker_stats_block(workers, nw, W, with_fill, 1);
 }
 
 static void par_progress_dot(ParProgress *p, const char *suite, const char *status, int dot_alt) {
@@ -899,6 +919,7 @@ static int fill_dispatch_work(WorkerProc *w, int W, FillSuite *suites, int nsuit
         if (fill_suite_claim(suites, si, suite, &id)) {
             snprintf(w->cur_suite, sizeof w->cur_suite, "%s", suite);
             worker_stats_note_case(&w->stats, suite, 0);
+            w->cur_case_steal = 0;
             return assign_run_case(w->assign_wr, suite, id);
         }
         w->fill_owned_si = -1;
@@ -924,6 +945,7 @@ static int fill_dispatch_work(WorkerProc *w, int W, FillSuite *suites, int nsuit
         snprintf(w->cur_suite, sizeof w->cur_suite, "%s", suites[si].suite);
         if (fill_suite_claim(suites, si, suite, &id)) {
             worker_stats_note_case(&w->stats, suite, 0);
+            w->cur_case_steal = 0;
             return assign_run_case(w->assign_wr, suite, id);
         }
         w->fill_owned_si = -1;
@@ -934,6 +956,7 @@ static int fill_dispatch_work(WorkerProc *w, int W, FillSuite *suites, int nsuit
         *stole = 1;
         snprintf(w->cur_suite, sizeof w->cur_suite, "%s", suite);
         worker_stats_note_case(&w->stats, suite, 1);
+        w->cur_case_steal = 1;
         if (parallel_pstyle == 1) {
             printf("-%d/%d: %s #%d (steal)\n", w->slot, W, suite, id);
             fflush(stdout);

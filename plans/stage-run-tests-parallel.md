@@ -205,11 +205,12 @@ Passed: … Failed: … Total: …
 Total tests time: …
 ```
 
-tipărește **câte o linie per slot** worker, în ordine **`k = 1 … W`**:
+tipărește **`===`** pe linie proprie, apoi **câte o linie per slot** worker, în ordine **`k = 1 … W`** (la fel pentru snapshot **`pstyle3`** și footer **`pstyle2`** / final **`pstyle3`**):
 
 **Fără `--pfill`** (paralel suite-only):
 
 ```text
+===
 -1/3: 5 suites (20 cases)
 -2/3: 10 suites (30 cases)
 -3/3: 2 suites (40 cases)
@@ -220,6 +221,7 @@ Total tests time: 1191 ms
 **Cu `--pfill`**:
 
 ```text
+===
 -1/3: 5 suites (20 cases + 3 steal)
 -2/3: 10 suites (30 cases + 10 steal)
 -3/3: 2 suites (40 cases + 12 steal)
@@ -261,24 +263,30 @@ Verificare: **Σ (cases + steal)** pe toți workerii = **`Total`** din summary (
 | UX bandă | La fiecare snapshot: **`par_progress_finish_line`** (bandă întreruptă), apoi liniile per slot — **independent** de **`-s`**. |
 | Ultimul interval vs shutdown | Ultimul tick poate arăta încă **`working`** pe toți; imediat după **`(total/total)`** urmează footer **`pstyle2`** — acceptat. |
 
-**Format snapshot (în timpul rulării)** — ordine slot **`1 … W`**, contoare = stare curentă (nu finale):
+**Format snapshot (în timpul rulării)** — după închiderea benzii: **`===`**, apoi linii per slot; contoare = stare curentă (nu finale). Sufix pe fiecare linie (implementat):
+
+| Sufix | Condiție |
+|-------|----------|
+| nume **suită** (`io`, `str`, …) | slot activ, caz **owned** (`cur_case_steal == 0`), `cur_suite` setat |
+| **`-steal-`** | slot activ, caz curent dat prin **furat** (`--pfill` + `cur_case_steal`) |
+| **`-end-`** | slot inactiv (`!active`) |
+| **`-idle-`** | slot activ dar fără `cur_suite` (rar, între handshake-uri) |
 
 **Cu `--pfill`:**
 
 ```text
--1/2: 2 suites (20 cases + 0 steal) working
--2/2: 2 suites (37 cases + 2 steal) working
+===
+-1/2: 2 suites (20 cases + 0 steal) io
+-2/2: 2 suites (37 cases + 2 steal) -steal-
 ```
 
 **Fără `--pfill`:**
 
 ```text
--1/2: 2 suites (20 cases) working
--2/2: 2 suites (37 cases) end
+===
+-1/2: 2 suites (20 cases) io
+-2/2: 2 suites (37 cases) -end-
 ```
-
-- Sufix **`working`**: slot încă activ (încă primește / rulează muncă).
-- Sufix **`end`**: slot terminat (copil oprit / pipe închis / shutdown trimis) — relevant mai ales **fără fill**, unde workerii pot ieși înainte de **`Total`** global.
 - La **fill**, în practică toți rămân **`working`** până la închiderea globală (protocol **`wait`**). Orice linie **cu fill** (snapshot **`pstyle3`** sau footer **`pstyle2`**) include **mereu** **`+ S steal`**, inclusiv **`+ 0 steal`** când workerul n-a furat încă.
 
 **La final:** același bloc ca **`pstyle2`** (fără `working`/`end`), apoi **`Passed:`** / **`Total tests time:`**.
