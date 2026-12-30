@@ -1,0 +1,13 @@
+suite = "math_gpu"
+id = 2
+desc = "Vulkan compute shader adds a scalar to vector elements"
+kind = "pipeline"
+
+compile = "glslangValidator -V --target-env vulkan1.0 {root}/test/cases/math_gpu/002_compute_add/add.comp -o {tmp}/add.spv && clang++ -std=c++17 -O2 -Wall -Wextra {root}/test/cases/math_gpu/002_compute_add/compute_vulkan.cpp -lvulkan -o {tmp}/compute_vulkan"
+run = "{tmp}/compute_vulkan {tmp}/add.spv"
+expect_exit = 0
+stdout_contains = "gpu: "
+stdout_contains_2 = "operation: out[i] = float(i) + 5.5"
+stdout_contains_3 = "out[0]=5.5 expected=5.5 OK"
+stdout_contains_4 = "out[9]=14.5 expected=14.5 OK"
+stdout_contains_5 = "result: GPU_COMPUTE_PASS"
