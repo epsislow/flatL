@@ -52,3 +52,12 @@ expression parser or `math_gpu` public API.
   between submissions, and verifies the final host-visible buffer contents.
   This exercises explicit completion synchronization without using
   `vkQueueWaitIdle` for each dispatch.
+
+### 010 — C runtime context
+
+Builds and exercises the same C Vulkan runtime context that is linked into the
+optional FlatL VM build. The context owns one Vulkan instance, selected compute
+physical device, logical device, compute queue, and resettable command pool.
+The test creates and destroys eight independent contexts and checks that the
+selected queue supports compute. It does not depend on a vendor, device name,
+fixed queue-family index, or memory-heap layout.

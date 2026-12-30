@@ -39,9 +39,11 @@ ifneq ($(MATH_GPU_HEADER_CHECK),yes)
 $(error math_gpu=1 requires Vulkan headers (vulkan/vulkan.h); install the Vulkan development headers or set VULKAN_CFLAGS)
 endif
 CFLAGS += $(VULKAN_CFLAGS) -DFLAT_WITH_MATH_GPU=1
+MATH_GPU_SRC = src/lib/flat_math_gpu_runtime.c
 MATH_GPU_LIBS = $(VULKAN_LIBS)
 else ifeq ($(math_gpu),0)
 CFLAGS += -DFLAT_WITH_MATH_GPU=0
+MATH_GPU_SRC =
 MATH_GPU_LIBS =
 else
 $(error math_gpu must be 0 or 1)
@@ -419,6 +421,7 @@ PLUGIN_OBJ_SRCS = src/lib/plugin_obj_entry.c src/lib/mod_obj.c $(PLUGIN_COMMON_S
 PLUGIN_CSV_SRCS = src/lib/plugin_csv_entry.c src/lib/mod_csv.c src/common/flat_csv.c \
                src/common/flat_csv_runtime.c src/common/flat_file.c $(PLUGIN_COMMON_SRCS)
 endif
+VM_EXTRA_LIBS += $(MATH_GPU_LIBS)
 ifeq ($(http),0)
 HTTP_SRC =
 HTTP_CFLAGS =
@@ -476,7 +479,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/native_dispatch.c src/lib/mod_panic_ext.c src/lib/mod_guard.c \
                 src/lib/flat_date.c src/lib/mod_io.c src/lib/mod_str.c src/lib/mod_json.c src/lib/mod_json_query.c \
                 src/lib/mod_date.c src/lib/mod_mem.c src/lib/mod_file.c src/lib/mod_vcx.c \
-                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(PROC_SRC) $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(DBSL_SRC) $(DBMAR_SRC) $(DBLM_SRC) $(UIBASH_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(FFI_MOD_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
+                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(PROC_SRC) $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(DBSL_SRC) $(DBMAR_SRC) $(DBLM_SRC) $(MATH_GPU_SRC) $(UIBASH_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(FFI_MOD_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
 NATIVE_FLC_SRC = src/lib/native_registry.c src/lib/native_util.c $(NATIVE_MODS_SRC) src/common/flat_native_tag_common.c
 VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_shutdown_coordinator.c src/common/flat_runtime.c src/common/flat_runtime_topic.c $(UIWEB_STUB_SRC) src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c $(FFI_SRC) \
           src/common/doc_lookup.c src/common/flat_number.c \
@@ -536,7 +539,7 @@ endif
 FLVM_TEST_EXTRA_CPPFLAGS = $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(JWT_CRYPTO_CFLAGS) $(DBSL_CFLAGS) $(DBMAR_CFLAGS) $(DBLM_CFLAGS)
 # A flag-specific object directory avoids stale sanitizer/feature builds without
 # touching a stamp on every recursive `make test-*` invocation.
-FLVM_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(LDFLAGS)|$(FLVM_TEST_EXTRA_CPPFLAGS)|$(VM_EXTRA_LIBS)|UIWEB=$(UIWEB)|tls=$(tls)|$(http),$(dom),$(dom_compile),$(env),$(path),$(fs),$(enc),$(re),$(re_compile),$(hash),$(bytes),$(dbsl),$(dbsl_compile),$(dbmar),$(dbmar_compile),$(dblm)'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
+FLVM_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(LDFLAGS)|$(FLVM_TEST_EXTRA_CPPFLAGS)|$(VM_EXTRA_LIBS)|UIWEB=$(UIWEB)|tls=$(tls)|$(http),$(dom),$(dom_compile),$(env),$(path),$(fs),$(enc),$(re),$(re_compile),$(hash),$(bytes),$(dbsl),$(dbsl_compile),$(dbmar),$(dbmar_compile),$(dblm),$(math_gpu)'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
 FLVM_TEST_OBJDIR = $(BINDIR)/test-obj/$(FLVM_TEST_CONFIG_KEY)
 TEST_FB_DIR = $(BINDIR)/test-fb
 FLVM_TEST_COMMON_SRC = $(FB_SRC) $(VM_SRC) $(PORT_SRC)
@@ -1024,7 +1027,7 @@ endif
 
 $(BINDIR)/flvm$(EXEEXT): src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(UIWEB_BUILD_CONFIG_STAMP) $(NATIVE_MODULE_CONFIG_STAMP) $(if $(filter 1,$(jwt)),$(TF_PSA_CRYPTO_LIB),) $(if $(and $(filter 1,$(dbmar)),$(filter 1,$(dbmar_compile))),$(DBMAR_CLIENT_A),) | $(BINDIR) $(ENSURE_LIBZ_1)
 	@$(call step_begin,flvm)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) $(MATH_GPU_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 	@$(call step_end)
 
 $(BINDIR)/libflat_math_trig.so: $(PLUGIN_TRIG_SRCS) | $(BINDIR)
@@ -2252,7 +2255,7 @@ $(TEST_BIN): $(WSS_NATIVE_CLIENT_OBJ) $(WSS_NATIVE_CLIENT_TEST_OBJ)
 MATH_GPU_CXX ?= clang++
 MATH_GPU_CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra
 MATH_GPU_GLSLANG ?= glslangValidator
-MATH_GPU_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(MATH_GPU_CXX)|$(MATH_GPU_CXXFLAGS)|$(LDFLAGS)|$(MATH_GPU_GLSLANG)|$$( $(MATH_GPU_CXX) --version 2>/dev/null | head -1 )|$$( $(MATH_GPU_GLSLANG) --version 2>/dev/null | head -1 )'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
+MATH_GPU_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(MATH_GPU_CXX)|$(MATH_GPU_CXXFLAGS)|$(LDFLAGS)|$(MATH_GPU_GLSLANG)|$$( $(MATH_GPU_CXX) --version 2>/dev/null | head -1 )|$$( $(MATH_GPU_GLSLANG) --version 2>/dev/null | head -1 )'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
 MATH_GPU_TEST_DIR = $(BINDIR)/test-cc/$(MATH_GPU_TEST_CONFIG_KEY)/math_gpu
 
 MATH_GPU_001_BIN = $(MATH_GPU_TEST_DIR)/001_vulkan_device/probe_vulkan
@@ -2267,9 +2270,10 @@ MATH_GPU_005_BIN = $(MATH_GPU_TEST_DIR)/005_repeat_dispatch/compute_vulkan
 MATH_GPU_006_BIN = $(MATH_GPU_TEST_DIR)/006_device_lifecycle/device_lifecycle
 MATH_GPU_009_SPV = $(MATH_GPU_TEST_DIR)/009_fence_sync/repeat.spv
 MATH_GPU_009_BIN = $(MATH_GPU_TEST_DIR)/009_fence_sync/fence_sync
+MATH_GPU_010_BIN = $(MATH_GPU_TEST_DIR)/010_runtime_context/runtime_context
 
-.PHONY: test-math-gpu-001 test-math-gpu-002 test-math-gpu-003 test-math-gpu-004 test-math-gpu-005 test-math-gpu-006 test-math-gpu-009
-.PHONY: run-math-gpu-001 run-math-gpu-002 run-math-gpu-003 run-math-gpu-004 run-math-gpu-005 run-math-gpu-006 run-math-gpu-007 run-math-gpu-008 run-math-gpu-009
+.PHONY: test-math-gpu-001 test-math-gpu-002 test-math-gpu-003 test-math-gpu-004 test-math-gpu-005 test-math-gpu-006 test-math-gpu-009 test-math-gpu-010
+.PHONY: run-math-gpu-001 run-math-gpu-002 run-math-gpu-003 run-math-gpu-004 run-math-gpu-005 run-math-gpu-006 run-math-gpu-007 run-math-gpu-008 run-math-gpu-009 run-math-gpu-010
 
 test-math-gpu-001: $(MATH_GPU_001_BIN)
 $(MATH_GPU_001_BIN): test/cases/math_gpu/001_vulkan_device/probe_vulkan.cpp Makefile
@@ -2344,6 +2348,14 @@ $(MATH_GPU_009_BIN): test/cases/math_gpu/009_fence_sync/fence_sync.cpp $(MATH_GP
 test-math-gpu-009: $(MATH_GPU_009_BIN)
 run-math-gpu-009: test-math-gpu-009
 	@"$(MATH_GPU_009_BIN)" "$(MATH_GPU_009_SPV)"
+
+# Exercise the C runtime implementation used by the optional FlatL module.
+$(MATH_GPU_010_BIN): test/cases/math_gpu/010_runtime_context/runtime_context.c src/lib/flat_math_gpu_runtime.c include/flat_math_gpu_runtime.h Makefile
+	@mkdir -p "$(@D)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o "$@" test/cases/math_gpu/010_runtime_context/runtime_context.c src/lib/flat_math_gpu_runtime.c $(LDFLAGS) -lvulkan
+test-math-gpu-010: $(MATH_GPU_010_BIN)
+run-math-gpu-010: test-math-gpu-010
+	@"$(MATH_GPU_010_BIN)"
 
 # Runtime-owned WSS clients are closed and their reader threads joined at run teardown.
 .PHONY: test-wss-runtime-cleanup
