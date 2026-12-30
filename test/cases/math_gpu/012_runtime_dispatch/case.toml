@@ -1,0 +1,10 @@
+suite = "math_gpu"
+id = 12
+desc = "FlatL C Vulkan runtime creates a compute pipeline and dispatches through runtime buffers"
+kind = "pipeline"
+
+compile = "cd {root} && if [ \"${FLAT_RUN_TESTS_NO_CC_CACHE:-0}\" = 1 ]; then make -s -B test-math-gpu-012; else make -s test-math-gpu-012; fi"
+run = "cd {root} && make -s run-math-gpu-012"
+expect_exit = 0
+stdout_contains = "dispatch_values: 257"
+stdout_contains_2 = "result: MATH_GPU_RUNTIME_DISPATCH_PASS"

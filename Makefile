@@ -2272,9 +2272,11 @@ MATH_GPU_009_SPV = $(MATH_GPU_TEST_DIR)/009_fence_sync/repeat.spv
 MATH_GPU_009_BIN = $(MATH_GPU_TEST_DIR)/009_fence_sync/fence_sync
 MATH_GPU_010_BIN = $(MATH_GPU_TEST_DIR)/010_runtime_context/runtime_context
 MATH_GPU_011_BIN = $(MATH_GPU_TEST_DIR)/011_buffer_memory/buffer_memory
+MATH_GPU_012_SPV = $(MATH_GPU_TEST_DIR)/012_runtime_dispatch/dispatch.spv
+MATH_GPU_012_BIN = $(MATH_GPU_TEST_DIR)/012_runtime_dispatch/runtime_dispatch
 
-.PHONY: test-math-gpu-001 test-math-gpu-002 test-math-gpu-003 test-math-gpu-004 test-math-gpu-005 test-math-gpu-006 test-math-gpu-009 test-math-gpu-010 test-math-gpu-011
-.PHONY: run-math-gpu-001 run-math-gpu-002 run-math-gpu-003 run-math-gpu-004 run-math-gpu-005 run-math-gpu-006 run-math-gpu-007 run-math-gpu-008 run-math-gpu-009 run-math-gpu-010 run-math-gpu-011
+.PHONY: test-math-gpu-001 test-math-gpu-002 test-math-gpu-003 test-math-gpu-004 test-math-gpu-005 test-math-gpu-006 test-math-gpu-009 test-math-gpu-010 test-math-gpu-011 test-math-gpu-012
+.PHONY: run-math-gpu-001 run-math-gpu-002 run-math-gpu-003 run-math-gpu-004 run-math-gpu-005 run-math-gpu-006 run-math-gpu-007 run-math-gpu-008 run-math-gpu-009 run-math-gpu-010 run-math-gpu-011 run-math-gpu-012
 
 test-math-gpu-001: $(MATH_GPU_001_BIN)
 $(MATH_GPU_001_BIN): test/cases/math_gpu/001_vulkan_device/probe_vulkan.cpp Makefile
@@ -2365,6 +2367,17 @@ $(MATH_GPU_011_BIN): test/cases/math_gpu/011_buffer_memory/buffer_memory.c src/l
 test-math-gpu-011: $(MATH_GPU_011_BIN)
 run-math-gpu-011: test-math-gpu-011
 	@"$(MATH_GPU_011_BIN)"
+
+# Runtime-owned compute pipeline and fence-backed dispatch through FlatL buffers.
+$(MATH_GPU_012_SPV): test/cases/math_gpu/012_runtime_dispatch/dispatch.comp Makefile
+	@mkdir -p "$(@D)"
+	$(MATH_GPU_GLSLANG) -V --target-env vulkan1.0 "$<" -o "$@"
+$(MATH_GPU_012_BIN): test/cases/math_gpu/012_runtime_dispatch/runtime_dispatch.c $(MATH_GPU_012_SPV) src/lib/flat_math_gpu_runtime.c include/flat_math_gpu_runtime.h Makefile
+	@mkdir -p "$(@D)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o "$@" test/cases/math_gpu/012_runtime_dispatch/runtime_dispatch.c src/lib/flat_math_gpu_runtime.c $(LDFLAGS) $(MATH_GPU_LIBS)
+test-math-gpu-012: $(MATH_GPU_012_BIN)
+run-math-gpu-012: test-math-gpu-012
+	@"$(MATH_GPU_012_BIN)" "$(MATH_GPU_012_SPV)"
 
 # Runtime-owned WSS clients are closed and their reader threads joined at run teardown.
 .PHONY: test-wss-runtime-cleanup

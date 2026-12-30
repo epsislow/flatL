@@ -10,6 +10,7 @@ extern "C" {
 /* Opaque, per-VM Vulkan compute context. No global Vulkan state is used. */
 typedef struct FlatMathGpuRuntime FlatMathGpuRuntime;
 typedef struct FlatMathGpuBuffer FlatMathGpuBuffer;
+typedef struct FlatMathGpuPipeline FlatMathGpuPipeline;
 
 typedef enum {
     FLAT_MATH_GPU_OK = 0,
@@ -64,6 +65,21 @@ FlatMathGpuStatus flat_math_gpu_buffer_read(
     FlatMathGpuBuffer *buffer, uint64_t offset, void *data, uint64_t size,
     char *error_text, uint32_t error_text_size);
 void flat_math_gpu_buffer_destroy(FlatMathGpuBuffer *buffer);
+
+/* Creates a compute pipeline from in-memory SPIR-V words. The shader must use
+ * one storage-buffer descriptor at each binding 0..binding_count-1. */
+FlatMathGpuStatus flat_math_gpu_pipeline_create(
+    FlatMathGpuRuntime *runtime, const uint32_t *spirv, uint64_t spirv_size,
+    uint32_t binding_count, FlatMathGpuPipeline **out,
+    char *error_text, uint32_t error_text_size);
+void flat_math_gpu_pipeline_destroy(FlatMathGpuPipeline *pipeline);
+
+/* Binds one buffer per descriptor and submits a compute dispatch. This call
+ * waits on a fence before returning, so buffer_read() is safe afterwards. */
+FlatMathGpuStatus flat_math_gpu_dispatch(
+    FlatMathGpuPipeline *pipeline, FlatMathGpuBuffer *const *buffers,
+    uint32_t buffer_count, uint32_t groups_x, uint32_t groups_y, uint32_t groups_z,
+    char *error_text, uint32_t error_text_size);
 
 /* Waits for outstanding queue work, then destroys all owned Vulkan objects. */
 void flat_math_gpu_runtime_destroy(FlatMathGpuRuntime *runtime);
