@@ -137,7 +137,8 @@ static int list_raw_index_from_value(const FlatValue *idx_v, int *out_raw) {
         return -1;
     }
     n = flat_number_as_f64(idx_v);
-    if (n != floor(n)) {
+    if (!isfinite(n) || n != floor(n) ||
+        n < (double)INT_MIN || n > (double)INT_MAX) {
         return -1;
     }
     *out_raw = (int)n;
@@ -932,16 +933,17 @@ static int parse_whole_number_expr(FlatNativeCtx *ctx, const char *expr, double 
     if (flat_native_parse_expr(ctx, expr, &v) != 0 || v.tag != VAL_NUMBER) {
         return -1;
     }
-    if (flat_number_as_f64(&v) != floor(flat_number_as_f64(&v))) {
+    *out = flat_number_as_f64(&v);
+    if (!isfinite(*out) || *out != floor(*out)) {
         return -1;
     }
-    *out = flat_number_as_f64(&v);
     return 0;
 }
 
 static int parse_nonneg_int_expr(FlatNativeCtx *ctx, const char *expr, int *out) {
     double n;
-    if (parse_whole_number_expr(ctx, expr, &n) != 0 || n < 0.0) {
+    if (parse_whole_number_expr(ctx, expr, &n) != 0 || n < 0.0 ||
+        n > (double)INT_MAX) {
         return -1;
     }
     *out = (int)n;
