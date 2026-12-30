@@ -23,6 +23,7 @@ typedef struct {
     int homo_set;
     int list_mode;
     int list_index;
+    int lossy;
     FlatSlotType homo;
     char type_panic[64];
 } EvalContext;
@@ -339,8 +340,16 @@ static FlatValue eval_node(const FlatMathGpuIr *ir, int index, EvalContext *ctx,
         if (typed < 0) return number_zero();
         if (typed > 0) return result;
     }
-    if (exact_integer_as_double(&a, &da) != 0 || exact_integer_as_double(&b, &db) != 0) {
-        set_err(ctx, FLAT_MATH_GPU_CALC_RANGE); return number_zero();
+    {
+        int exact_a = exact_integer_as_double(&a, &da);
+        int exact_b = exact_integer_as_double(&b, &db);
+        if (!ctx->lossy && (exact_a != 0 || exact_b != 0)) {
+            set_err(ctx, FLAT_MATH_GPU_CALC_RANGE); return number_zero();
+        }
+        if (ctx->lossy) {
+            if (exact_a != 0) da = flat_number_as_f64(&a);
+            if (exact_b != 0) db = flat_number_as_f64(&b);
+        }
     }
     switch (node->op) {
     case FLAT_MATH_GPU_IR_ADD: dr = da + db; break;
@@ -486,10 +495,11 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_strict(
     return err;
 }
 
-FlatMathGpuCalcErr flat_math_gpu_calc_eval_list(
+FlatMathGpuCalcErr flat_math_gpu_calc_eval_list_lossy(
     const char *expr, const FlatValue *vars, int var_count, const char (*var_names)[64],
     FlatStringPool *pool, FlatCollectionPool *coll, const FlatSlotType *var_slot_types,
-    const uint8_t *var_has_slot_type, FlatValue *out, char *type_panic, size_t type_panic_sz) {
+    const uint8_t *var_has_slot_type, int lossy, FlatValue *out,
+    char *type_panic, size_t type_panic_sz) {
     FlatMathGpuIr *ir = NULL;
     FlatMathGpuCalcErr err;
     EvalContext ctx;
@@ -516,7 +526,7 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_list(
         ctx.vars = vars; ctx.var_count = var_count; ctx.var_names = var_names;
         ctx.pool = pool; ctx.coll = coll; ctx.err = FLAT_MATH_GPU_CALC_OK;
         ctx.var_slot_types = var_slot_types; ctx.var_has_slot_type = var_has_slot_type;
-        ctx.list_mode = 1; ctx.list_index = i;
+        ctx.list_mode = 1; ctx.list_index = i; ctx.lossy = lossy != 0;
         err = calc_eval_ir(ir, &ctx, &value);
         if (err != FLAT_MATH_GPU_CALC_OK) {
             if (err == FLAT_MATH_GPU_CALC_TYPE_STRICT && type_panic && type_panic_sz > 0)
@@ -532,4 +542,14 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_list(
     free(items);
     flat_math_gpu_ir_destroy(ir);
     return FLAT_MATH_GPU_CALC_OK;
+}
+
+/* Backward-compatible exact mode: precision-losing integer-to-f64 promotion is rejected. */
+FlatMathGpuCalcErr flat_math_gpu_calc_eval_list(
+    const char *expr, const FlatValue *vars, int var_count, const char (*var_names)[64],
+    FlatStringPool *pool, FlatCollectionPool *coll, const FlatSlotType *var_slot_types,
+    const uint8_t *var_has_slot_type, FlatValue *out, char *type_panic, size_t type_panic_sz) {
+    return flat_math_gpu_calc_eval_list_lossy(
+        expr, vars, var_count, var_names, pool, coll, var_slot_types,
+        var_has_slot_type, 0, out, type_panic, type_panic_sz);
 }
