@@ -1,0 +1,29 @@
+# FlatL `math_gpu` — Android/Termux feasibility probe
+
+This is the first, dependency-light diagnostic step. It records the Android
+runtime, likely Vulkan loader/driver locations, installed GPU-related Termux
+packages, and (when already installed) Vulkan/OpenCL device enumeration.
+
+It intentionally does **not** install packages, change loader selection, set
+`VK_ICD_FILENAMES`, modify system files, or claim that a compute kernel ran.
+The output is used to decide which backend can be tested safely on this device.
+
+## Run on Android/Termux
+
+```sh
+bash test/math_gpu/probe_android.sh
+```
+
+If the repository is not the current directory, pass the script's full path.
+
+## What the result means
+
+- A Vulkan loader library existing is not proof that a usable physical GPU is
+  visible to the Termux process.
+- A Vulkan physical device is not proof that it exposes a compute-capable queue.
+- A software Vulkan device (for example, lavapipe/llvmpipe) must not be reported
+  as hardware GPU execution.
+- OpenCL is only enumerated if `clinfo` is already installed; no OpenCL package
+  is installed or selected by this probe.
+- A successful enumeration is still only a prerequisite. A separate test must
+  compile and dispatch a compute shader, read back its output, and verify it.
