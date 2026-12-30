@@ -124,13 +124,21 @@ static int typed_integer_binary(FlatMathGpuIrOp op, const FlatValue *a, const Fl
     FlatNumStor sa = flat_number_stor(a), sb = flat_number_stor(b), sr;
     int ua = stor_is_unsigned(sa), ub = stor_is_unsigned(sb);
     int bits = stor_bits(sa) > stor_bits(sb) ? stor_bits(sa) : stor_bits(sb);
-    if ((!ua && !stor_is_signed(sa)) || (!ub && !stor_is_signed(sb)) || ua != ub ||
-        (op != FLAT_MATH_GPU_IR_ADD && op != FLAT_MATH_GPU_IR_SUB && op != FLAT_MATH_GPU_IR_MUL)) return 0;
+    int is_arith = op == FLAT_MATH_GPU_IR_ADD || op == FLAT_MATH_GPU_IR_SUB ||
+                   op == FLAT_MATH_GPU_IR_MUL;
+    int is_mod = op == FLAT_MATH_GPU_IR_MOD || op == FLAT_MATH_GPU_IR_FLOOR_MOD;
+
+    if ((!ua && !stor_is_signed(sa)) || (!ub && !stor_is_signed(sb)) ||
+        ua != ub || (!is_arith && !is_mod)) return 0;
+
     sr = stor_for_width(ua, bits);
     if (ua) {
         __uint128_t x = a->u.number.payload.u64, y = b->u.number.payload.u64, z;
         uint64_t maxv = bits == 64 ? UINT64_MAX : (((uint64_t)1 << bits) - 1);
-        if (op == FLAT_MATH_GPU_IR_ADD) z = (__uint128_t)x + y;
+        if (is_mod) {
+            if (y == 0) return -2;
+            z = x % y;
+        } else if (op == FLAT_MATH_GPU_IR_ADD) z = (__uint128_t)x + y;
         else if (op == FLAT_MATH_GPU_IR_SUB) { if (x < y) return -1; z = x - y; }
         else z = (__uint128_t)x * y;
         if (z > maxv) return -1;
@@ -139,12 +147,45 @@ static int typed_integer_binary(FlatMathGpuIrOp op, const FlatValue *a, const Fl
         __int128 x = a->u.number.payload.i64, y = b->u.number.payload.i64, z;
         __int128 minv = bits == 64 ? (__int128)INT64_MIN : -((__int128)1 << (bits - 1));
         __int128 maxv = bits == 64 ? (__int128)INT64_MAX : (((__int128)1 << (bits - 1)) - 1);
-        if (op == FLAT_MATH_GPU_IR_ADD) z = x + y;
+        if (is_mod) {
+            if (y == 0) return -2;
+            z = x % y;
+            if (op == FLAT_MATH_GPU_IR_FLOOR_MOD && z != 0 && ((z < 0) != (y < 0)))
+                z += y;
+        } else if (op == FLAT_MATH_GPU_IR_ADD) z = x + y;
         else if (op == FLAT_MATH_GPU_IR_SUB) z = x - y;
         else z = x * y;
         if (z < minv || z > maxv) return -1;
         flat_number_set_for_slot_kind(out, flat_number_stor_to_slot_kind(sr), 0, (int64_t)z, 0.0);
     }
+    return 1;
+}
+
+static int typed_f32_binary(FlatMathGpuIrOp op, const FlatValue *a, const FlatValue *b,
+                            FlatValue *out, EvalContext *ctx) {
+    float x, y, z;
+    if (flat_number_stor(a) != FLAT_NUM_STOR_F32 ||
+        flat_number_stor(b) != FLAT_NUM_STOR_F32) return 0;
+    x = (float)flat_number_as_f64(a);
+    y = (float)flat_number_as_f64(b);
+    switch (op) {
+    case FLAT_MATH_GPU_IR_ADD: z = x + y; break;
+    case FLAT_MATH_GPU_IR_SUB: z = x - y; break;
+    case FLAT_MATH_GPU_IR_MUL: z = x * y; break;
+    case FLAT_MATH_GPU_IR_DIV:
+        if (y == 0.0f) { set_err(ctx, FLAT_MATH_GPU_CALC_DIVZERO); return -1; }
+        z = x / y; break;
+    case FLAT_MATH_GPU_IR_MOD:
+        if (y == 0.0f) { set_err(ctx, FLAT_MATH_GPU_CALC_DIVZERO); return -1; }
+        z = fmodf(x, y); break;
+    case FLAT_MATH_GPU_IR_FLOOR_MOD:
+        if (y == 0.0f) { set_err(ctx, FLAT_MATH_GPU_CALC_DIVZERO); return -1; }
+        z = x - floorf(x / y) * y; break;
+    case FLAT_MATH_GPU_IR_POW: z = powf(x, y); break;
+    default: return 0;
+    }
+    if (!isfinite(z)) { set_err(ctx, FLAT_MATH_GPU_CALC_RANGE); return -1; }
+    flat_number_set_decimal_f32(out, z);
     return 1;
 }
 
@@ -268,7 +309,11 @@ static FlatValue eval_node(const FlatMathGpuIr *ir, int index, EvalContext *ctx,
     if (ctx->err != FLAT_MATH_GPU_CALC_OK) return number_zero();
     {
         int typed = typed_integer_binary(node->op, &a, &b, &result);
+        if (typed == -2) { set_err(ctx, FLAT_MATH_GPU_CALC_DIVZERO); return number_zero(); }
         if (typed < 0) { set_err(ctx, FLAT_MATH_GPU_CALC_RANGE); return number_zero(); }
+        if (typed > 0) return result;
+        typed = typed_f32_binary(node->op, &a, &b, &result, ctx);
+        if (typed < 0) return number_zero();
         if (typed > 0) return result;
     }
     if (exact_integer_as_double(&a, &da) != 0 || exact_integer_as_double(&b, &db) != 0) {
