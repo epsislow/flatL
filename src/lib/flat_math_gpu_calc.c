@@ -104,18 +104,41 @@ static FlatNumStor stor_for_width(int uns, int bits) {
     if (uns) return bits <= 8 ? FLAT_NUM_STOR_U8 : bits <= 16 ? FLAT_NUM_STOR_U16 : bits <= 32 ? FLAT_NUM_STOR_U32 : FLAT_NUM_STOR_U64;
     return bits <= 8 ? FLAT_NUM_STOR_S8 : bits <= 16 ? FLAT_NUM_STOR_S16 : bits <= 32 ? FLAT_NUM_STOR_S32 : FLAT_NUM_STOR_S64;
 }
+/* An integer is exactly representable in binary64 iff its magnitude has
+ * no more than 53 significant bits after trailing zero bits are removed.
+ * This avoids relying on long-double width, which differs across targets. */
+static int integer_magnitude_exact_f64(uint64_t magnitude) {
+    unsigned significant = 0;
+    uint64_t n = magnitude;
+    if (n == 0) return 1;
+    while (n) { significant++; n >>= 1; }
+    if (significant <= 53) return 1;
+    {
+        unsigned trailing = 0;
+        n = magnitude;
+        while ((n & 1u) == 0u) { trailing++; n >>= 1; }
+        return significant - trailing <= 53;
+    }
+}
+
 static int exact_integer_as_double(const FlatValue *v, double *out) {
     double d;
-    if (flat_number_class(v) != FLAT_NUM_CLASS_WHOLE) { *out = flat_number_as_f64(v); return 0; }
-    d = flat_number_as_f64(v);
-    if (!isfinite(d)) return -1;
+    if (flat_number_class(v) != FLAT_NUM_CLASS_WHOLE) {
+        *out = flat_number_as_f64(v);
+        return 0;
+    }
     if (stor_is_unsigned(flat_number_stor(v))) {
         uint64_t n = v->u.number.payload.u64;
-        if (d < 0.0 || (long double)d != (long double)n) return -1;
-    } else {
+        if (!integer_magnitude_exact_f64(n)) return -1;
+    } else if (stor_is_signed(flat_number_stor(v))) {
         int64_t n = v->u.number.payload.i64;
-        if ((long double)d != (long double)n) return -1;
+        uint64_t magnitude = n < 0 ? (uint64_t)(-(n + 1)) + 1u : (uint64_t)n;
+        if (!integer_magnitude_exact_f64(magnitude)) return -1;
+    } else {
+        return -1;
     }
+    d = flat_number_as_f64(v);
+    if (!isfinite(d)) return -1;
     *out = d;
     return 0;
 }
