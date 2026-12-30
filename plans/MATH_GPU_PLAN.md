@@ -33,26 +33,34 @@ G.calc_list('a * b + c') -> results
 
 Canonical names are `math_gpu.calc()` and `math_gpu.calc_list()`.
 
-### `math_gpu.calc(expression, variables)`
+### `math_gpu.calc(expression)`
 
+- Accepts only the expression string; there is no separate `variables` argument.
+- Identifiers are resolved from the current FlatL execution context using the same language-level variable lookup model as `math.calc()`.
+- Object paths are resolved using the existing FlatL object-path semantics.
 - Evaluates one scalar expression and returns one `NUMBER`.
-- Inputs referenced by the expression are scalar numeric values.
-- The result is a scalar; it is not wrapped in a list.
+- The result is not wrapped in a list.
 - Reductions are not implicit. If reductions are later supported, they must be explicit in the expression/API contract.
 
-### `math_gpu.calc_list(expression, variables)`
+### `math_gpu.calc_list(expression)`
 
+- Accepts only the expression string; there is no separate `variables` argument.
+- Identifiers are resolved from the current FlatL execution context, as for `calc()`.
 - Evaluates an element-wise expression and returns a FlatL `LIST` of `NUMBER` values.
-- At least one variable supplies the iteration domain; the exact accepted input forms and shape rules must be fixed in the semantic-design phase.
-- Initial design should prefer simple, explicit shape compatibility over implicit or surprising broadcasting.
-- The result is a list even when the input contains one element.
+- At least one referenced variable must be a one-dimensional list and supplies the iteration domain.
+- Referenced list variables must have equal lengths. No implicit broadcasting between lists is performed.
+- Referenced scalar numeric variables are constant across all elements.
+- The result is a list even when the input contains one element. An empty iteration domain produces an empty list.
+- The expression is parsed once into backend-neutral IR and that IR is evaluated for each element; identifiers remain references in the IR and are not resolved during parsing.
 
-The exact argument representation (for example, a variables object/map versus positional inputs) remains to be specified against FlatL native argument conventions before implementation. The examples above illustrate the intended expression-oriented API, not a finalized signature.
+These signatures are final for v1: `calc(expression)` and `calc_list(expression)`. Do not add a variables object/map or positional variable arguments. Variable resolution is part of the FlatL language execution context, not a separate API input.
 
 ## 4. Expression language
 
 - Reuse the established `math.calc()` expression concepts where practical: numeric literals, identifiers, parentheses, unary operators, arithmetic operators, and documented precedence.
 - Parse expressions on the host into a validated, backend-neutral expression representation (AST or equivalent IR).
+- Keep identifiers and object paths as unresolved references in the IR; resolve them against the active FlatL execution context during evaluation.
+- For `calc_list()`, reuse one parsed IR across the element loop, substituting the current element only when reading a list-valued variable.
 - Do not pass raw expression text to a GPU driver/compiler as an unrestricted source fragment.
 - Define the supported functions/operators as an explicit whitelist. Each operation must have documented domain, exceptional-value, and precision behavior.
 - Reject unsupported syntax and non-numeric variables before dispatching work to the device.
@@ -60,9 +68,9 @@ The exact argument representation (for example, a variables object/map versus po
 
 ## 5. Execution model
 
-1. Validate native arguments and resolve referenced FlatL variables.
-2. Parse and validate the expression, or reuse a cached validated representation.
-3. Determine scalar/list mode, element count, and input compatibility.
+1. Validate the expression argument and parse it, or reuse a cached validated representation.
+2. Resolve referenced FlatL identifiers from the active execution context; do not accept a separate variables argument.
+3. For `calc_list()`, determine the iteration length from referenced list variables, verify equal lengths, and retain scalar variables as constants.
 4. Select an available backend and prepare its inputs.
 5. Execute the generated kernel.
 6. Read back the result and convert it to FlatL `NUMBER` or `LIST` values.
@@ -107,8 +115,9 @@ The host-side parser and semantic validation must be independent of the selected
 
 - Parser and semantic tests independent of hardware.
 - Expression precedence, unary operators, parentheses, and supported-function tests.
-- Scalar result type and list result type tests, including a one-element list.
-- Input length/shape mismatch and invalid-type tests.
+- Scalar result type and list result type tests, including a one-element list and an empty list.
+- Identifier and object-path resolution from the active FlatL execution context, without a separate variables argument.
+- Scalar variables mixed with equal-length list variables; mismatched list lengths and invalid-type tests.
 - Numeric edge cases: zero divisors, domain errors, NaN/infinity, and large/small magnitudes.
 - CPU reference comparisons with documented tolerances.
 - Backend lifecycle and failure-path tests, including unavailable device and partial initialization.
@@ -138,11 +147,12 @@ The host-side parser and semantic validation must be independent of the selected
 
 ### Phase 2 — host expression pipeline
 
-- Implement/reuse a backend-neutral parser and validated IR.
+- Implement a backend-neutral parser and validated IR.
+- Keep identifiers and object paths unresolved until evaluation against the active FlatL context.
+- Evaluate the IR independently of parsing; keep existing `math.calc()` behavior unchanged.
 - Add parser and semantic tests without requiring a GPU.
-- Keep existing `math.calc()` behavior unchanged; share code only where doing so does not alter its compatibility contract.
 
-**Exit criteria:** deterministic parse/validation behavior and complete host-side tests.
+**Exit criteria:** deterministic parse/validation behavior and complete host-side tests. The independent `math_gpu` parser, IR, and IR evaluator have been implemented; runtime validation remains tracked by the repository test results.
 
 ### Phase 3 — minimal GPU `calc_list()` path
 
@@ -170,14 +180,11 @@ The host-side parser and semantic validation must be independent of the selected
 
 ## 12. Open decisions
 
-1. What exact FlatL value carries the `variables` argument: object, map-like value, or positional arguments?
-2. For `calc_list()`, are inputs restricted to one-dimensional lists in v1, and must all list inputs have equal length?
-3. What should happen for an empty iteration domain?
-4. Which numeric precision is required in v1 (`f64`, `f32`, or an explicit mode)?
-5. Which operators/functions are in the initial whitelist?
-6. Which platforms and minimum GPU capabilities are mandatory?
-7. Is CPU fallback desirable, and how should it be made observable?
-8. Should scalar `calc()` use the GPU only when an expression/workload justifies it, or should the API strictly require GPU execution?
+1. Which numeric precision is required in v1 (`f64`, `f32`, or an explicit mode)?
+2. Which operators/functions are in the initial whitelist?
+3. Which platforms and minimum GPU capabilities are mandatory?
+4. Is CPU fallback desirable, and how should it be made observable?
+5. Should scalar `calc()` use the GPU only when an expression/workload justifies it, or should the API strictly require GPU execution?
 
 ## 13. Acceptance principles
 
