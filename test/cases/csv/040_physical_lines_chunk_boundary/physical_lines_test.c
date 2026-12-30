@@ -30,6 +30,10 @@ int main(void) {
     CHECK(lines == 2);
     CHECK(ftell(fp) == bookmark);
 
+    /* A failed bookmark restore must be reported, not returned as a count. */
+    CHECK(flat_csv_count_physical_lines_file(fp, -1, FLAT_CSV_LE_CRLF,
+                                             '"', &lines) == -1);
+
     fclose(fp);
     puts("csv-physical-lines-chunk-boundary-ok");
     return 0;

@@ -274,6 +274,9 @@ static int read_sample(FILE *fp, char *buf, size_t buf_sz, size_t *out_len) {
         return -1;
     }
     n = fread(buf, 1, buf_sz, fp);
+    if (ferror(fp)) {
+        return -1;
+    }
     *out_len = n;
     return 0;
 }
@@ -681,7 +684,7 @@ static int ensure_line_index(FlatCsvSession *s, FILE *fp) {
     }
     start = s->text_mode ? 0 : file_data_start(&s->fmt, fp);
     mark = sess_tell(s, fp);
-    if (sess_seek_set(s, fp, start) != 0) {
+    if (start < 0 || mark < 0 || sess_seek_set(s, fp, start) != 0) {
         return -1;
     }
     cap = 32;
@@ -733,7 +736,11 @@ static int ensure_line_index(FlatCsvSession *s, FILE *fp) {
                 s->line_offsets = grown;
                 s->line_offset_cap = new_cap;
             }
-            s->line_offsets[s->line_offset_count++] = sess_tell(s, fp);
+            {
+                long next = sess_tell(s, fp);
+                if (next < 0) goto fail;
+                s->line_offsets[s->line_offset_count++] = next;
+            }
             continue;
         }
     }

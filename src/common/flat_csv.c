@@ -504,8 +504,12 @@ int flat_csv_count_physical_lines_file(FILE *fp, long bookmark, FlatCsvLineEndin
     if (saw_any && !trailing_le) {
         lines++;
     }
-    if (fseek(fp, bookmark, SEEK_SET) != 0) {
-        return -1;
+    {
+        int read_error = ferror(fp);
+        int restore_error = fseek(fp, bookmark, SEEK_SET) != 0;
+        if (read_error || restore_error) {
+            return -1;
+        }
     }
     *out_count = lines > 0 ? lines : (saw_any ? 1 : 0);
     return 0;
