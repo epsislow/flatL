@@ -10,6 +10,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,6 +54,10 @@ typedef struct {
     char cur_suite[FLAT_CASE_SUITE_LEN];
     int fill_owned_si;
     int fill_stopping;
+    int fill_waiting;
+    int fill_inflight;
+    int fill_inflight_id;
+    char fill_inflight_suite[FLAT_CASE_SUITE_LEN];
     int cur_case_steal;
     WorkerSlotStats stats;
 } WorkerProc;
@@ -272,6 +277,14 @@ static void evt_encode_field(char *dst, size_t cap, const char *src) {
     dst[o] = '\0';
 }
 
+static int set_cloexec(int fd) {
+    int flags = fcntl(fd, F_GETFD);
+    if (flags < 0) {
+        return -1;
+    }
+    return fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+}
+
 static int assign_suite(int wr_fd, const char *suite) {
     if (!suite || !suite[0]) {
         return write(wr_fd, "\n", 1) == 1 ? 0 : -1;
@@ -284,10 +297,6 @@ static int assign_run_case(int wr_fd, const char *suite, int id) {
 
     snprintf(buf, sizeof buf, "run\t%s\t%d\n", suite, id);
     return write(wr_fd, buf, strlen(buf)) == (ssize_t)strlen(buf) ? 0 : -1;
-}
-
-static int assign_wait(int wr_fd) {
-    return write(wr_fd, "wait\t\n", 6) == 6 ? 0 : -1;
 }
 
 static int fill_suites_free(FillSuite *suites, int nsuites) {
@@ -466,9 +475,6 @@ int run_tests_fill_worker_main(const char *repo, FlatCase *cases, int ncases,
         }
         if (assign_line[0] == '\0') {
             return exit_fail ? 1 : 0;
-        }
-        if (strncmp(assign_line, "wait\t", 5) == 0) {
-            continue;
         }
         if (strncmp(assign_line, "run\t", 4) == 0) {
             char suite[FLAT_CASE_SUITE_LEN];
@@ -726,6 +732,9 @@ static const char *worker_stats_live_suffix(const WorkerProc *w, int with_fill) 
     if (!w->active) {
         return "-end-";
     }
+    if (with_fill && w->fill_waiting) {
+        return "-idle-";
+    }
     if (with_fill && w->cur_case_steal) {
         return "-steal-";
     }
@@ -926,6 +935,20 @@ static int dispatch_next_suite(WorkerProc *w, int W, char suites[][FLAT_CASE_SUI
     return 0;
 }
 
+static int fill_assign_case(WorkerProc *w, const char *suite, int id) {
+    if (!w || !suite) {
+        return -1;
+    }
+    w->fill_waiting = 0;
+    w->fill_inflight = 1;
+    w->fill_inflight_id = id;
+    snprintf(w->fill_inflight_suite, sizeof w->fill_inflight_suite, "%s", suite);
+    if (assign_run_case(w->assign_wr, suite, id) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
 static int fill_dispatch_work(WorkerProc *w, int W, FillSuite *suites, int nsuites, int *suite_q,
                               ParProgress *prog, int active_workers, int show_suites,
                               int parallel_pstyle, int *stole) {
@@ -947,7 +970,7 @@ static int fill_dispatch_work(WorkerProc *w, int W, FillSuite *suites, int nsuit
             snprintf(w->cur_suite, sizeof w->cur_suite, "%s", suite);
             worker_stats_note_case(&w->stats, suite, 0);
             w->cur_case_steal = 0;
-            return assign_run_case(w->assign_wr, suite, id);
+            return fill_assign_case(w, suite, id);
         }
         w->fill_owned_si = -1;
     }
@@ -973,7 +996,7 @@ static int fill_dispatch_work(WorkerProc *w, int W, FillSuite *suites, int nsuit
         if (fill_suite_claim(suites, si, suite, &id)) {
             worker_stats_note_case(&w->stats, suite, 0);
             w->cur_case_steal = 0;
-            return assign_run_case(w->assign_wr, suite, id);
+            return fill_assign_case(w, suite, id);
         }
         w->fill_owned_si = -1;
     }
@@ -988,11 +1011,14 @@ static int fill_dispatch_work(WorkerProc *w, int W, FillSuite *suites, int nsuit
             printf("-%d/%d: %s #%d (steal)\n", w->slot, W, suite, id);
             fflush(stdout);
         }
-        return assign_run_case(w->assign_wr, suite, id);
+        return fill_assign_case(w, suite, id);
     }
 
     if (prog->run < prog->total) {
-        return assign_wait(w->assign_wr);
+        /* Keep the worker blocked on its assignment pipe until a case completes.
+         * The controller will wake it when completed work makes stealing possible. */
+        w->fill_waiting = 1;
+        return 0;
     }
 
     workers_left = active_workers - 1;
@@ -1008,6 +1034,7 @@ static int fill_dispatch_work(WorkerProc *w, int W, FillSuite *suites, int nsuit
     } else if (par_pending_append(&prog->pending_slot, slot_line) != 0) {
         return -1;
     }
+    w->fill_waiting = 0;
     w->fill_stopping = 1;
     return assign_suite(w->assign_wr, "");
 }
@@ -1020,6 +1047,57 @@ static void close_worker_pipes(WorkerProc *w) {
     if (w->evt_rd >= 0) {
         close(w->evt_rd);
         w->evt_rd = -1;
+    }
+}
+
+static void fill_worker_reap(WorkerProc *w, FlatCase *cases, int ncases, int verbose,
+                             ParProgress *prog, int dot_alt, int *failed, int *any_child_fail,
+                             ParFailEntry **fail_list, int *fail_list_count, int *fail_list_cap,
+                             int *active_workers) {
+    int st = 0;
+    pid_t wr;
+
+    if (!w || !w->active) {
+        return;
+    }
+    wr = waitpid(w->pid, &st, 0);
+    if (wr != w->pid || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        *any_child_fail = 1;
+    }
+
+    if (w->fill_inflight) {
+        const char *suite = w->fill_inflight_suite;
+        int id = w->fill_inflight_id;
+        const FlatCase *fc = parallel_find_case(cases, ncases, suite, id);
+
+        if (verbose) {
+            par_progress_finish_line(prog);
+            printf("  FAIL %s#%d\n    worker %d exited before reporting completion\n", suite, id,
+                   w->slot);
+            fflush(stdout);
+        }
+        par_progress_dot(prog, suite, "fail", dot_alt);
+        (*failed)++;
+        if (fc) {
+            (void)par_fail_list_push(fail_list, fail_list_count, fail_list_cap, fc);
+        }
+        w->fill_inflight = 0;
+        w->fill_inflight_suite[0] = '\0';
+        *any_child_fail = 1;
+    } else if (!w->fill_stopping) {
+        if (verbose) {
+            par_progress_finish_line(prog);
+            printf("  FAIL worker %d exited unexpectedly\n", w->slot);
+            fflush(stdout);
+        }
+        *any_child_fail = 1;
+    }
+
+    close_worker_pipes(w);
+    w->active = 0;
+    w->fill_waiting = 0;
+    if (*active_workers > 0) {
+        (*active_workers)--;
     }
 }
 
@@ -1326,6 +1404,9 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
     int fail_list_count = 0;
     int fail_list_cap = 0;
     int i;
+    struct sigaction ignore_sigpipe;
+    struct sigaction old_sigpipe;
+    int sigpipe_changed = 0;
 
     g_color = color_enabled;
 
@@ -1383,7 +1464,11 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
         }
         if (pid == 0) {
             int wi;
-            int devnull = open("/dev/null", O_WRONLY);
+            int devnull;
+            if (set_cloexec(assign_pipe[0]) != 0 || set_cloexec(evt_pipe[1]) != 0) {
+                _exit(125);
+            }
+            devnull = open("/dev/null", O_WRONLY);
             if (devnull >= 0) {
                 dup2(devnull, STDOUT_FILENO);
                 dup2(devnull, STDERR_FILENO);
@@ -1406,6 +1491,10 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
         w->active = 1;
         w->fill_owned_si = -1;
         w->fill_stopping = 0;
+        w->fill_waiting = 0;
+        w->fill_inflight = 0;
+        w->fill_inflight_id = 0;
+        w->fill_inflight_suite[0] = '\0';
         w->cur_suite[0] = '\0';
         close(assign_pipe[0]);
         close(evt_pipe[1]);
@@ -1420,6 +1509,13 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
     }
     printf("===\n");
     fflush(stdout);
+
+    memset(&ignore_sigpipe, 0, sizeof ignore_sigpipe);
+    ignore_sigpipe.sa_handler = SIG_IGN;
+    sigemptyset(&ignore_sigpipe.sa_mask);
+    if (sigaction(SIGPIPE, &ignore_sigpipe, &old_sigpipe) == 0) {
+        sigpipe_changed = 1;
+    }
 
     {
         double pstyle_tick_next_ms = session_t0 + PAR_PSTYLE3_INTERVAL_MS;
@@ -1475,14 +1571,23 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
                             }
                         }
                         if (w) {
-                            int st;
-                            waitpid(w->pid, &st, 0);
-                            if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
-                                any_child_fail = 1;
+                            fill_worker_reap(w, cases, ncases, verbose, &prog,
+                                             (w->slot % 2) == 0, &failed, &any_child_fail,
+                                             &fail_list, &fail_list_count, &fail_list_cap,
+                                             &active_workers);
+                            for (widx = 0; widx < nw; widx++) {
+                                WorkerProc *idle = &workers[widx];
+                                int idle_stole = 0;
+                                if (!idle->active || !idle->fill_waiting) {
+                                    continue;
+                                }
+                                idle->fill_waiting = 0;
+                                if (fill_dispatch_work(idle, W, fill_suites, nsuites, &suite_q,
+                                                       &prog, active_workers, show_suites,
+                                                       parallel_pstyle, &idle_stole) != 0) {
+                                    any_child_fail = 1;
+                                }
                             }
-                            close_worker_pipes(w);
-                            w->active = 0;
-                            active_workers--;
                         }
                     }
                     continue;
@@ -1498,18 +1603,27 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
                 }
                 ln = read_evt_line(w->evt_rd, line, sizeof line);
                 if (ln <= 0) {
-                    int st;
-                    waitpid(w->pid, &st, 0);
-                    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
-                        any_child_fail = 1;
+                    fill_worker_reap(w, cases, ncases, verbose, &prog, dot_alt, &failed,
+                                     &any_child_fail, &fail_list, &fail_list_count, &fail_list_cap,
+                                     &active_workers);
+                    for (widx = 0; widx < nw; widx++) {
+                        WorkerProc *idle = &workers[widx];
+                        int idle_stole = 0;
+                        if (!idle->active || !idle->fill_waiting) {
+                            continue;
+                        }
+                        idle->fill_waiting = 0;
+                        if (fill_dispatch_work(idle, W, fill_suites, nsuites, &suite_q, &prog,
+                                               active_workers, show_suites, parallel_pstyle,
+                                               &idle_stole) != 0) {
+                            any_child_fail = 1;
+                        }
                     }
-                    close_worker_pipes(w);
-                    w->active = 0;
-                    active_workers--;
                     continue;
                 }
                 dot_alt = (w->slot % 2) == 0;
                 if (strcmp(line, "ready") == 0) {
+                    w->fill_waiting = 0;
                     if (fill_dispatch_work(w, W, fill_suites, nsuites, &suite_q, &prog,
                                            active_workers, show_suites, parallel_pstyle,
                                            &stole) != 0) {
@@ -1533,6 +1647,11 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
                     int id;
 
                     if (sscanf(line + 5, "%63[^\t]\t%15[^\t]\t%d", suite, status, &id) >= 2) {
+                        if (w->fill_inflight && w->fill_inflight_id == id &&
+                            strcmp(w->fill_inflight_suite, suite) == 0) {
+                            w->fill_inflight = 0;
+                            w->fill_inflight_suite[0] = '\0';
+                        }
                         par_progress_dot(&prog, suite, status, dot_alt);
                         if (strcmp(status, "ok") == 0) {
                             passed++;
@@ -1547,10 +1666,30 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
                         } else if (strcmp(status, "skip") == 0) {
                             skipped++;
                         }
+
+                        /* A completed case may make an unclaimed suite case stealable.
+                         * Wake only workers that are actually blocked waiting for work. */
+                        for (widx = 0; widx < nw; widx++) {
+                            WorkerProc *idle = &workers[widx];
+                            int idle_stole = 0;
+                            if (!idle->active || !idle->fill_waiting) {
+                                continue;
+                            }
+                            idle->fill_waiting = 0;
+                            if (fill_dispatch_work(idle, W, fill_suites, nsuites, &suite_q, &prog,
+                                                   active_workers, show_suites, parallel_pstyle,
+                                                   &idle_stole) != 0) {
+                                any_child_fail = 1;
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (sigpipe_changed) {
+        (void)sigaction(SIGPIPE, &old_sigpipe, NULL);
     }
 
     fill_suites_free(fill_suites, nsuites);
