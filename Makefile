@@ -2374,7 +2374,7 @@ $(MATH_GPU_012_SPV): test/cases/math_gpu/012_runtime_dispatch/dispatch.comp Make
 	$(MATH_GPU_GLSLANG) -V --target-env vulkan1.0 "$<" -o "$@"
 $(MATH_GPU_012_BIN): test/cases/math_gpu/012_runtime_dispatch/runtime_dispatch.c $(MATH_GPU_012_SPV) src/lib/flat_math_gpu_runtime.c include/flat_math_gpu_runtime.h Makefile
 	@mkdir -p "$(@D)"
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o "$@" test/cases/math_gpu/012_runtime_dispatch/runtime_dispatch.c src/lib/flat_math_gpu_runtime.c $(LDFLAGS) $(MATH_GPU_LIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Iinclude -o "$@" test/cases/math_gpu/012_runtime_dispatch/runtime_dispatch.c src/lib/flat_math_gpu_runtime.c $(LDFLAGS) -lvulkan
 test-math-gpu-012: $(MATH_GPU_012_BIN)
 run-math-gpu-012: test-math-gpu-012
 	@"$(MATH_GPU_012_BIN)" "$(MATH_GPU_012_SPV)"
