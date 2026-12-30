@@ -1,0 +1,12 @@
+suite = "math_gpu"
+id = 3
+desc = "Vulkan compute evaluates an element-wise expression with two vector inputs"
+kind = "pipeline"
+
+compile = "glslangValidator -V --target-env vulkan1.0 {root}/test/cases/math_gpu/003_compute_two_inputs/two_inputs.comp -o {tmp}/two_inputs.spv && clang++ -std=c++17 -O2 -Wall -Wextra {root}/test/cases/math_gpu/003_compute_two_inputs/compute_vulkan.cpp -lvulkan -o {tmp}/compute_vulkan"
+run = "{tmp}/compute_vulkan {tmp}/two_inputs.spv"
+expect_exit = 0
+stdout_contains = "operation: out[i] = a[i] * 2 + b[i]"
+stdout_contains_2 = "out[0]=10 expected=10 OK"
+stdout_contains_3 = "out[9]=19 expected=19 OK"
+stdout_contains_4 = "result: GPU_COMPUTE_PASS"

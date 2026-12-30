@@ -27,3 +27,16 @@ If the repository is not the current directory, pass the script's full path.
   is installed or selected by this probe.
 - A successful enumeration is still only a prerequisite. A separate test must
   compile and dispatch a compute shader, read back its output, and verify it.
+
+## Compute regression cases
+
+- `003_compute_two_inputs`: element-wise operation over two inputs (packed into
+  one storage buffer for this backend probe).
+- `004_compute_boundaries`: guarded dispatch at 1, 63, 64, 65, 256, and 1024
+  elements. Zero-length lists are intentionally not dispatched; the future
+  FlatL API should handle those without a GPU submission.
+- `005_repeat_dispatch`: repeated submissions reuse the same pipeline and
+  command buffer and verify cumulative results.
+
+The current native probes validate Vulkan mechanics, not the future FlatL
+expression parser or `math_gpu` public API.
