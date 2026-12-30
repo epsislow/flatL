@@ -34,6 +34,10 @@ struct FlatMathGpuPipeline {
     VkPipelineLayout pipeline_layout;
     VkShaderModule shader;
     VkPipeline pipeline;
+    VkDescriptorPool descriptor_pool;
+    VkDescriptorSet descriptor_set;
+    VkCommandBuffer command_buffer;
+    VkFence fence;
     uint32_t binding_count;
     struct FlatMathGpuPipeline *next;
 };
@@ -511,6 +515,44 @@ FlatMathGpuStatus flat_math_gpu_pipeline_create(
     pipeline_info.stage = stage_info; pipeline_info.layout = p->pipeline_layout;
     vr = vkCreateComputePipelines(runtime->device, VK_NULL_HANDLE, 1, &pipeline_info, NULL, &p->pipeline);
     if (vr != VK_SUCCESS) goto fail;
+
+    /* Allocate execution objects once. Dispatches are synchronous, so this
+     * descriptor set, command buffer and fence can safely be reused. */
+    {
+        VkDescriptorPoolSize pool_size;
+        VkDescriptorPoolCreateInfo pool_info;
+        VkDescriptorSetAllocateInfo set_info;
+        VkCommandBufferAllocateInfo command_info;
+        VkFenceCreateInfo fence_info;
+        memset(&pool_size, 0, sizeof(pool_size));
+        pool_size.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        pool_size.descriptorCount = binding_count;
+        memset(&pool_info, 0, sizeof(pool_info));
+        pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        pool_info.maxSets = 1;
+        pool_info.poolSizeCount = 1;
+        pool_info.pPoolSizes = &pool_size;
+        vr = vkCreateDescriptorPool(runtime->device, &pool_info, NULL, &p->descriptor_pool);
+        if (vr != VK_SUCCESS) goto fail;
+        memset(&set_info, 0, sizeof(set_info));
+        set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        set_info.descriptorPool = p->descriptor_pool;
+        set_info.descriptorSetCount = 1;
+        set_info.pSetLayouts = &p->descriptor_layout;
+        vr = vkAllocateDescriptorSets(runtime->device, &set_info, &p->descriptor_set);
+        if (vr != VK_SUCCESS) goto fail;
+        memset(&command_info, 0, sizeof(command_info));
+        command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        command_info.commandPool = runtime->command_pool;
+        command_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        command_info.commandBufferCount = 1;
+        vr = vkAllocateCommandBuffers(runtime->device, &command_info, &p->command_buffer);
+        if (vr != VK_SUCCESS) goto fail;
+        memset(&fence_info, 0, sizeof(fence_info));
+        fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+        vr = vkCreateFence(runtime->device, &fence_info, NULL, &p->fence);
+        if (vr != VK_SUCCESS) goto fail;
+    }
     free(bindings);
     p->next = runtime->pipelines; runtime->pipelines = p; *out = p;
     return FLAT_MATH_GPU_OK;
@@ -530,6 +572,10 @@ void flat_math_gpu_pipeline_destroy(FlatMathGpuPipeline *p) {
         while (*link && *link != p) link = &(*link)->next;
         if (*link == p) *link = p->next;
         if (p->runtime->device) {
+            if (p->fence) vkDestroyFence(p->runtime->device, p->fence, NULL);
+            if (p->command_buffer && p->runtime->command_pool)
+                vkFreeCommandBuffers(p->runtime->device, p->runtime->command_pool, 1, &p->command_buffer);
+            if (p->descriptor_pool) vkDestroyDescriptorPool(p->runtime->device, p->descriptor_pool, NULL);
             if (p->pipeline) vkDestroyPipeline(p->runtime->device, p->pipeline, NULL);
             if (p->pipeline_layout) vkDestroyPipelineLayout(p->runtime->device, p->pipeline_layout, NULL);
             if (p->descriptor_layout) vkDestroyDescriptorSetLayout(p->runtime->device, p->descriptor_layout, NULL);
@@ -543,67 +589,74 @@ FlatMathGpuStatus flat_math_gpu_dispatch(
     FlatMathGpuPipeline *p, FlatMathGpuBuffer *const *buffers, uint32_t buffer_count,
     uint32_t gx, uint32_t gy, uint32_t gz, char *error_text, uint32_t error_text_size) {
     FlatMathGpuRuntime *r;
-    VkDescriptorPoolSize pool_size;
-    VkDescriptorPoolCreateInfo pool_info;
-    VkDescriptorPool pool = VK_NULL_HANDLE;
-    VkDescriptorSetAllocateInfo set_info;
-    VkDescriptorSet set = VK_NULL_HANDLE;
     VkDescriptorBufferInfo *buffer_info = NULL;
     VkWriteDescriptorSet *writes = NULL;
-    VkCommandBufferAllocateInfo command_info;
-    VkCommandBuffer command = VK_NULL_HANDLE;
     VkCommandBufferBeginInfo begin_info;
-    VkFenceCreateInfo fence_info;
-    VkFence fence = VK_NULL_HANDLE;
     VkSubmitInfo submit_info;
-    VkResult vr = VK_SUCCESS;
+    VkResult vr;
     uint32_t i;
     FlatMathGpuStatus status = FLAT_MATH_GPU_ERROR_VULKAN;
+
     if (error_text && error_text_size) error_text[0] = '\0';
-    if (!p || !buffers || buffer_count != p->binding_count || !gx || !gy || !gz) return FLAT_MATH_GPU_ERROR_ARGUMENT;
+    if (!p || !buffers || buffer_count != p->binding_count || !gx || !gy || !gz)
+        return FLAT_MATH_GPU_ERROR_ARGUMENT;
     r = p->runtime;
-    for (i = 0; i < buffer_count; ++i) if (!buffers[i] || buffers[i]->runtime != r ||
-        !(buffers[i]->memory_flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) return FLAT_MATH_GPU_ERROR_ARGUMENT;
+    for (i = 0; i < buffer_count; ++i) {
+        if (!buffers[i] || buffers[i]->runtime != r ||
+            !(buffers[i]->memory_flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
+            return FLAT_MATH_GPU_ERROR_ARGUMENT;
+    }
     buffer_info = (VkDescriptorBufferInfo *)calloc(buffer_count, sizeof(*buffer_info));
     writes = (VkWriteDescriptorSet *)calloc(buffer_count, sizeof(*writes));
-    if (!buffer_info || !writes) { status = FLAT_MATH_GPU_ERROR_OUT_OF_MEMORY; goto done; }
-    pool_size.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; pool_size.descriptorCount = buffer_count;
-    memset(&pool_info, 0, sizeof(pool_info)); pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    pool_info.maxSets = 1; pool_info.poolSizeCount = 1; pool_info.pPoolSizes = &pool_size;
-    vr = vkCreateDescriptorPool(r->device, &pool_info, NULL, &pool); if (vr != VK_SUCCESS) goto fail;
-    memset(&set_info, 0, sizeof(set_info)); set_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    set_info.descriptorPool = pool; set_info.descriptorSetCount = 1; set_info.pSetLayouts = &p->descriptor_layout;
-    vr = vkAllocateDescriptorSets(r->device, &set_info, &set); if (vr != VK_SUCCESS) goto fail;
+    if (!buffer_info || !writes) {
+        free(writes); free(buffer_info);
+        return FLAT_MATH_GPU_ERROR_OUT_OF_MEMORY;
+    }
     for (i = 0; i < buffer_count; ++i) {
-        buffer_info[i].buffer = buffers[i]->buffer; buffer_info[i].offset = 0; buffer_info[i].range = buffers[i]->size;
-        writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; writes[i].dstSet = set;
-        writes[i].dstBinding = i; writes[i].descriptorCount = 1;
-        writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; writes[i].pBufferInfo = &buffer_info[i];
+        buffer_info[i].buffer = buffers[i]->buffer;
+        buffer_info[i].offset = 0;
+        buffer_info[i].range = buffers[i]->size;
+        writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[i].dstSet = p->descriptor_set;
+        writes[i].dstBinding = i;
+        writes[i].descriptorCount = 1;
+        writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        writes[i].pBufferInfo = &buffer_info[i];
     }
     vkUpdateDescriptorSets(r->device, buffer_count, writes, 0, NULL);
-    memset(&command_info, 0, sizeof(command_info)); command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    command_info.commandPool = r->command_pool; command_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; command_info.commandBufferCount = 1;
-    vr = vkAllocateCommandBuffers(r->device, &command_info, &command); if (vr != VK_SUCCESS) goto fail;
-    memset(&begin_info, 0, sizeof(begin_info)); begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+
+    /* Previous dispatch has completed before return; reset and reuse the same
+     * command buffer and fence rather than allocating them on every call. */
+    vr = vkResetCommandBuffer(p->command_buffer, 0);
+    if (vr != VK_SUCCESS) goto fail;
+    vr = vkResetFences(r->device, 1, &p->fence);
+    if (vr != VK_SUCCESS) goto fail;
+    memset(&begin_info, 0, sizeof(begin_info));
+    begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vr = vkBeginCommandBuffer(command, &begin_info); if (vr != VK_SUCCESS) goto fail;
-    vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipeline);
-    vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipeline_layout, 0, 1, &set, 0, NULL);
-    vkCmdDispatch(command, gx, gy, gz);
-    vr = vkEndCommandBuffer(command); if (vr != VK_SUCCESS) goto fail;
-    memset(&fence_info, 0, sizeof(fence_info)); fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    vr = vkCreateFence(r->device, &fence_info, NULL, &fence); if (vr != VK_SUCCESS) goto fail;
-    memset(&submit_info, 0, sizeof(submit_info)); submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submit_info.commandBufferCount = 1; submit_info.pCommandBuffers = &command;
-    vr = vkQueueSubmit(r->compute_queue, 1, &submit_info, fence); if (vr != VK_SUCCESS) goto fail;
-    vr = vkWaitForFences(r->device, 1, &fence, VK_TRUE, UINT64_MAX); if (vr != VK_SUCCESS) goto fail;
-    status = FLAT_MATH_GPU_OK; goto done;
+    vr = vkBeginCommandBuffer(p->command_buffer, &begin_info);
+    if (vr != VK_SUCCESS) goto fail;
+    vkCmdBindPipeline(p->command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipeline);
+    vkCmdBindDescriptorSets(p->command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                            p->pipeline_layout, 0, 1, &p->descriptor_set, 0, NULL);
+    vkCmdDispatch(p->command_buffer, gx, gy, gz);
+    vr = vkEndCommandBuffer(p->command_buffer);
+    if (vr != VK_SUCCESS) goto fail;
+    memset(&submit_info, 0, sizeof(submit_info));
+    submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submit_info.commandBufferCount = 1;
+    submit_info.pCommandBuffers = &p->command_buffer;
+    vr = vkQueueSubmit(r->compute_queue, 1, &submit_info, p->fence);
+    if (vr != VK_SUCCESS) goto fail;
+    vr = vkWaitForFences(r->device, 1, &p->fence, VK_TRUE, UINT64_MAX);
+    if (vr != VK_SUCCESS) goto fail;
+    status = FLAT_MATH_GPU_OK;
+    goto done;
 fail:
-    flat_math_gpu_set_error(error_text, error_text_size, "Vulkan compute dispatch failed", vr);
+    flat_math_gpu_set_error(error_text, error_text_size,
+                            "Vulkan compute dispatch failed", vr);
 done:
-    if (fence) vkDestroyFence(r->device, fence, NULL);
-    if (command) vkFreeCommandBuffers(r->device, r->command_pool, 1, &command);
-    if (pool) vkDestroyDescriptorPool(r->device, pool, NULL);
-    free(writes); free(buffer_info);
+    free(writes);
+    free(buffer_info);
     return status;
 }

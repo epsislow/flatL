@@ -10,7 +10,7 @@ int main(int argc, char **argv) {
     FlatMathGpuBuffer *bindings[2];
     FlatMathGpuDeviceInfo device;
     FlatMathGpuStatus status;
-    uint32_t in[257], out[257], i;
+    uint32_t in[257], out[257], i, round;
     uint32_t *spirv = NULL;
     FILE *file = NULL;
     long length;
@@ -29,19 +29,24 @@ int main(int argc, char **argv) {
     if (status != FLAT_MATH_GPU_OK) goto failed;
     status = flat_math_gpu_buffer_create(runtime, sizeof(out), FLAT_MATH_GPU_BUFFER_STORAGE, &output, error, sizeof(error));
     if (status != FLAT_MATH_GPU_OK) goto failed;
-    for (i = 0; i < 257; ++i) in[i] = i * 3u + 7u;
-    status = flat_math_gpu_buffer_write(input, 0, in, sizeof(in), error, sizeof(error));
-    if (status != FLAT_MATH_GPU_OK) goto failed;
     status = flat_math_gpu_pipeline_create(runtime, spirv, (uint64_t)length, 2, &pipeline, error, sizeof(error));
     if (status != FLAT_MATH_GPU_OK) goto failed;
     bindings[0] = input; bindings[1] = output;
-    status = flat_math_gpu_dispatch(pipeline, bindings, 2, 5, 1, 1, error, sizeof(error));
-    if (status != FLAT_MATH_GPU_OK) goto failed;
-    status = flat_math_gpu_buffer_read(output, 0, out, sizeof(out), error, sizeof(error));
-    if (status != FLAT_MATH_GPU_OK) goto failed;
-    for (i = 0; i < 257; ++i) if (out[i] != in[i] * 2u + 1u) { fprintf(stderr, "mismatch at %u: %u\n", i, out[i]); goto done; }
+    for (round = 0; round < 8; ++round) {
+        for (i = 0; i < 257; ++i) in[i] = i * 3u + 7u + round * 11u;
+        status = flat_math_gpu_buffer_write(input, 0, in, sizeof(in), error, sizeof(error));
+        if (status != FLAT_MATH_GPU_OK) goto failed;
+        status = flat_math_gpu_dispatch(pipeline, bindings, 2, 5, 1, 1, error, sizeof(error));
+        if (status != FLAT_MATH_GPU_OK) goto failed;
+        status = flat_math_gpu_buffer_read(output, 0, out, sizeof(out), error, sizeof(error));
+        if (status != FLAT_MATH_GPU_OK) goto failed;
+        for (i = 0; i < 257; ++i) if (out[i] != in[i] * 2u + 1u) {
+            fprintf(stderr, "round %u mismatch at %u: %u\n", round, i, out[i]); goto done;
+        }
+    }
     printf("dispatch_values: %u\n", i);
-    printf("result: MATH_GPU_RUNTIME_DISPATCH_PASS\n");
+    printf("dispatch_rounds: %u\n", round);
+    printf("result: MATH_GPU_RUNTIME_DISPATCH_REUSE_PASS\n");
     rc = 0; goto done;
 failed:
     fprintf(stderr, "math_gpu runtime dispatch failed: status=%d error=%s\n", (int)status, error);

@@ -7,4 +7,5 @@ compile = "cd {root} && if [ \"${FLAT_RUN_TESTS_NO_CC_CACHE:-0}\" = 1 ]; then ma
 run = "cd {root} && make -s run-math-gpu-012"
 expect_exit = 0
 stdout_contains = "dispatch_values: 257"
-stdout_contains_2 = "result: MATH_GPU_RUNTIME_DISPATCH_PASS"
+stdout_contains_2 = "dispatch_rounds: 8"
+stdout_contains_3 = "result: MATH_GPU_RUNTIME_DISPATCH_REUSE_PASS"
