@@ -1,0 +1,9 @@
+suite = "math_gpu"
+id = 7
+desc = "Missing SPIR-V input exits cleanly after partial Vulkan initialization"
+kind = "pipeline"
+
+compile = "cd {root} && if [ \"${FLAT_RUN_TESTS_NO_CC_CACHE:-0}\" = 1 ]; then make -s -B test-math-gpu-005; else make -s test-math-gpu-005; fi"
+run = "cd {root} && make -s run-math-gpu-007"
+expect_exit = 0
+stdout_contains = "result: INVALID_SHADER_CLEANUP_PASS"

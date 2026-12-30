@@ -1,0 +1,10 @@
+suite = "math_gpu"
+id = 6
+desc = "Repeated Vulkan instance, device, and command-pool creation and teardown"
+kind = "pipeline"
+
+compile = "cd {root} && if [ \"${FLAT_RUN_TESTS_NO_CC_CACHE:-0}\" = 1 ]; then make -s -B test-math-gpu-006; else make -s test-math-gpu-006; fi"
+run = "cd {root} && make -s run-math-gpu-006"
+expect_exit = 0
+stdout_contains = "lifecycle_cycles: 16"
+stdout_contains_2 = "result: VULKAN_LIFECYCLE_PASS"

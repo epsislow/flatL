@@ -40,3 +40,9 @@ If the repository is not the current directory, pass the script's full path.
 
 The current native probes validate Vulkan mechanics, not the future FlatL
 expression parser or `math_gpu` public API.
+- `006_device_lifecycle`: creates and destroys a Vulkan instance, logical
+  device, and compute command pool 16 times in one process.
+- `007_invalid_shader`: supplies a deliberately missing SPIR-V path to the
+  existing compute probe and verifies its expected error exit after partial
+  Vulkan initialization. The probe's common teardown path must release all
+  resources created before shader loading failed.

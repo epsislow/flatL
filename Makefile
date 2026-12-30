@@ -2241,9 +2241,10 @@ MATH_GPU_004_SPV = $(MATH_GPU_TEST_DIR)/004_compute_boundaries/boundaries.spv
 MATH_GPU_004_BIN = $(MATH_GPU_TEST_DIR)/004_compute_boundaries/compute_vulkan
 MATH_GPU_005_SPV = $(MATH_GPU_TEST_DIR)/005_repeat_dispatch/repeat.spv
 MATH_GPU_005_BIN = $(MATH_GPU_TEST_DIR)/005_repeat_dispatch/compute_vulkan
+MATH_GPU_006_BIN = $(MATH_GPU_TEST_DIR)/006_device_lifecycle/device_lifecycle
 
-.PHONY: test-math-gpu-001 test-math-gpu-002 test-math-gpu-003 test-math-gpu-004 test-math-gpu-005
-.PHONY: run-math-gpu-001 run-math-gpu-002 run-math-gpu-003 run-math-gpu-004 run-math-gpu-005
+.PHONY: test-math-gpu-001 test-math-gpu-002 test-math-gpu-003 test-math-gpu-004 test-math-gpu-005 test-math-gpu-006
+.PHONY: run-math-gpu-001 run-math-gpu-002 run-math-gpu-003 run-math-gpu-004 run-math-gpu-005 run-math-gpu-006 run-math-gpu-007
 
 test-math-gpu-001: $(MATH_GPU_001_BIN)
 $(MATH_GPU_001_BIN): test/cases/math_gpu/001_vulkan_device/probe_vulkan.cpp Makefile
@@ -2292,6 +2293,17 @@ run-math-gpu-004: test-math-gpu-004
 	@"$(MATH_GPU_004_BIN)" "$(MATH_GPU_004_SPV)" 1 && "$(MATH_GPU_004_BIN)" "$(MATH_GPU_004_SPV)" 63 && "$(MATH_GPU_004_BIN)" "$(MATH_GPU_004_SPV)" 64 && "$(MATH_GPU_004_BIN)" "$(MATH_GPU_004_SPV)" 65 && "$(MATH_GPU_004_BIN)" "$(MATH_GPU_004_SPV)" 256 && "$(MATH_GPU_004_BIN)" "$(MATH_GPU_004_SPV)" 1024
 run-math-gpu-005: test-math-gpu-005
 	@"$(MATH_GPU_005_BIN)" "$(MATH_GPU_005_SPV)"
+
+$(MATH_GPU_006_BIN): test/cases/math_gpu/006_device_lifecycle/device_lifecycle.cpp Makefile
+	@mkdir -p "$(@D)"
+	$(MATH_GPU_CXX) $(MATH_GPU_CXXFLAGS) "$<" -lvulkan -o "$@"
+test-math-gpu-006: $(MATH_GPU_006_BIN)
+run-math-gpu-006: test-math-gpu-006
+	@"$(MATH_GPU_006_BIN)"
+
+# Exercise the existing partial-initialization cleanup path with a missing shader.
+run-math-gpu-007: test-math-gpu-005
+	@output=$$("$(MATH_GPU_005_BIN)" "$(MATH_GPU_TEST_DIR)/missing-intentionally.spv" 2>&1); status=$$?; printf '%s\n' "$$output"; test "$$status" -eq 1 && printf '%s\n' "$$output" | grep -Fq 'Cannot open SPIR-V shader:' && echo 'result: INVALID_SHADER_CLEANUP_PASS'
 
 # Runtime-owned WSS clients are closed and their reader threads joined at run teardown.
 .PHONY: test-wss-runtime-cleanup
