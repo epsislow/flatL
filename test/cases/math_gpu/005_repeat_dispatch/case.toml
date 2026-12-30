@@ -3,8 +3,8 @@ id = 5
 desc = "Vulkan compute reuses one pipeline and command buffer across repeated dispatches"
 kind = "pipeline"
 
-compile = "glslangValidator -V --target-env vulkan1.0 {root}/test/cases/math_gpu/005_repeat_dispatch/repeat.comp -o {tmp}/repeat.spv && clang++ -std=c++17 -O2 -Wall -Wextra {root}/test/cases/math_gpu/005_repeat_dispatch/compute_vulkan.cpp -lvulkan -o {tmp}/compute_vulkan"
-run = "{tmp}/compute_vulkan {tmp}/repeat.spv"
+compile = "cd {root} && if [ \"${FLAT_RUN_TESTS_NO_CC_CACHE:-0}\" = 1 ]; then make -s -B test-math-gpu-005; else make -s test-math-gpu-005; fi"
+run = "cd {root} && make -s run-math-gpu-005"
 expect_exit = 0
 stdout_contains = "dispatch_count: 8"
 stdout_contains_2 = "out[0]=44 expected=44 OK"

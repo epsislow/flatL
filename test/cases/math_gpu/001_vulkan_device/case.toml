@@ -3,8 +3,8 @@ id = 1
 desc = "Vulkan loader enumerates a physical device with a compute queue"
 kind = "pipeline"
 
-compile = "clang++ -std=c++17 -O2 -Wall -Wextra {root}/test/cases/math_gpu/001_vulkan_device/probe_vulkan.cpp -lvulkan -o {tmp}/probe_vulkan"
-run = "{tmp}/probe_vulkan"
+compile = "cd {root} && if [ \"${FLAT_RUN_TESTS_NO_CC_CACHE:-0}\" = 1 ]; then make -s -B test-math-gpu-001; else make -s test-math-gpu-001; fi"
+run = "cd {root} && make -s run-math-gpu-001"
 expect_exit = 0
 stdout_contains = "physical_devices: "
 stdout_contains_2 = "compute_queue: yes"

@@ -3,8 +3,8 @@ id = 2
 desc = "Vulkan compute shader adds a scalar to vector elements"
 kind = "pipeline"
 
-compile = "glslangValidator -V --target-env vulkan1.0 {root}/test/cases/math_gpu/002_compute_add/add.comp -o {tmp}/add.spv && clang++ -std=c++17 -O2 -Wall -Wextra {root}/test/cases/math_gpu/002_compute_add/compute_vulkan.cpp -lvulkan -o {tmp}/compute_vulkan"
-run = "{tmp}/compute_vulkan {tmp}/add.spv"
+compile = "cd {root} && if [ \"${FLAT_RUN_TESTS_NO_CC_CACHE:-0}\" = 1 ]; then make -s -B test-math-gpu-002; else make -s test-math-gpu-002; fi"
+run = "cd {root} && make -s run-math-gpu-002"
 expect_exit = 0
 stdout_contains = "gpu: "
 stdout_contains_2 = "operation: out[i] = float(i) + 5.5"

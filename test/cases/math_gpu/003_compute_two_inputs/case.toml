@@ -3,8 +3,8 @@ id = 3
 desc = "Vulkan compute evaluates an element-wise expression with two vector inputs"
 kind = "pipeline"
 
-compile = "glslangValidator -V --target-env vulkan1.0 {root}/test/cases/math_gpu/003_compute_two_inputs/two_inputs.comp -o {tmp}/two_inputs.spv && clang++ -std=c++17 -O2 -Wall -Wextra {root}/test/cases/math_gpu/003_compute_two_inputs/compute_vulkan.cpp -lvulkan -o {tmp}/compute_vulkan"
-run = "{tmp}/compute_vulkan {tmp}/two_inputs.spv"
+compile = "cd {root} && if [ \"${FLAT_RUN_TESTS_NO_CC_CACHE:-0}\" = 1 ]; then make -s -B test-math-gpu-003; else make -s test-math-gpu-003; fi"
+run = "cd {root} && make -s run-math-gpu-003"
 expect_exit = 0
 stdout_contains = "operation: out[i] = a[i] * 2 + b[i]"
 stdout_contains_2 = "out[0]=10 expected=10 OK"

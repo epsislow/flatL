@@ -3,8 +3,8 @@ id = 4
 desc = "Vulkan compute dispatch handles workgroup boundaries safely"
 kind = "pipeline"
 
-compile = "glslangValidator -V --target-env vulkan1.0 {root}/test/cases/math_gpu/004_compute_boundaries/boundaries.comp -o {tmp}/boundaries.spv && clang++ -std=c++17 -O2 -Wall -Wextra {root}/test/cases/math_gpu/004_compute_boundaries/compute_vulkan.cpp -lvulkan -o {tmp}/compute_vulkan"
-run = "{tmp}/compute_vulkan {tmp}/boundaries.spv 1 && {tmp}/compute_vulkan {tmp}/boundaries.spv 63 && {tmp}/compute_vulkan {tmp}/boundaries.spv 64 && {tmp}/compute_vulkan {tmp}/boundaries.spv 65 && {tmp}/compute_vulkan {tmp}/boundaries.spv 256 && {tmp}/compute_vulkan {tmp}/boundaries.spv 1024"
+compile = "cd {root} && if [ \"${FLAT_RUN_TESTS_NO_CC_CACHE:-0}\" = 1 ]; then make -s -B test-math-gpu-004; else make -s test-math-gpu-004; fi"
+run = "cd {root} && make -s run-math-gpu-004"
 expect_exit = 0
 stdout_contains = "boundary_count: 1"
 stdout_contains_2 = "boundary_count: 63"

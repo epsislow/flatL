@@ -2221,6 +2221,78 @@ $(TEST_BIN): $(WSS_NATIVE_CLIENT_OBJ) $(WSS_NATIVE_CLIENT_TEST_OBJ)
 	@mkdir -p "$(@D)"
 	$(CC) -pthread -o "$@" $(WSS_NATIVE_CLIENT_TEST_OBJ) $(WSS_NATIVE_CLIENT_OBJ) $(LDFLAGS) $(HTTP_LIBS) $$(pkg-config --cflags --libs openssl)
 
+# Android/Termux Vulkan compute probes use persistent, configuration-specific
+# caches just like the native FLVM integration helpers above. Keep shader and
+# host executable artifacts under bin/test-cc so repeated suite runs only
+# rebuild changed inputs. Include compiler identities and this Makefile in the
+# key; changing flags or build rules therefore selects a fresh cache directory.
+MATH_GPU_CXX ?= clang++
+MATH_GPU_CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra
+MATH_GPU_GLSLANG ?= glslangValidator
+MATH_GPU_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(MATH_GPU_CXX)|$(MATH_GPU_CXXFLAGS)|$(LDFLAGS)|$(MATH_GPU_GLSLANG)|$$( $(MATH_GPU_CXX) --version 2>/dev/null | head -1 )|$$( $(MATH_GPU_GLSLANG) --version 2>/dev/null | head -1 )'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
+MATH_GPU_TEST_DIR = $(BINDIR)/test-cc/$(MATH_GPU_TEST_CONFIG_KEY)/math_gpu
+
+MATH_GPU_001_BIN = $(MATH_GPU_TEST_DIR)/001_vulkan_device/probe_vulkan
+MATH_GPU_002_SPV = $(MATH_GPU_TEST_DIR)/002_compute_add/add.spv
+MATH_GPU_002_BIN = $(MATH_GPU_TEST_DIR)/002_compute_add/compute_vulkan
+MATH_GPU_003_SPV = $(MATH_GPU_TEST_DIR)/003_compute_two_inputs/two_inputs.spv
+MATH_GPU_003_BIN = $(MATH_GPU_TEST_DIR)/003_compute_two_inputs/compute_vulkan
+MATH_GPU_004_SPV = $(MATH_GPU_TEST_DIR)/004_compute_boundaries/boundaries.spv
+MATH_GPU_004_BIN = $(MATH_GPU_TEST_DIR)/004_compute_boundaries/compute_vulkan
+MATH_GPU_005_SPV = $(MATH_GPU_TEST_DIR)/005_repeat_dispatch/repeat.spv
+MATH_GPU_005_BIN = $(MATH_GPU_TEST_DIR)/005_repeat_dispatch/compute_vulkan
+
+.PHONY: test-math-gpu-001 test-math-gpu-002 test-math-gpu-003 test-math-gpu-004 test-math-gpu-005
+.PHONY: run-math-gpu-001 run-math-gpu-002 run-math-gpu-003 run-math-gpu-004 run-math-gpu-005
+
+test-math-gpu-001: $(MATH_GPU_001_BIN)
+$(MATH_GPU_001_BIN): test/cases/math_gpu/001_vulkan_device/probe_vulkan.cpp Makefile
+	@mkdir -p "$(@D)"
+	$(MATH_GPU_CXX) $(MATH_GPU_CXXFLAGS) "$<" -lvulkan -o "$@"
+
+$(MATH_GPU_002_SPV): test/cases/math_gpu/002_compute_add/add.comp Makefile
+	@mkdir -p "$(@D)"
+	$(MATH_GPU_GLSLANG) -V --target-env vulkan1.0 "$<" -o "$@"
+$(MATH_GPU_002_BIN): test/cases/math_gpu/002_compute_add/compute_vulkan.cpp $(MATH_GPU_002_SPV) Makefile
+	@mkdir -p "$(@D)"
+	$(MATH_GPU_CXX) $(MATH_GPU_CXXFLAGS) "$<" -lvulkan -o "$@"
+test-math-gpu-002: $(MATH_GPU_002_BIN)
+
+$(MATH_GPU_003_SPV): test/cases/math_gpu/003_compute_two_inputs/two_inputs.comp Makefile
+	@mkdir -p "$(@D)"
+	$(MATH_GPU_GLSLANG) -V --target-env vulkan1.0 "$<" -o "$@"
+$(MATH_GPU_003_BIN): test/cases/math_gpu/003_compute_two_inputs/compute_vulkan.cpp $(MATH_GPU_003_SPV) Makefile
+	@mkdir -p "$(@D)"
+	$(MATH_GPU_CXX) $(MATH_GPU_CXXFLAGS) "$<" -lvulkan -o "$@"
+test-math-gpu-003: $(MATH_GPU_003_BIN)
+
+$(MATH_GPU_004_SPV): test/cases/math_gpu/004_compute_boundaries/boundaries.comp Makefile
+	@mkdir -p "$(@D)"
+	$(MATH_GPU_GLSLANG) -V --target-env vulkan1.0 "$<" -o "$@"
+$(MATH_GPU_004_BIN): test/cases/math_gpu/004_compute_boundaries/compute_vulkan.cpp $(MATH_GPU_004_SPV) Makefile
+	@mkdir -p "$(@D)"
+	$(MATH_GPU_CXX) $(MATH_GPU_CXXFLAGS) "$<" -lvulkan -o "$@"
+test-math-gpu-004: $(MATH_GPU_004_BIN)
+
+$(MATH_GPU_005_SPV): test/cases/math_gpu/005_repeat_dispatch/repeat.comp Makefile
+	@mkdir -p "$(@D)"
+	$(MATH_GPU_GLSLANG) -V --target-env vulkan1.0 "$<" -o "$@"
+$(MATH_GPU_005_BIN): test/cases/math_gpu/005_repeat_dispatch/compute_vulkan.cpp $(MATH_GPU_005_SPV) Makefile
+	@mkdir -p "$(@D)"
+	$(MATH_GPU_CXX) $(MATH_GPU_CXXFLAGS) "$<" -lvulkan -o "$@"
+test-math-gpu-005: $(MATH_GPU_005_BIN)
+
+run-math-gpu-001: test-math-gpu-001
+	@"$(MATH_GPU_001_BIN)"
+run-math-gpu-002: test-math-gpu-002
+	@"$(MATH_GPU_002_BIN)" "$(MATH_GPU_002_SPV)"
+run-math-gpu-003: test-math-gpu-003
+	@"$(MATH_GPU_003_BIN)" "$(MATH_GPU_003_SPV)"
+run-math-gpu-004: test-math-gpu-004
+	@"$(MATH_GPU_004_BIN)" "$(MATH_GPU_004_SPV)" 1 && "$(MATH_GPU_004_BIN)" "$(MATH_GPU_004_SPV)" 63 && "$(MATH_GPU_004_BIN)" "$(MATH_GPU_004_SPV)" 64 && "$(MATH_GPU_004_BIN)" "$(MATH_GPU_004_SPV)" 65 && "$(MATH_GPU_004_BIN)" "$(MATH_GPU_004_SPV)" 256 && "$(MATH_GPU_004_BIN)" "$(MATH_GPU_004_SPV)" 1024
+run-math-gpu-005: test-math-gpu-005
+	@"$(MATH_GPU_005_BIN)" "$(MATH_GPU_005_SPV)"
+
 # Runtime-owned WSS clients are closed and their reader threads joined at run teardown.
 .PHONY: test-wss-runtime-cleanup
 test-wss-runtime-cleanup:
