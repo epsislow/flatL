@@ -1011,14 +1011,16 @@ static int read_record_into_buf(FILE *fp, FlatCsvSession *s, char *buf, size_t b
 static int parse_line_fields(FlatCsvSession *s, const char *rec, size_t rlen, int *out_count) {
     char arena_buf[FLAT_CSV_ARENA_SZ];
     FlatCsvArena arena = {arena_buf, sizeof arena_buf, 0};
-    char *fields[FLAT_CSV_MAX_FIELDS];
-    size_t lens[FLAT_CSV_MAX_FIELDS];
+    CsvFieldScratch scratch = {0};
     size_t pos = 0;
     int nfields = 0;
+    int rc = -1;
 
-    if (flat_csv_parse_record(rec, rlen, &pos, s->fmt.quote, s->fmt.separator, &arena, fields,
-                              lens, FLAT_CSV_MAX_FIELDS, &nfields) != 0) {
-        return -1;
+    /* cols() reports the physical row width; it is not itself a LIST result. */
+    if (csv_field_scratch_init(&scratch, INT32_MAX, rlen) != 0 ||
+        flat_csv_parse_record(rec, rlen, &pos, s->fmt.quote, s->fmt.separator, &arena,
+                              scratch.fields, scratch.lens, (int)scratch.cap, &nfields) != 0) {
+        goto done;
     }
     if (nfields == 0 && rlen == 0) {
         nfields = 1;
@@ -1028,7 +1030,10 @@ static int parse_line_fields(FlatCsvSession *s, const char *rec, size_t rlen, in
         s->cols_count = nfields;
         s->cols_cached_row = s->cursor_row;
     }
-    return 0;
+    rc = 0;
+done:
+    csv_field_scratch_free(&scratch);
+    return rc;
 }
 
 int flat_csv_reader_cols(FlatCsvRuntime *rt, FlatFileTable *files, uint32_t rid, int *out_cols) {
@@ -1170,8 +1175,7 @@ int flat_csv_reader_next_cells(FlatCsvRuntime *rt, FlatFileTable *files, uint32_
     char rec[FLAT_CSV_RECORD_SZ];
     char arena_buf[FLAT_CSV_ARENA_SZ];
     FlatCsvArena arena = {arena_buf, sizeof arena_buf, 0};
-    char *fields[FLAT_CSV_MAX_FIELDS];
-    size_t lens[FLAT_CSV_MAX_FIELDS];
+    CsvFieldScratch scratch = {0};
     size_t pos = 0;
     int nfields = 0;
     size_t rlen;
@@ -1192,16 +1196,16 @@ int flat_csv_reader_next_cells(FlatCsvRuntime *rt, FlatFileTable *files, uint32_
         return panic_msg(panic, panic_sz, "csv.nextCells");
     }
     s->pos = save_pos;
-    if (flat_csv_parse_record(rec, rlen, &pos, s->fmt.quote, s->fmt.separator, &arena, fields, lens,
-                              FLAT_CSV_MAX_FIELDS, &nfields) != 0) {
+    if (csv_field_scratch_init(&scratch, csv_field_limit(coll), rlen) != 0 ||
+        flat_csv_parse_record(rec, rlen, &pos, s->fmt.quote, s->fmt.separator, &arena,
+                              scratch.fields, scratch.lens, (int)scratch.cap, &nfields) != 0 ||
+        s->cursor_col < 0 || s->cursor_col > nfields || len > nfields - s->cursor_col ||
+        list_from_fields(coll, pool, scratch.fields, scratch.lens, s->cursor_col, len,
+                         out_list_id) != 0) {
+        csv_field_scratch_free(&scratch);
         return panic_msg(panic, panic_sz, "csv.nextCells");
     }
-    if (s->cursor_col + len > nfields) {
-        return panic_msg(panic, panic_sz, "csv.nextCells");
-    }
-    if (list_from_fields(coll, pool, fields, lens, s->cursor_col, len, out_list_id) != 0) {
-        return panic_msg(panic, panic_sz, "csv.nextCells");
-    }
+    csv_field_scratch_free(&scratch);
     s->cursor_col += len;
     return 0;
 }
@@ -1280,7 +1284,7 @@ static int csv_reader_cols_at_internal(FlatCsvRuntime *rt, FlatFileTable *files,
     if (!session || session->kind != FLAT_CSV_SESS_READER || !out_cols || row < 0) return -1;
     fp = sess_fp(session, files);
     if (!fp || sess_with_detect_and_lines(session, files) != 0 ||
-        parse_row_at(session, fp, row, &arena, &scratch, csv_field_limit(NULL), out_cols) != 0) {
+        parse_row_at(session, fp, row, &arena, &scratch, INT32_MAX, out_cols) != 0) {
         csv_field_scratch_free(&scratch);
         return -1;
     }
