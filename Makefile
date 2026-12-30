@@ -39,7 +39,7 @@ ifneq ($(MATH_GPU_HEADER_CHECK),yes)
 $(error math_gpu=1 requires Vulkan headers (vulkan/vulkan.h); install the Vulkan development headers or set VULKAN_CFLAGS)
 endif
 CFLAGS += $(VULKAN_CFLAGS) -DFLAT_WITH_MATH_GPU=1
-MATH_GPU_SRC = src/lib/flat_math_gpu_runtime.c
+MATH_GPU_SRC = src/lib/flat_math_gpu_runtime.c src/lib/flat_math_gpu_calc.c src/lib/flat_math_gpu_ir.c
 MATH_GPU_LIBS = $(VULKAN_LIBS)
 else ifeq ($(math_gpu),0)
 CFLAGS += -DFLAT_WITH_MATH_GPU=0

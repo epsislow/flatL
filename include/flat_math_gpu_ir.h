@@ -1,0 +1,45 @@
+#ifndef FLAT_MATH_GPU_IR_H
+#define FLAT_MATH_GPU_IR_H
+
+#include <stddef.h>
+
+typedef struct FlatMathGpuIr FlatMathGpuIr;
+
+typedef enum {
+    FLAT_MATH_GPU_IR_NUMBER = 1,
+    FLAT_MATH_GPU_IR_VARIABLE,
+    FLAT_MATH_GPU_IR_PATH,
+    FLAT_MATH_GPU_IR_POS,
+    FLAT_MATH_GPU_IR_NEG,
+    FLAT_MATH_GPU_IR_ADD,
+    FLAT_MATH_GPU_IR_SUB,
+    FLAT_MATH_GPU_IR_MUL,
+    FLAT_MATH_GPU_IR_DIV,
+    FLAT_MATH_GPU_IR_MOD,
+    FLAT_MATH_GPU_IR_FLOOR_MOD,
+    FLAT_MATH_GPU_IR_POW
+} FlatMathGpuIrOp;
+
+typedef struct {
+    FlatMathGpuIrOp op;
+    int left;
+    int right;
+    double number;
+    const char *text;
+} FlatMathGpuIrNode;
+
+typedef enum {
+    FLAT_MATH_GPU_IR_OK = 0,
+    FLAT_MATH_GPU_IR_SYNTAX,
+    FLAT_MATH_GPU_IR_RANGE,
+    FLAT_MATH_GPU_IR_MEMORY
+} FlatMathGpuIrErr;
+
+/* Parse syntax only. Variable and object-path values are not resolved. */
+FlatMathGpuIrErr flat_math_gpu_ir_parse(const char *expr, FlatMathGpuIr **out);
+void flat_math_gpu_ir_destroy(FlatMathGpuIr *ir);
+size_t flat_math_gpu_ir_node_count(const FlatMathGpuIr *ir);
+int flat_math_gpu_ir_root(const FlatMathGpuIr *ir);
+const FlatMathGpuIrNode *flat_math_gpu_ir_node(const FlatMathGpuIr *ir, size_t index);
+
+#endif
