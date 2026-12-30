@@ -46,3 +46,4 @@ expression parser or `math_gpu` public API.
   existing compute probe and verifies its expected error exit after partial
   Vulkan initialization. The probe's common teardown path must release all
   resources created before shader loading failed.
+- `008_invalid_shader_size`: rejects a 3-byte SPIR-V input before calling `vkCreateShaderModule`, after the compute probe has already created Vulkan resources; verifies the error exit and shared cleanup path.

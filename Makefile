@@ -2244,7 +2244,7 @@ MATH_GPU_005_BIN = $(MATH_GPU_TEST_DIR)/005_repeat_dispatch/compute_vulkan
 MATH_GPU_006_BIN = $(MATH_GPU_TEST_DIR)/006_device_lifecycle/device_lifecycle
 
 .PHONY: test-math-gpu-001 test-math-gpu-002 test-math-gpu-003 test-math-gpu-004 test-math-gpu-005 test-math-gpu-006
-.PHONY: run-math-gpu-001 run-math-gpu-002 run-math-gpu-003 run-math-gpu-004 run-math-gpu-005 run-math-gpu-006 run-math-gpu-007
+.PHONY: run-math-gpu-001 run-math-gpu-002 run-math-gpu-003 run-math-gpu-004 run-math-gpu-005 run-math-gpu-006 run-math-gpu-007 run-math-gpu-008
 
 test-math-gpu-001: $(MATH_GPU_001_BIN)
 $(MATH_GPU_001_BIN): test/cases/math_gpu/001_vulkan_device/probe_vulkan.cpp Makefile
@@ -2304,6 +2304,10 @@ run-math-gpu-006: test-math-gpu-006
 # Exercise the existing partial-initialization cleanup path with a missing shader.
 run-math-gpu-007: test-math-gpu-005
 	@output=$$("$(MATH_GPU_005_BIN)" "$(MATH_GPU_TEST_DIR)/missing-intentionally.spv" 2>&1); status=$$?; printf '%s\n' "$$output"; test "$$status" -eq 1 && printf '%s\n' "$$output" | grep -Fq 'Cannot open SPIR-V shader:' && echo 'result: INVALID_SHADER_CLEANUP_PASS'
+
+# Exercise deterministic rejection of a malformed SPIR-V byte length after Vulkan setup.
+run-math-gpu-008: test-math-gpu-005
+	@mkdir -p "$(MATH_GPU_TEST_DIR)/invalid-inputs"; printf '\001\002\003' > "$(MATH_GPU_TEST_DIR)/invalid-inputs/three-bytes.spv"; output=$$("$(MATH_GPU_005_BIN)" "$(MATH_GPU_TEST_DIR)/invalid-inputs/three-bytes.spv" 2>&1); status=$$?; printf '%s\n' "$$output"; test "$$status" -eq 1 && printf '%s\n' "$$output" | grep -Fq 'Invalid SPIR-V file size: 3' && echo 'result: INVALID_SPIRV_SIZE_CLEANUP_PASS'
 
 # Runtime-owned WSS clients are closed and their reader threads joined at run teardown.
 .PHONY: test-wss-runtime-cleanup

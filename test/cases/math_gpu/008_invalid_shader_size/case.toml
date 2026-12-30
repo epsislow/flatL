@@ -1,0 +1,10 @@
+suite = "math_gpu"
+id = 8
+desc = "Rejects a SPIR-V file whose byte length is not divisible by four"
+kind = "pipeline"
+
+compile = "cd {root} && if [ \"${FLAT_RUN_TESTS_NO_CC_CACHE:-0}\" = 1 ]; then make -s -B test-math-gpu-005; else make -s test-math-gpu-005; fi"
+run = "cd {root} && make -s run-math-gpu-008"
+expect_exit = 0
+stdout_contains = "Invalid SPIR-V file size: 3"
+stdout_contains_2 = "result: INVALID_SPIRV_SIZE_CLEANUP_PASS"
