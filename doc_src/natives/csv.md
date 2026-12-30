@@ -170,6 +170,12 @@ Starts at byte **0** and truncates the file. Not for `file.appendCtx` or read-on
 
 Format setters work on **`rid`** or **`wid`**.
 
+`writeRows()` accepts row widths up to the active **`@list:maxElements`** limit.
+`writeRow()` and grid-mode writer views use their declared view width and allocate
+field storage dynamically; they are not restricted by the legacy 1024-field buffer.
+Object-shaped writer APIs (`writeCols()`, `writeRecords()`, and `writeCollection()`)
+remain bounded by the FlatL object-key capacity (**128** by default, subject to
+`@obj:maxFields`).
 
 ### Object-based writing
 

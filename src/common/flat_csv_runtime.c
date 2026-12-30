@@ -12,7 +12,6 @@
 #endif
 
 /* Default field cap when no collection pool is available (column probe). */
-#define FLAT_CSV_MAX_FIELDS FLAT_LIST_MAX_ELEMS
 #define FLAT_CSV_SAMPLE_SZ 65536
 #define FLAT_CSV_ARENA_SZ 262144
 #define FLAT_CSV_RECORD_SZ 65536
@@ -636,7 +635,9 @@ int flat_csv_view_create(FlatCsvRuntime *rt, FlatFileTable *files, uint32_t pare
         flat_csv_reader_set_row(rt, files, root_id, old_row, NULL, 0);
         pw = cols; ph = rows;
     }
-    if (pw >= 0 && ((long long)x + width > pw || (long long)y + height > ph))
+    if (px > INT_MAX - x || py > INT_MAX - y ||
+        (long long)x + width > INT_MAX || (long long)y + height > INT_MAX ||
+        (pw >= 0 && ((long long)x + width > pw || (long long)y + height > ph)))
         return panic_msg(panic, panic_sz, "csv.view.bounds");
     for (i = 0; i < FLAT_CSV_MAX_VIEWS; i++) if (!rt->views[i].in_use) { slot = i; break; }
     if (slot < 0) return panic_msg(panic, panic_sz, "csv.view.limit");
@@ -1653,15 +1654,25 @@ int flat_csv_writer_write_rows(FlatCsvRuntime *rt, uint32_t wid, const FlatValue
     for (r = 0; r < nrows; r++) {
         FlatValue rowv;
         int ncols, c;
-        const char *fields[FLAT_CSV_MAX_FIELDS];
-        size_t lens[FLAT_CSV_MAX_FIELDS];
-        char *owned[FLAT_CSV_MAX_FIELDS];
+        const char **fields = NULL;
+        size_t *lens = NULL;
+        char **owned = NULL;
         char *line = NULL;
         size_t line_len = 0;
-        memset(owned, 0, sizeof owned);
         if (flat_list_get(coll, rows_val->u.coll_id, r, &rowv) != 0 || rowv.tag != VAL_LIST ||
-            flat_list_len(coll, rowv.u.coll_id, &ncols) != 0 || ncols > FLAT_CSV_MAX_FIELDS)
+            flat_list_len(coll, rowv.u.coll_id, &ncols) != 0 || ncols < 0)
             return panic_msg(panic, panic_sz, "csv.writeRows");
+        {
+            size_t alloc_count = ncols > 0 ? (size_t)ncols : 1u;
+            if (alloc_count > SIZE_MAX / sizeof *fields ||
+                alloc_count > SIZE_MAX / sizeof *lens ||
+                alloc_count > SIZE_MAX / sizeof *owned)
+                return panic_msg(panic, panic_sz, "csv.writeRows");
+            fields = malloc(alloc_count * sizeof *fields);
+            lens = malloc(alloc_count * sizeof *lens);
+            owned = calloc(alloc_count, sizeof *owned);
+            if (!fields || !lens || !owned) goto rows_fail;
+        }
         for (c = 0; c < ncols; c++) {
             FlatValue cell;
             if (flat_list_get(coll, rowv.u.coll_id, c, &cell) != 0 ||
@@ -1674,11 +1685,13 @@ int flat_csv_writer_write_rows(FlatCsvRuntime *rt, uint32_t wid, const FlatValue
             writer_append(s, line, line_len) != 0) goto rows_fail;
         free(line);
         csv_free_fields(owned, ncols);
+        free(owned); free(fields); free(lens);
         s->writer_mode = 1;
         continue;
 rows_fail:
         free(line);
         csv_free_fields(owned, ncols);
+        free(owned); free(fields); free(lens);
         return panic_msg(panic, panic_sz, "csv.writeRows");
     }
     return 0;
@@ -1691,7 +1704,7 @@ int flat_csv_writer_write_cols(FlatCsvRuntime *rt, uint32_t wid, const FlatValue
     int nkeys, nrows = -1, k;
     if (!s || s->kind != FLAT_CSV_SESS_WRITER || cols_val->tag != VAL_OBJECT || s->writer_mode == 2)
         return panic_msg(panic, panic_sz, "csv.writer.mode");
-    if (flat_obj_len(coll, cols_val->u.coll_id, &nkeys) != 0 || nkeys < 1 || nkeys > FLAT_CSV_MAX_FIELDS)
+    if (flat_obj_len(coll, cols_val->u.coll_id, &nkeys) != 0 || nkeys < 1 || nkeys > FLAT_OBJ_MAX_KEYS)
         return panic_msg(panic, panic_sz, "csv.writeCols");
     for (k = 0; k < nkeys; k++) {
         const char *key;
@@ -1705,8 +1718,8 @@ int flat_csv_writer_write_cols(FlatCsvRuntime *rt, uint32_t wid, const FlatValue
     }
     s->writer_mode = 1;
     {
-        const char *fields[FLAT_CSV_MAX_FIELDS];
-        size_t lens[FLAT_CSV_MAX_FIELDS];
+        const char *fields[FLAT_OBJ_MAX_KEYS];
+        size_t lens[FLAT_OBJ_MAX_KEYS];
         char *line = NULL;
         size_t line_len = 0;
         for (k = 0; k < nkeys; k++) {
@@ -1726,9 +1739,9 @@ int flat_csv_writer_write_cols(FlatCsvRuntime *rt, uint32_t wid, const FlatValue
         free(line);
     }
     for (int r = 0; r < nrows; r++) {
-        const char *fields[FLAT_CSV_MAX_FIELDS];
-        size_t lens[FLAT_CSV_MAX_FIELDS];
-        char *owned[FLAT_CSV_MAX_FIELDS];
+        const char *fields[FLAT_OBJ_MAX_KEYS];
+        size_t lens[FLAT_OBJ_MAX_KEYS];
+        char *owned[FLAT_OBJ_MAX_KEYS];
         char *line = NULL;
         size_t line_len = 0;
         memset(owned, 0, sizeof owned);
@@ -1816,10 +1829,22 @@ static int csv_writer_commit_rows(FlatCsvRuntime *rt, uint32_t id, FlatCsvSessio
     if (!is_view) {
         size_t total = 0, cap = 0;
         char *staged = NULL;
+        const char **fields = NULL;
+        size_t *lens = NULL;
         /* row_values is a row-major array of NUL-terminated fields. */
+        if (ncols < 0 || (ncols > 0 && ((size_t)ncols > SIZE_MAX / sizeof *fields ||
+                                        (size_t)ncols > SIZE_MAX / sizeof *lens)))
+            return panic_msg(panic, panic_sz, op);
+        {
+            size_t alloc_count = ncols > 0 ? (size_t)ncols : 1u;
+            fields = malloc(alloc_count * sizeof *fields);
+            lens = malloc(alloc_count * sizeof *lens);
+            if (!fields || !lens) {
+                free(fields); free(lens);
+                return panic_msg(panic, panic_sz, op);
+            }
+        }
         for (r = 0; r < nrows; r++) {
-            const char *fields[FLAT_CSV_MAX_FIELDS];
-            size_t lens[FLAT_CSV_MAX_FIELDS];
             char *line = NULL;
             size_t line_len = 0;
             for (c = 0; c < ncols; c++) {
@@ -1829,12 +1854,12 @@ static int csv_writer_commit_rows(FlatCsvRuntime *rt, uint32_t id, FlatCsvSessio
             if (csv_serialize_row_alloc(fields, lens, ncols, s->fmt.separator, s->fmt.quote,
                                         s->fmt.line_ending, &line, &line_len) != 0 ||
                 csv_temp_append(&staged, &total, &cap, line, line_len) != 0) {
-                free(line);
-                free(staged);
+                free(line); free(staged); free(fields); free(lens);
                 return panic_msg(panic, panic_sz, op);
             }
             free(line);
         }
+        free(fields); free(lens);
         if (writer_append(s, staged, total) != 0) {
             free(staged);
             return panic_msg(panic, panic_sz, op);
@@ -1844,7 +1869,9 @@ static int csv_writer_commit_rows(FlatCsvRuntime *rt, uint32_t id, FlatCsvSessio
         return 0;
     }
 
-    if (cursor < 0 || nrows > height - cursor || ncols != view_width || ncols > FLAT_CSV_MAX_FIELDS)
+    if (cursor < 0 || cursor > height || nrows > height - cursor || ncols != view_width || ncols < 0 ||
+        (ncols > 0 && ox > INT_MAX - (ncols - 1)) ||
+        (nrows > 0 && oy > INT_MAX - (cursor + nrows - 1)))
         return panic_msg(panic, panic_sz, "csv.view.bounds");
     if (nrows > 0 && ncols > INT_MAX / nrows)
         return panic_msg(panic, panic_sz, op);
@@ -2032,16 +2059,15 @@ int flat_csv_writer_write_view_row(FlatCsvRuntime *rt, uint32_t view_id, int y,
     int ox, oy, width, height, kind, cursor;
     FlatCsvSession *s;
     int ncols = 0, i, j;
-    char *copies[FLAT_CSV_MAX_FIELDS];
+    char **copies = NULL;
     int needed;
-    memset(copies, 0, sizeof copies);
     if (!row_val || !coll || !pool || row_val->tag != VAL_LIST)
         return panic_msg(panic, panic_sz, "csv.writeRow");
     if (flat_csv_view_resolve(rt, view_id, &root_id, &ox, &oy, &width, &height,
                               &kind, &cursor) != 0)
         return panic_msg(panic, panic_sz, "csv.id.invalid");
     if (kind != FLAT_CSV_SESS_WRITER) return panic_msg(panic, panic_sz, "csv.id.type");
-    if (width <= 0 || width > FLAT_CSV_MAX_FIELDS || y < 0 || y >= height)
+    if (width <= 0 || y < 0 || y >= height || ox > INT_MAX - (width - 1) || oy > INT_MAX - y)
         return panic_msg(panic, panic_sz, "csv.view.bounds");
     s = sess_by_id(rt, root_id);
     if (!s || s->kind != FLAT_CSV_SESS_WRITER) return panic_msg(panic, panic_sz, "csv.id.type");
@@ -2049,6 +2075,9 @@ int flat_csv_writer_write_view_row(FlatCsvRuntime *rt, uint32_t view_id, int y,
     if (s->grid_serialized) return panic_msg(panic, panic_sz, "csv.writer.flush");
     if (flat_list_len(coll, row_val->u.coll_id, &ncols) != 0 || ncols > width)
         return panic_msg(panic, panic_sz, "csv.view.bounds");
+    if ((size_t)width > SIZE_MAX / sizeof *copies) return panic_msg(panic, panic_sz, "csv.writeRow");
+    copies = calloc((size_t)width, sizeof *copies);
+    if (!copies) return panic_msg(panic, panic_sz, "csv.writeRow");
     for (i = 0; i < width; i++) {
         if (i < ncols) {
             FlatValue cell;
@@ -2061,6 +2090,7 @@ int flat_csv_writer_write_view_row(FlatCsvRuntime *rt, uint32_t view_id, int y,
         for (j = 0; j < s->grid_count; j++) {
             if (s->grid_cells[j].x == ox + i && s->grid_cells[j].y == oy + y) {
                 csv_free_fields(copies, width);
+                free(copies);
                 return panic_msg(panic, panic_sz, "csv.writer.conflict");
             }
         }
@@ -2088,9 +2118,11 @@ int flat_csv_writer_write_view_row(FlatCsvRuntime *rt, uint32_t view_id, int y,
         copies[i] = NULL;
         s->grid_count++;
     }
+    free(copies);
     return 0;
 fail:
     csv_free_fields(copies, width);
+    free(copies);
     return panic_msg(panic, panic_sz, "csv.writeRow");
 }
 
@@ -2101,7 +2133,7 @@ int flat_csv_writer_set_cell(FlatCsvRuntime *rt, uint32_t view_id, int x, int y,
     if (flat_csv_view_resolve(rt, view_id, &root_id, &ox, &oy, &w, &h, &kind, &cursor) != 0)
         return panic_msg(panic, panic_sz, "csv.id.invalid");
     if (kind != FLAT_CSV_SESS_WRITER) return panic_msg(panic, panic_sz, "csv.id.type");
-    if (w < 0 || x < 0 || y < 0 || x >= w || y >= h)
+    if (w < 0 || x < 0 || y < 0 || x >= w || y >= h || ox > INT_MAX - x || oy > INT_MAX - y)
         return panic_msg(panic, panic_sz, "csv.view.bounds");
     s = sess_by_id(rt, root_id);
     if (!s || s->kind != FLAT_CSV_SESS_WRITER) return panic_msg(panic, panic_sz, "csv.id.type");
@@ -2128,30 +2160,51 @@ int flat_csv_writer_set_cell(FlatCsvRuntime *rt, uint32_t view_id, int x, int y,
 }
 
 static int writer_grid_serialize(FlatCsvSession *s, char *panic, size_t panic_sz) {
-    int max_x = -1, max_y = -1, y, x, i;
+    int max_x = -1, max_y = -1, i;
+    size_t field_count;
+    const char **fields = NULL;
+    size_t *lens = NULL;
+    int y;
     if (!s || s->writer_mode != 2 || s->grid_serialized) return 0;
     for (i = 0; i < s->grid_count; i++) {
         if (s->grid_cells[i].x > max_x) max_x = s->grid_cells[i].x;
         if (s->grid_cells[i].y > max_y) max_y = s->grid_cells[i].y;
     }
+    if (max_x < 0 || max_y < 0) {
+        s->grid_serialized = 1;
+        return 0;
+    }
+    if (max_x == INT_MAX || max_y == INT_MAX)
+        return panic_msg(panic, panic_sz, "csv.view.bounds");
+    field_count = (size_t)max_x + 1;
+    if (field_count > SIZE_MAX / sizeof *fields || field_count > SIZE_MAX / sizeof *lens)
+        return panic_msg(panic, panic_sz, "csv.view.bounds");
+    fields = malloc(field_count * sizeof *fields);
+    lens = malloc(field_count * sizeof *lens);
+    if (!fields || !lens) {
+        free(fields); free(lens);
+        return panic_msg(panic, panic_sz, "csv.writer.set");
+    }
     for (y = 0; y <= max_y; y++) {
-        const char *fields[FLAT_CSV_MAX_FIELDS]; size_t lens[FLAT_CSV_MAX_FIELDS];
-        char *line = NULL; size_t line_len;
-        if (max_x + 1 > FLAT_CSV_MAX_FIELDS) return panic_msg(panic, panic_sz, "csv.view.bounds");
-        for (x = 0; x <= max_x; x++) {
+        size_t x;
+        char *line = NULL;
+        size_t line_len;
+        for (x = 0; x < field_count; x++) {
+            int j;
             fields[x] = ""; lens[x] = 0;
-            for (i = 0; i < s->grid_count; i++) if (s->grid_cells[i].x == x && s->grid_cells[i].y == y) {
-                fields[x] = s->grid_cells[i].value; lens[x] = strlen(fields[x]); break;
+            for (j = 0; j < s->grid_count; j++) if (s->grid_cells[j].x == (int)x && s->grid_cells[j].y == y) {
+                fields[x] = s->grid_cells[j].value; lens[x] = strlen(fields[x]); break;
             }
         }
-        if (csv_serialize_row_alloc(fields, lens, max_x + 1, s->fmt.separator, s->fmt.quote,
+        if (csv_serialize_row_alloc(fields, lens, (int)field_count, s->fmt.separator, s->fmt.quote,
                                     s->fmt.line_ending, &line, &line_len) != 0 ||
             writer_append(s, line, line_len) != 0) {
-            free(line);
+            free(line); free(fields); free(lens);
             return panic_msg(panic, panic_sz, "csv.writer.set");
         }
         free(line);
     }
+    free(fields); free(lens);
     s->grid_serialized = 1;
     return 0;
 }

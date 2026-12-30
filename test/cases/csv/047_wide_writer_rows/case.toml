@@ -1,0 +1,10 @@
+suite = "csv"
+id = 47
+desc = "CSV writer supports rows and view grids wider than legacy 1024 field cap"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "cp {root}/test/cases/csv/046_wide_next_cells/wide.csv {tmp}/wide.csv && cd {tmp} && printf '' | {root}/bin/flvm out.fb"
+expect_exit = 0
+stdout_contains = "1100"
+stdout_contains_2 = "v1099"

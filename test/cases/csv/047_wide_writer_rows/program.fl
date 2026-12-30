@@ -1,0 +1,45 @@
+@list:maxElements 1100
+
+use native csv
+use native list
+
+#main
+  fp = file.readCtx('wide.csv')
+  rid = csv.reader(fp)
+  row = csv.nextCells(rid, 1100)
+  csv.close(rid)
+  file.close(fp)
+  list.get(row, 1099) -> source_last
+  io.outln(source_last)
+  list.pack(row) -> rows
+
+  fp = file.createCtx('rows.csv')
+  wid = csv.writer(fp)
+  csv.writeRows(wid, rows)
+  csv.close(wid)
+  file.close(fp)
+  fp = file.readCtx('rows.csv')
+  rid = csv.reader(fp)
+  decoded = csv.nextCells(rid, 1100)
+  io.outln(list.len(decoded))
+  list.get(decoded, 1099) -> last
+  io.outln(last)
+  csv.close(rid)
+  file.close(fp)
+
+  fp = file.createCtx('view-row.csv')
+  wid = csv.writer(fp)
+  view = csv.view(wid, 0, 0, 1100, 1)
+  csv.writeRow(view, 0, row)
+  csv.closeView(view)
+  csv.close(wid)
+  file.close(fp)
+  fp = file.readCtx('view-row.csv')
+  rid = csv.reader(fp)
+  decoded = csv.nextCells(rid, 1100)
+  io.outln(list.len(decoded))
+  list.get(decoded, 1099) -> last_view
+  io.outln(last_view)
+  csv.close(rid)
+  file.close(fp)
+  OK
