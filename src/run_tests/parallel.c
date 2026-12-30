@@ -1601,6 +1601,7 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
                 if (!w) {
                     continue;
                 }
+                dot_alt = (w->slot % 2) == 0;
                 ln = read_evt_line(w->evt_rd, line, sizeof line);
                 if (ln <= 0) {
                     fill_worker_reap(w, cases, ncases, verbose, &prog, dot_alt, &failed,

@@ -662,12 +662,24 @@ static int with_test_obj_make_lock(const char *repo_root, int (*run)(void *), vo
     if (!repo_root || !run) {
         return run ? run(ctx) : -1;
     }
-    snprintf(dir_path, sizeof dir_path, "%s/bin/test-obj", repo_root);
+    {
+        int n = snprintf(dir_path, sizeof dir_path, "%s/bin/test-obj", repo_root);
+        if (n < 0 || (size_t)n >= sizeof dir_path) {
+            /* Fall through without lock when the cache path is too long. */
+            return run(ctx);
+        }
+    }
     if (flat_port_mkdir(dir_path, 0755) != 0 && !flat_port_dir_writable(dir_path)) {
         /* Fall through without lock if the cache dir cannot be created. */
         return run(ctx);
     }
-    snprintf(lock_path, sizeof lock_path, "%s/.run_tests_make.lock", dir_path);
+    {
+        int n = snprintf(lock_path, sizeof lock_path, "%s/.run_tests_make.lock", dir_path);
+        if (n < 0 || (size_t)n >= sizeof lock_path) {
+            /* Fall through without lock when the lock path is too long. */
+            return run(ctx);
+        }
+    }
     fd = open(lock_path, O_CREAT | O_RDWR, 0666);
     if (fd < 0) {
         return run(ctx);
