@@ -1,5 +1,6 @@
 #include "flat_math_gpu_ir.h"
 #include "flat_locale.h"
+#include "flat_number.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -78,10 +79,39 @@ static int atom(Parser *p) {
     }
     char *end = NULL;
     double v = flat_strtod(p->p, &end);
+    const char *literal_end;
+    size_t literal_len;
+    char *literal;
+    FlatMathGpuIrNode n;
+    char panic[64];
     if (end == p->p) { p->err = FLAT_MATH_GPU_IR_SYNTAX; return -1; }
-    if (!isfinite(v)) { p->err = FLAT_MATH_GPU_IR_RANGE; return -1; }
-    p->p = end;
-    FlatMathGpuIrNode n; memset(&n, 0, sizeof n); n.op = FLAT_MATH_GPU_IR_NUMBER; n.left = n.right = -1; n.number = v;
+    literal_end = end;
+    /* Numeric suffixes are part of the literal token (for example 7:u64). */
+    if (*literal_end == ':') {
+        literal_end++;
+        while ((*literal_end >= 'a' && *literal_end <= 'z') ||
+               (*literal_end >= 'A' && *literal_end <= 'Z') ||
+               (*literal_end >= '0' && *literal_end <= '9') || *literal_end == '_')
+            literal_end++;
+    }
+    literal_len = (size_t)(literal_end - p->p);
+    literal = (char *)malloc(literal_len + 1);
+    if (!literal) { p->err = FLAT_MATH_GPU_IR_MEMORY; return -1; }
+    memcpy(literal, p->p, literal_len);
+    literal[literal_len] = '\0';
+    memset(&n, 0, sizeof n);
+    n.op = FLAT_MATH_GPU_IR_NUMBER;
+    n.left = n.right = -1;
+    if (flat_number_parse_literal_with_optional_suffix(literal, &n.number_value, NULL, NULL,
+                                                       panic, sizeof panic) != 0) {
+        free(literal);
+        p->err = FLAT_MATH_GPU_IR_RANGE;
+        return -1;
+    }
+    free(literal);
+    n.number = flat_number_as_f64(&n.number_value);
+    if (!isfinite(n.number)) { p->err = FLAT_MATH_GPU_IR_RANGE; return -1; }
+    p->p = literal_end;
     return add_node(p, n);
 }
 

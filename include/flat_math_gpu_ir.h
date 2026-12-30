@@ -2,6 +2,7 @@
 #define FLAT_MATH_GPU_IR_H
 
 #include <stddef.h>
+#include "flat_value.h"
 
 typedef struct FlatMathGpuIr FlatMathGpuIr;
 
@@ -24,7 +25,8 @@ typedef struct {
     FlatMathGpuIrOp op;
     int left;
     int right;
-    double number;
+    double number; /* compatibility view; typed evaluators must use number_value */
+    FlatValue number_value; /* exact FlatL numeric literal representation */
     const char *text;
 } FlatMathGpuIrNode;
 
