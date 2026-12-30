@@ -1,0 +1,12 @@
+use native csv
+use native list
+
+#main
+  fp = file.readCtx('lines.csv')
+  rid = csv.reader(fp)
+  row = csv.getCells(rid, 0, 39, 1, 1)
+  list.get(row, 0) -> value
+  io.outln(value)
+  csv.close(rid)
+  file.close(fp)
+  OK

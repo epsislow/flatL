@@ -687,6 +687,7 @@ static int ensure_line_index(FlatCsvSession *s, FILE *fp) {
     cap = 32;
     s->line_offsets = malloc((size_t)cap * sizeof(long));
     if (!s->line_offsets) {
+        (void)sess_seek_set(s, fp, mark);
         return -1;
     }
     s->line_offset_count = 0;
@@ -722,12 +723,15 @@ static int ensure_line_index(FlatCsvSession *s, FILE *fp) {
                 }
             }
             if (s->line_offset_count >= s->line_offset_cap) {
-                s->line_offset_cap += 32;
-                s->line_offsets =
-                    realloc(s->line_offsets, (size_t)s->line_offset_cap * sizeof(long));
-                if (!s->line_offsets) {
-                    return -1;
-                }
+                int new_cap;
+                long *grown;
+                if (s->line_offset_cap > INT_MAX - 32) goto fail;
+                new_cap = s->line_offset_cap + 32;
+                if ((size_t)new_cap > SIZE_MAX / sizeof *grown) goto fail;
+                grown = realloc(s->line_offsets, (size_t)new_cap * sizeof *grown);
+                if (!grown) goto fail;
+                s->line_offsets = grown;
+                s->line_offset_cap = new_cap;
             }
             s->line_offsets[s->line_offset_count++] = sess_tell(s, fp);
             continue;
@@ -743,9 +747,19 @@ static int ensure_line_index(FlatCsvSession *s, FILE *fp) {
             s->row_count = physical;
         }
     }
+    if (sess_seek_set(s, fp, mark) != 0) goto fail;
     s->row_count_cached = 1;
-    sess_seek_set(s, fp, mark);
     return 0;
+
+fail:
+    free(s->line_offsets);
+    s->line_offsets = NULL;
+    s->line_offset_count = 0;
+    s->line_offset_cap = 0;
+    s->row_count = 0;
+    s->row_count_cached = 0;
+    (void)sess_seek_set(s, fp, mark);
+    return -1;
 }
 
 static void csv_headers_free(char **headers, int count) {
