@@ -75,22 +75,34 @@ static int find_root(const char *path, char name[64], const char **tail) {
     return 0;
 }
 
-static double eval_node(const FlatMathGpuIr *ir, int index, EvalContext *ctx, size_t depth) {
+static FlatValue number_zero(void) {
+    FlatValue v;
+    flat_number_set_decimal_f64(&v, 0.0);
+    return v;
+}
+
+static double number_as_double(const FlatValue *v) {
+    return flat_number_as_f64(v);
+}
+
+/* Resolve leaves without discarding their original FlatL numeric storage kind. */
+static FlatValue eval_node(const FlatMathGpuIr *ir, int index, EvalContext *ctx, size_t depth) {
     const FlatMathGpuIrNode *node;
-    double a, b, result;
-    if (!ctx || ctx->err != FLAT_MATH_GPU_CALC_OK) return 0.0;
+    FlatValue a, b, result;
+    double da, db, dr;
+    if (!ctx || ctx->err != FLAT_MATH_GPU_CALC_OK) return number_zero();
     if (depth > flat_math_gpu_ir_node_count(ir)) {
         set_err(ctx, FLAT_MATH_GPU_CALC_SYNTAX);
-        return 0.0;
+        return number_zero();
     }
     node = flat_math_gpu_ir_node(ir, (size_t)index);
     if (!node) {
         set_err(ctx, FLAT_MATH_GPU_CALC_SYNTAX);
-        return 0.0;
+        return number_zero();
     }
     switch (node->op) {
     case FLAT_MATH_GPU_IR_NUMBER:
-        return node->number;
+        return node->number_value;
     case FLAT_MATH_GPU_IR_VARIABLE:
     case FLAT_MATH_GPU_IR_PATH: {
         char name[64];
@@ -99,110 +111,104 @@ static double eval_node(const FlatMathGpuIr *ir, int index, EvalContext *ctx, si
         if (node->op == FLAT_MATH_GPU_IR_PATH) {
             if (find_root(node->text, name, &tail) != 0) {
                 set_err(ctx, FLAT_MATH_GPU_CALC_SYNTAX);
-                return 0.0;
+                return number_zero();
             }
         } else {
             if (!node->text || strlen(node->text) >= sizeof name) {
                 set_err(ctx, FLAT_MATH_GPU_CALC_SYNTAX);
-                return 0.0;
+                return number_zero();
             }
             strcpy(name, node->text);
         }
         vi = flat_native_find_var(name, ctx->var_count, ctx->var_names);
         if (vi < 0) {
             set_err(ctx, FLAT_MATH_GPU_CALC_UNKNOWN_VAR);
-            return 0.0;
-        }
-        if (!ctx->list_mode || ctx->vars[vi].tag == VAL_NUMBER)
-            calc_var_slot_contract(ctx, vi);
-        if (ctx->err != FLAT_MATH_GPU_CALC_OK) return 0.0;
-        if (node->op == FLAT_MATH_GPU_IR_PATH) {
-            if (ctx->list_mode) {
-                FlatValue resolved = ctx->vars[vi];
-                FlatPathErr pe = FLAT_PATH_OK;
-                const char *cursor = tail;
-                if (flat_path_read_suffixes(&cursor, &resolved, ctx->pool, ctx->coll,
-                        (FlatValue *)ctx->vars, ctx->var_count, ctx->var_names, &pe) != 0) {
-                    set_err(ctx, FLAT_MATH_GPU_CALC_TYPE);
-                    return 0.0;
-                }
-                if (resolved.tag == VAL_LIST) {
-                    FlatValue item;
-                    if (flat_list_get(ctx->coll, resolved.u.coll_id, ctx->list_index, &item) != 0 ||
-                        item.tag != VAL_NUMBER) {
-                        set_err(ctx, FLAT_MATH_GPU_CALC_TYPE);
-                        return 0.0;
-                    }
-                    return flat_number_as_f64(&item);
-                }
-                if (resolved.tag != VAL_NUMBER) {
-                    set_err(ctx, FLAT_MATH_GPU_CALC_TYPE);
-                    return 0.0;
-                }
-                return flat_number_as_f64(&resolved);
-            } else {
-                const char *cursor = tail;
-                FlatPathErr pe = FLAT_PATH_OK;
-                result = flat_path_resolve_number(name, &cursor, ctx->coll, ctx->pool,
-                                                  ctx->vars, ctx->var_count, ctx->var_names, &pe);
-                if (pe != FLAT_PATH_OK) {
-                    set_err(ctx, FLAT_MATH_GPU_CALC_TYPE);
-                    return 0.0;
-                }
-                return result;
-            }
+            return number_zero();
         }
         if (!ctx->vars) {
             set_err(ctx, FLAT_MATH_GPU_CALC_TYPE);
-            return 0.0;
+            return number_zero();
+        }
+        if (!ctx->list_mode || ctx->vars[vi].tag == VAL_NUMBER)
+            calc_var_slot_contract(ctx, vi);
+        if (ctx->err != FLAT_MATH_GPU_CALC_OK) return number_zero();
+        if (node->op == FLAT_MATH_GPU_IR_PATH) {
+            const char *cursor = tail;
+            FlatPathErr pe = FLAT_PATH_OK;
+            result = ctx->vars[vi];
+            if (flat_path_read_suffixes(&cursor, &result, ctx->pool, ctx->coll,
+                    (FlatValue *)ctx->vars, ctx->var_count, ctx->var_names, &pe) != 0) {
+                set_err(ctx, FLAT_MATH_GPU_CALC_TYPE);
+                return number_zero();
+            }
+            if (result.tag == VAL_LIST && ctx->list_mode) {
+                FlatValue item;
+                if (flat_list_get(ctx->coll, result.u.coll_id, ctx->list_index, &item) != 0 ||
+                    item.tag != VAL_NUMBER) {
+                    set_err(ctx, FLAT_MATH_GPU_CALC_TYPE);
+                    return number_zero();
+                }
+                return item;
+            }
+            if (result.tag != VAL_NUMBER) {
+                set_err(ctx, FLAT_MATH_GPU_CALC_TYPE);
+                return number_zero();
+            }
+            return result;
         }
         if (ctx->vars[vi].tag == VAL_LIST && ctx->list_mode) {
             FlatValue item;
             if (flat_list_get(ctx->coll, ctx->vars[vi].u.coll_id, ctx->list_index, &item) != 0 ||
                 item.tag != VAL_NUMBER) {
                 set_err(ctx, FLAT_MATH_GPU_CALC_TYPE);
-                return 0.0;
+                return number_zero();
             }
-            return flat_number_as_f64(&item);
+            return item;
         }
         if (ctx->vars[vi].tag != VAL_NUMBER) {
             set_err(ctx, FLAT_MATH_GPU_CALC_TYPE);
-            return 0.0;
+            return number_zero();
         }
-        return flat_number_as_f64(&ctx->vars[vi]);
+        return ctx->vars[vi];
     }
     case FLAT_MATH_GPU_IR_POS:
-        a = eval_node(ir, node->left, ctx, depth + 1);
-        return ctx->err == FLAT_MATH_GPU_CALC_OK ? a : 0.0;
+        return eval_node(ir, node->left, ctx, depth + 1);
     case FLAT_MATH_GPU_IR_NEG:
         a = eval_node(ir, node->left, ctx, depth + 1);
-        if (ctx->err != FLAT_MATH_GPU_CALC_OK) return 0.0;
-        result = -a;
-        return finite_result(result, ctx) == 0 ? result : 0.0;
+        if (ctx->err != FLAT_MATH_GPU_CALC_OK) return number_zero();
+        da = number_as_double(&a);
+        dr = -da;
+        if (finite_result(dr, ctx) != 0) return number_zero();
+        flat_number_set_decimal_f64(&result, dr);
+        return result;
     default:
         break;
     }
     a = eval_node(ir, node->left, ctx, depth + 1);
-    if (ctx->err != FLAT_MATH_GPU_CALC_OK) return 0.0;
+    if (ctx->err != FLAT_MATH_GPU_CALC_OK) return number_zero();
     b = eval_node(ir, node->right, ctx, depth + 1);
-    if (ctx->err != FLAT_MATH_GPU_CALC_OK) return 0.0;
+    if (ctx->err != FLAT_MATH_GPU_CALC_OK) return number_zero();
+    da = number_as_double(&a);
+    db = number_as_double(&b);
     switch (node->op) {
-    case FLAT_MATH_GPU_IR_ADD: result = a + b; break;
-    case FLAT_MATH_GPU_IR_SUB: result = a - b; break;
-    case FLAT_MATH_GPU_IR_MUL: result = a * b; break;
+    case FLAT_MATH_GPU_IR_ADD: dr = da + db; break;
+    case FLAT_MATH_GPU_IR_SUB: dr = da - db; break;
+    case FLAT_MATH_GPU_IR_MUL: dr = da * db; break;
     case FLAT_MATH_GPU_IR_DIV:
-        if (b == 0.0) { set_err(ctx, FLAT_MATH_GPU_CALC_DIVZERO); return 0.0; }
-        result = a / b; break;
+        if (db == 0.0) { set_err(ctx, FLAT_MATH_GPU_CALC_DIVZERO); return number_zero(); }
+        dr = da / db; break;
     case FLAT_MATH_GPU_IR_MOD:
-        if (b == 0.0) { set_err(ctx, FLAT_MATH_GPU_CALC_DIVZERO); return 0.0; }
-        result = fmod(a, b); break;
+        if (db == 0.0) { set_err(ctx, FLAT_MATH_GPU_CALC_DIVZERO); return number_zero(); }
+        dr = fmod(da, db); break;
     case FLAT_MATH_GPU_IR_FLOOR_MOD:
-        if (b == 0.0) { set_err(ctx, FLAT_MATH_GPU_CALC_DIVZERO); return 0.0; }
-        result = a - floor(a / b) * b; break;
-    case FLAT_MATH_GPU_IR_POW: result = pow(a, b); break;
-    default: set_err(ctx, FLAT_MATH_GPU_CALC_SYNTAX); return 0.0;
+        if (db == 0.0) { set_err(ctx, FLAT_MATH_GPU_CALC_DIVZERO); return number_zero(); }
+        dr = da - floor(da / db) * db; break;
+    case FLAT_MATH_GPU_IR_POW: dr = pow(da, db); break;
+    default: set_err(ctx, FLAT_MATH_GPU_CALC_SYNTAX); return number_zero();
     }
-    return finite_result(result, ctx) == 0 ? result : 0.0;
+    if (finite_result(dr, ctx) != 0) return number_zero();
+    flat_number_set_decimal_f64(&result, dr);
+    return result;
 }
 
 const char *flat_math_gpu_calc_reason(FlatMathGpuCalcErr err, char *buf, size_t buf_sz) {
@@ -229,17 +235,18 @@ static FlatMathGpuCalcErr calc_parse(const char *expr, FlatMathGpuIr **out) {
     return FLAT_MATH_GPU_CALC_SYNTAX;
 }
 
-static FlatMathGpuCalcErr calc_eval_ir(const FlatMathGpuIr *ir, EvalContext *ctx, double *out) {
-    double value;
+static FlatMathGpuCalcErr calc_eval_ir(const FlatMathGpuIr *ir, EvalContext *ctx, FlatValue *out) {
+    FlatValue value;
     if (!ir || !ctx || !out) return FLAT_MATH_GPU_CALC_SYNTAX;
     value = eval_node(ir, flat_math_gpu_ir_root(ir), ctx, 0);
     if (ctx->err != FLAT_MATH_GPU_CALC_OK) return ctx->err;
-    if (finite_result(value, ctx) != 0) return ctx->err;
+    if (value.tag != VAL_NUMBER || finite_result(flat_number_as_f64(&value), ctx) != 0)
+        return ctx->err == FLAT_MATH_GPU_CALC_OK ? FLAT_MATH_GPU_CALC_TYPE : ctx->err;
     *out = value;
     return FLAT_MATH_GPU_CALC_OK;
 }
 
-static FlatMathGpuCalcErr calc_run(const char *expr, EvalContext *ctx, double *out) {
+static FlatMathGpuCalcErr calc_run(const char *expr, EvalContext *ctx, FlatValue *out) {
     FlatMathGpuIr *ir = NULL;
     FlatMathGpuCalcErr err;
     if (!expr || !ctx || !out) return FLAT_MATH_GPU_CALC_SYNTAX;
@@ -298,7 +305,10 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval(const char *expr, const FlatValue *va
     memset(&ctx, 0, sizeof ctx);
     ctx.vars = vars; ctx.var_count = var_count; ctx.var_names = var_names;
     ctx.pool = pool; ctx.coll = coll; ctx.err = FLAT_MATH_GPU_CALC_OK;
-    return calc_run(expr, &ctx, out);
+    FlatValue value;
+    FlatMathGpuCalcErr err = calc_run(expr, &ctx, &value);
+    if (err == FLAT_MATH_GPU_CALC_OK) *out = flat_number_as_f64(&value);
+    return err;
 }
 
 FlatMathGpuCalcErr flat_math_gpu_calc_eval_strict(
@@ -311,7 +321,11 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_strict(
     ctx.vars = vars; ctx.var_count = var_count; ctx.var_names = var_names;
     ctx.pool = pool; ctx.coll = coll; ctx.var_slot_types = var_slot_types;
     ctx.var_has_slot_type = var_has_slot_type; ctx.err = FLAT_MATH_GPU_CALC_OK;
-    err = calc_run(expr, &ctx, out);
+    {
+        FlatValue value;
+        err = calc_run(expr, &ctx, &value);
+        if (err == FLAT_MATH_GPU_CALC_OK) *out = flat_number_as_f64(&value);
+    }
     if (err == FLAT_MATH_GPU_CALC_TYPE_STRICT && type_panic && type_panic_sz > 0)
         snprintf(type_panic, type_panic_sz, "%s", ctx.type_panic[0] ? ctx.type_panic : "type.calc.type");
     return err;
@@ -342,7 +356,7 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_list(
         if (!items) { flat_math_gpu_ir_destroy(ir); return FLAT_MATH_GPU_CALC_RANGE; }
     }
     for (i = 0; i < length; i++) {
-        double value;
+        FlatValue value;
         memset(&ctx, 0, sizeof ctx);
         ctx.vars = vars; ctx.var_count = var_count; ctx.var_names = var_names;
         ctx.pool = pool; ctx.coll = coll; ctx.err = FLAT_MATH_GPU_CALC_OK;
@@ -354,7 +368,7 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_list(
                 snprintf(type_panic, type_panic_sz, "%s", ctx.type_panic[0] ? ctx.type_panic : "type.calc.type");
             free(items); flat_math_gpu_ir_destroy(ir); return err;
         }
-        flat_value_set_number(&items[i], value);
+        items[i] = value;
     }
     if (flat_list_build(coll, pool, items, length, &list_id) != 0) {
         free(items); flat_math_gpu_ir_destroy(ir); return FLAT_MATH_GPU_CALC_RANGE;
