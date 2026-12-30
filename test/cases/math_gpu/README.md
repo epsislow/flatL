@@ -61,3 +61,9 @@ physical device, logical device, compute queue, and resettable command pool.
 The test creates and destroys eight independent contexts and checks that the
 selected queue supports compute. It does not depend on a vendor, device name,
 fixed queue-family index, or memory-heap layout.
+- `011_buffer_memory`: allocates host-visible storage/transfer buffers, writes
+  and reads data through persistent mappings, checks out-of-range and zero-size
+  requests, and verifies that runtime teardown releases a still-owned buffer.
+  Coherent memory is preferred but non-coherent memory is handled with flush
+  and invalidate operations; no memory-type index or vendor-specific heap is
+  assumed.

@@ -1,0 +1,10 @@
+suite = "math_gpu"
+id = 11
+desc = "FlatL C Vulkan host-visible buffer allocation and memory access"
+kind = "pipeline"
+
+compile = "cd {root} && if [ \"${FLAT_RUN_TESTS_NO_CC_CACHE:-0}\" = 1 ]; then make -s -B test-math-gpu-011; else make -s test-math-gpu-011; fi"
+run = "cd {root} && make -s run-math-gpu-011"
+expect_exit = 0
+stdout_contains = "buffer_roundtrips: 4"
+stdout_contains_2 = "result: MATH_GPU_BUFFER_MEMORY_PASS"

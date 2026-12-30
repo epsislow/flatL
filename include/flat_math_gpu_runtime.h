@@ -9,6 +9,7 @@ extern "C" {
 
 /* Opaque, per-VM Vulkan compute context. No global Vulkan state is used. */
 typedef struct FlatMathGpuRuntime FlatMathGpuRuntime;
+typedef struct FlatMathGpuBuffer FlatMathGpuBuffer;
 
 typedef enum {
     FLAT_MATH_GPU_OK = 0,
@@ -16,7 +17,9 @@ typedef enum {
     FLAT_MATH_GPU_ERROR_VULKAN = 2,
     FLAT_MATH_GPU_ERROR_NO_DEVICE = 3,
     FLAT_MATH_GPU_ERROR_NO_COMPUTE_QUEUE = 4,
-    FLAT_MATH_GPU_ERROR_OUT_OF_MEMORY = 5
+    FLAT_MATH_GPU_ERROR_OUT_OF_MEMORY = 5,
+    FLAT_MATH_GPU_ERROR_UNSUPPORTED_MEMORY = 6,
+    FLAT_MATH_GPU_ERROR_RANGE = 7
 } FlatMathGpuStatus;
 
 typedef struct {
@@ -34,6 +37,33 @@ FlatMathGpuStatus flat_math_gpu_runtime_create(
     FlatMathGpuDeviceInfo *info,
     char *error_text,
     uint32_t error_text_size);
+
+/* Buffer usage is deliberately backend-neutral at the public API boundary. */
+enum {
+    FLAT_MATH_GPU_BUFFER_STORAGE = 1u << 0,
+    FLAT_MATH_GPU_BUFFER_TRANSFER_SRC = 1u << 1,
+    FLAT_MATH_GPU_BUFFER_TRANSFER_DST = 1u << 2
+};
+
+/* Creates a host-visible buffer. Coherent memory is preferred; non-coherent
+ * memory is supported with explicit flush/invalidate handling. size must be >0. */
+FlatMathGpuStatus flat_math_gpu_buffer_create(
+    FlatMathGpuRuntime *runtime,
+    uint64_t size,
+    uint32_t usage,
+    FlatMathGpuBuffer **out,
+    char *error_text,
+    uint32_t error_text_size);
+
+/* Copies bytes to/from the mapped buffer. Bounds are checked; no Vulkan queue
+ * submission or temporary file is involved. */
+FlatMathGpuStatus flat_math_gpu_buffer_write(
+    FlatMathGpuBuffer *buffer, uint64_t offset, const void *data, uint64_t size,
+    char *error_text, uint32_t error_text_size);
+FlatMathGpuStatus flat_math_gpu_buffer_read(
+    FlatMathGpuBuffer *buffer, uint64_t offset, void *data, uint64_t size,
+    char *error_text, uint32_t error_text_size);
+void flat_math_gpu_buffer_destroy(FlatMathGpuBuffer *buffer);
 
 /* Waits for outstanding queue work, then destroys all owned Vulkan objects. */
 void flat_math_gpu_runtime_destroy(FlatMathGpuRuntime *runtime);
