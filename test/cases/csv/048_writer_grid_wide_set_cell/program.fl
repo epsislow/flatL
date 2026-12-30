@@ -1,0 +1,18 @@
+@list:maxElements 1100
+
+use native csv
+use native list
+
+#main
+  fp = file.createCtx('grid.csv')
+  wid = csv.writer(fp)
+  grid = csv.view(wid, 0, 0, 1100, 1)
+  csv.set(grid, 1099, 0, 'grid-last')
+  csv.closeView(grid)
+  csv.close(wid)
+  file.close(fp)
+
+  fp = file.readCtx('grid.csv')
+  io.outln(file.size(fp))
+  file.close(fp)
+  OK

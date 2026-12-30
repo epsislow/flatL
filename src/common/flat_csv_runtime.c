@@ -1813,6 +1813,24 @@ static int csv_temp_append(char **buf, size_t *len, size_t *cap, const char *dat
     return 0;
 }
 
+static int csv_grid_reserve(FlatCsvSession *s, int needed) {
+    int cap;
+    FlatCsvGridCell *grown;
+    if (!s || needed < 0) return -1;
+    if (needed <= s->grid_cap) return 0;
+    cap = s->grid_cap > 0 ? s->grid_cap : 32;
+    while (cap < needed) {
+        if (cap > INT_MAX / 2) { cap = needed; break; }
+        cap *= 2;
+    }
+    if ((size_t)cap > SIZE_MAX / sizeof *grown) return -1;
+    grown = realloc(s->grid_cells, (size_t)cap * sizeof *grown);
+    if (!grown) return -1;
+    s->grid_cells = grown;
+    s->grid_cap = cap;
+    return 0;
+}
+
 static int csv_writer_commit_rows(FlatCsvRuntime *rt, uint32_t id, FlatCsvSession *s,
                                  int is_view, int ox, int oy, int view_width, int height,
                                  int cursor, int nrows, int ncols, char **row_values,
@@ -1878,7 +1896,6 @@ static int csv_writer_commit_rows(FlatCsvRuntime *rt, uint32_t id, FlatCsvSessio
     {
         int add_count = nrows * ncols;
         FlatCsvGridCell *pending = NULL;
-        FlatCsvGridCell *grown;
         int k = 0;
         if (add_count > 0) {
             pending = calloc((size_t)add_count, sizeof *pending);
@@ -1911,20 +1928,10 @@ static int csv_writer_commit_rows(FlatCsvRuntime *rt, uint32_t id, FlatCsvSessio
             free(pending);
             return panic_msg(panic, panic_sz, op);
         }
-        if (s->grid_count + add_count > s->grid_cap) {
-            int new_cap = s->grid_cap ? s->grid_cap : 32;
-            while (new_cap < s->grid_count + add_count) {
-                if (new_cap > INT_MAX / 2) { new_cap = s->grid_count + add_count; break; }
-                new_cap *= 2;
-            }
-            grown = realloc(s->grid_cells, (size_t)new_cap * sizeof *grown);
-            if (!grown) {
-                for (k = 0; k < add_count; k++) free(pending[k].value);
-                free(pending);
-                return panic_msg(panic, panic_sz, op);
-            }
-            s->grid_cells = grown;
-            s->grid_cap = new_cap;
+        if (csv_grid_reserve(s, s->grid_count + add_count) != 0) {
+            for (k = 0; k < add_count; k++) free(pending[k].value);
+            free(pending);
+            return panic_msg(panic, panic_sz, op);
         }
         if (add_count) memcpy(s->grid_cells + s->grid_count, pending,
                               (size_t)add_count * sizeof *pending);
@@ -2097,20 +2104,7 @@ int flat_csv_writer_write_view_row(FlatCsvRuntime *rt, uint32_t view_id, int y,
     }
     if (width > INT_MAX - s->grid_count) goto fail;
     needed = s->grid_count + width;
-    if (needed > s->grid_cap) {
-        int cap = s->grid_cap ? s->grid_cap : 32;
-        FlatCsvGridCell *p;
-        while (cap < needed) {
-            if (cap > INT_MAX / 2) { cap = needed; break; }
-            cap *= 2;
-        }
-        if ((size_t)cap > SIZE_MAX / sizeof *p) goto fail;
-        p = realloc(s->grid_cells, (size_t)cap * sizeof *p);
-        if (!p) goto fail;
-        s->grid_cells = p;
-        s->grid_cap = cap;
-    }
-    s->writer_mode = 2;
+    if (csv_grid_reserve(s, needed) != 0) goto fail;
     for (i = 0; i < width; i++) {
         s->grid_cells[s->grid_count].x = ox + i;
         s->grid_cells[s->grid_count].y = oy + y;
@@ -2119,6 +2113,7 @@ int flat_csv_writer_write_view_row(FlatCsvRuntime *rt, uint32_t view_id, int y,
         s->grid_count++;
     }
     free(copies);
+    s->writer_mode = 2;
     return 0;
 fail:
     csv_free_fields(copies, width);
@@ -2139,23 +2134,22 @@ int flat_csv_writer_set_cell(FlatCsvRuntime *rt, uint32_t view_id, int x, int y,
     if (!s || s->kind != FLAT_CSV_SESS_WRITER) return panic_msg(panic, panic_sz, "csv.id.type");
     if (s->writer_mode == 1) return panic_msg(panic, panic_sz, "csv.writer.mode");
     if (s->grid_serialized) return panic_msg(panic, panic_sz, "csv.writer.flush");
-    s->writer_mode = 2;
     for (i = 0; i < s->grid_count; i++) {
         if (s->grid_cells[i].x == ox + x && s->grid_cells[i].y == oy + y)
             return panic_msg(panic, panic_sz, "csv.writer.conflict");
     }
+    if (s->grid_count == INT_MAX) return panic_msg(panic, panic_sz, "csv.writer.set");
     copy = strdup(value ? value : "");
     if (!copy) return panic_msg(panic, panic_sz, "csv.writer.set");
-    if (s->grid_count == s->grid_cap) {
-        int cap = s->grid_cap ? s->grid_cap * 2 : 32;
-        FlatCsvGridCell *p = realloc(s->grid_cells, (size_t)cap * sizeof *p);
-        if (!p) { free(copy); return panic_msg(panic, panic_sz, "csv.writer.set"); }
-        s->grid_cells = p; s->grid_cap = cap;
+    if (csv_grid_reserve(s, s->grid_count + 1) != 0) {
+        free(copy);
+        return panic_msg(panic, panic_sz, "csv.writer.set");
     }
     s->grid_cells[s->grid_count].x = ox + x;
     s->grid_cells[s->grid_count].y = oy + y;
     s->grid_cells[s->grid_count].value = copy;
     s->grid_count++;
+    s->writer_mode = 2;
     return 0;
 }
 
