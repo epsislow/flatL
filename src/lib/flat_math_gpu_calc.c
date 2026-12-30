@@ -85,6 +85,69 @@ static double number_as_double(const FlatValue *v) {
     return flat_number_as_f64(v);
 }
 
+static int stor_is_unsigned(FlatNumStor s) {
+    return s >= FLAT_NUM_STOR_U8 && s <= FLAT_NUM_STOR_U64;
+}
+static int stor_is_signed(FlatNumStor s) {
+    return s >= FLAT_NUM_STOR_S8 && s <= FLAT_NUM_STOR_S64;
+}
+static int stor_bits(FlatNumStor s) {
+    switch (s) {
+    case FLAT_NUM_STOR_U8: case FLAT_NUM_STOR_S8: return 8;
+    case FLAT_NUM_STOR_U16: case FLAT_NUM_STOR_S16: return 16;
+    case FLAT_NUM_STOR_U32: case FLAT_NUM_STOR_S32: return 32;
+    case FLAT_NUM_STOR_U64: case FLAT_NUM_STOR_S64: return 64;
+    default: return 0;
+    }
+}
+static FlatNumStor stor_for_width(int uns, int bits) {
+    if (uns) return bits <= 8 ? FLAT_NUM_STOR_U8 : bits <= 16 ? FLAT_NUM_STOR_U16 : bits <= 32 ? FLAT_NUM_STOR_U32 : FLAT_NUM_STOR_U64;
+    return bits <= 8 ? FLAT_NUM_STOR_S8 : bits <= 16 ? FLAT_NUM_STOR_S16 : bits <= 32 ? FLAT_NUM_STOR_S32 : FLAT_NUM_STOR_S64;
+}
+static int exact_integer_as_double(const FlatValue *v, double *out) {
+    double d;
+    if (flat_number_class(v) != FLAT_NUM_CLASS_WHOLE) { *out = flat_number_as_f64(v); return 0; }
+    d = flat_number_as_f64(v);
+    if (!isfinite(d)) return -1;
+    if (stor_is_unsigned(flat_number_stor(v))) {
+        uint64_t n = v->u.number.payload.u64;
+        if (d < 0.0 || (long double)d != (long double)n) return -1;
+    } else {
+        int64_t n = v->u.number.payload.i64;
+        if ((long double)d != (long double)n) return -1;
+    }
+    *out = d;
+    return 0;
+}
+static int typed_integer_binary(FlatMathGpuIrOp op, const FlatValue *a, const FlatValue *b,
+                                FlatValue *out) {
+    FlatNumStor sa = flat_number_stor(a), sb = flat_number_stor(b), sr;
+    int ua = stor_is_unsigned(sa), ub = stor_is_unsigned(sb);
+    int bits = stor_bits(sa) > stor_bits(sb) ? stor_bits(sa) : stor_bits(sb);
+    if ((!ua && !stor_is_signed(sa)) || (!ub && !stor_is_signed(sb)) || ua != ub ||
+        (op != FLAT_MATH_GPU_IR_ADD && op != FLAT_MATH_GPU_IR_SUB && op != FLAT_MATH_GPU_IR_MUL)) return 0;
+    sr = stor_for_width(ua, bits);
+    if (ua) {
+        __uint128_t x = a->u.number.payload.u64, y = b->u.number.payload.u64, z;
+        uint64_t maxv = bits == 64 ? UINT64_MAX : (((uint64_t)1 << bits) - 1);
+        if (op == FLAT_MATH_GPU_IR_ADD) z = (__uint128_t)x + y;
+        else if (op == FLAT_MATH_GPU_IR_SUB) { if (x < y) return -1; z = x - y; }
+        else z = (__uint128_t)x * y;
+        if (z > maxv) return -1;
+        flat_number_set_for_slot_kind(out, flat_number_stor_to_slot_kind(sr), (uint64_t)z, 0, 0.0);
+    } else {
+        __int128 x = a->u.number.payload.i64, y = b->u.number.payload.i64, z;
+        __int128 minv = bits == 64 ? (__int128)INT64_MIN : -((__int128)1 << (bits - 1));
+        __int128 maxv = bits == 64 ? (__int128)INT64_MAX : (((__int128)1 << (bits - 1)) - 1);
+        if (op == FLAT_MATH_GPU_IR_ADD) z = x + y;
+        else if (op == FLAT_MATH_GPU_IR_SUB) z = x - y;
+        else z = x * y;
+        if (z < minv || z > maxv) return -1;
+        flat_number_set_for_slot_kind(out, flat_number_stor_to_slot_kind(sr), 0, (int64_t)z, 0.0);
+    }
+    return 1;
+}
+
 /* Resolve leaves without discarding their original FlatL numeric storage kind. */
 static FlatValue eval_node(const FlatMathGpuIr *ir, int index, EvalContext *ctx, size_t depth) {
     const FlatMathGpuIrNode *node;
@@ -176,10 +239,25 @@ static FlatValue eval_node(const FlatMathGpuIr *ir, int index, EvalContext *ctx,
     case FLAT_MATH_GPU_IR_NEG:
         a = eval_node(ir, node->left, ctx, depth + 1);
         if (ctx->err != FLAT_MATH_GPU_CALC_OK) return number_zero();
-        da = number_as_double(&a);
-        dr = -da;
+        if (stor_is_signed(flat_number_stor(&a))) {
+            int bits = stor_bits(flat_number_stor(&a));
+            int64_t x = a.u.number.payload.i64;
+            if (x == INT64_MIN || (bits < 64 && x == -((int64_t)1 << (bits - 1)))) {
+                set_err(ctx, FLAT_MATH_GPU_CALC_RANGE); return number_zero();
+            }
+            flat_number_set_for_slot_kind(&result, flat_number_stor_to_slot_kind(flat_number_stor(&a)), 0, -x, 0.0);
+            return result;
+        }
+        if (stor_is_unsigned(flat_number_stor(&a))) {
+            uint64_t x = a.u.number.payload.u64;
+            if (x != 0) { set_err(ctx, FLAT_MATH_GPU_CALC_RANGE); return number_zero(); }
+            flat_number_set_for_slot_kind(&result, FLAT_SLOT_TYPE_S64, 0, 0, 0.0);
+            return result;
+        }
+        da = number_as_double(&a); dr = -da;
         if (finite_result(dr, ctx) != 0) return number_zero();
-        flat_number_set_decimal_f64(&result, dr);
+        if (flat_number_stor(&a) == FLAT_NUM_STOR_F32) flat_number_set_decimal_f32(&result, (float)dr);
+        else flat_number_set_decimal_f64(&result, dr);
         return result;
     default:
         break;
@@ -188,8 +266,14 @@ static FlatValue eval_node(const FlatMathGpuIr *ir, int index, EvalContext *ctx,
     if (ctx->err != FLAT_MATH_GPU_CALC_OK) return number_zero();
     b = eval_node(ir, node->right, ctx, depth + 1);
     if (ctx->err != FLAT_MATH_GPU_CALC_OK) return number_zero();
-    da = number_as_double(&a);
-    db = number_as_double(&b);
+    {
+        int typed = typed_integer_binary(node->op, &a, &b, &result);
+        if (typed < 0) { set_err(ctx, FLAT_MATH_GPU_CALC_RANGE); return number_zero(); }
+        if (typed > 0) return result;
+    }
+    if (exact_integer_as_double(&a, &da) != 0 || exact_integer_as_double(&b, &db) != 0) {
+        set_err(ctx, FLAT_MATH_GPU_CALC_RANGE); return number_zero();
+    }
     switch (node->op) {
     case FLAT_MATH_GPU_IR_ADD: dr = da + db; break;
     case FLAT_MATH_GPU_IR_SUB: dr = da - db; break;
@@ -207,7 +291,10 @@ static FlatValue eval_node(const FlatMathGpuIr *ir, int index, EvalContext *ctx,
     default: set_err(ctx, FLAT_MATH_GPU_CALC_SYNTAX); return number_zero();
     }
     if (finite_result(dr, ctx) != 0) return number_zero();
-    flat_number_set_decimal_f64(&result, dr);
+    if (flat_number_stor(&a) == FLAT_NUM_STOR_F32 && flat_number_stor(&b) == FLAT_NUM_STOR_F32)
+        flat_number_set_decimal_f32(&result, (float)dr);
+    else
+        flat_number_set_decimal_f64(&result, dr);
     return result;
 }
 
