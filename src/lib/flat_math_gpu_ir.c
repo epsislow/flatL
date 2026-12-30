@@ -78,7 +78,7 @@ static int atom(Parser *p) {
         return text_node(p, op, start, (size_t)(p->p - start));
     }
     char *end = NULL;
-    double v = flat_strtod(p->p, &end);
+    (void)flat_strtod(p->p, &end);
     const char *literal_end;
     size_t literal_len;
     char *literal;
