@@ -730,6 +730,7 @@ typedef enum {
 #define FLAT_NATIVE_MODULE_DBSL "dbsl"
 #define FLAT_NATIVE_MODULE_DBMAR "dbmar"
 #define FLAT_NATIVE_MODULE_DBLM "dblm"
+#define FLAT_NATIVE_MODULE_MATH_GPU "math_gpu"
 #define FLAT_NATIVE_MODULE_FFI "ffi"
 #define FLAT_NATIVE_MODULE_PROC "proc"
 #define FLAT_NATIVE_MODULE_UIBASH "uibash"

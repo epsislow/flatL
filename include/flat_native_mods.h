@@ -55,6 +55,10 @@
 #ifndef FLAT_WITH_DBLM
 #define FLAT_WITH_DBLM 0
 #endif
+/* Optional native Vulkan compute module (Makefile: math_gpu=0/1). */
+#ifndef FLAT_WITH_MATH_GPU
+#define FLAT_WITH_MATH_GPU 0
+#endif
 #ifndef FLAT_WITH_JWT
 #define FLAT_WITH_JWT (FLAT_WITH_HASH && FLAT_WITH_ENC)
 #endif

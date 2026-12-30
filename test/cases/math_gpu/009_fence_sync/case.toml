@@ -1,0 +1,13 @@
+suite = "math_gpu"
+id = 9
+desc = "Vulkan compute submissions use fences for completion and host readback"
+kind = "pipeline"
+
+compile = "cd {root} && if [ \"${FLAT_RUN_TESTS_NO_CC_CACHE:-0}\" = 1 ]; then make -s -B test-math-gpu-009; else make -s test-math-gpu-009; fi"
+run = "cd {root} && make -s run-math-gpu-009"
+expect_exit = 0
+stdout_contains = "sync_mode: fence_wait"
+stdout_contains_2 = "dispatch_count: 8"
+stdout_contains_3 = "out[0]=44 expected=44 OK"
+stdout_contains_4 = "out[9]=53 expected=53 OK"
+stdout_contains_5 = "result: GPU_COMPUTE_PASS"

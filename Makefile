@@ -25,6 +25,28 @@ else
 $(error ffi must be 0 or 1)
 endif
 
+# Optional native Vulkan compute module. Disabled builds do not include Vulkan headers
+# or link the Vulkan loader. Override VULKAN_CFLAGS / VULKAN_LIBS for nonstandard SDKs.
+math_gpu ?= 0
+ifeq ($(math_gpu),1)
+ifneq ($(findstring emcc,$(notdir $(CC))),)
+$(error math_gpu=1 is native-only; Vulkan compute is not available in the Emscripten build)
+endif
+VULKAN_CFLAGS ?=
+VULKAN_LIBS ?= -lvulkan
+MATH_GPU_HEADER_CHECK := $(shell printf '%s\n' '#include <vulkan/vulkan.h>' 'int main(void) { VkInstance instance = VK_NULL_HANDLE; return instance != VK_NULL_HANDLE; }' | $(CC) $(CPPFLAGS) $(CFLAGS) $(VULKAN_CFLAGS) -x c -fsyntax-only - >/dev/null 2>&1 && echo yes)
+ifneq ($(MATH_GPU_HEADER_CHECK),yes)
+$(error math_gpu=1 requires Vulkan headers (vulkan/vulkan.h); install the Vulkan development headers or set VULKAN_CFLAGS)
+endif
+CFLAGS += $(VULKAN_CFLAGS) -DFLAT_WITH_MATH_GPU=1
+MATH_GPU_LIBS = $(VULKAN_LIBS)
+else ifeq ($(math_gpu),0)
+CFLAGS += -DFLAT_WITH_MATH_GPU=0
+MATH_GPU_LIBS =
+else
+$(error math_gpu must be 0 or 1)
+endif
+
 # Optional modules (lowercase). Examples: make rebuild http=0 | dom_compile=0 | dom=0 | uibash=0
 # Prefer `make rebuild http=0` (clean+build) when toggling — do not mix object caches.
 http ?= 1
@@ -264,13 +286,14 @@ _mod_uibash := $(if $(filter 1,$(uibash)),uibash)
 _mod_dbsl := $(if $(filter 1,$(dbsl)),$(if $(filter 1,$(dbsl_compile)),dbsl+,dbsl*))
 _mod_dbmar := $(if $(filter 1,$(dbmar)),$(if $(filter 1,$(dbmar_compile)),dbmar+,dbmar*))
 _mod_dblm := $(if $(filter 1,$(dblm)),dblm+)
-RECIPE_TOKENS := $(strip $(_mod_http) $(_mod_dom) $(_mod_env) $(_mod_path) $(_mod_fs) $(_mod_enc) $(_mod_re) $(_mod_hash) $(_mod_bytes) $(_mod_uibash) $(_mod_dbsl) $(_mod_dbmar) $(_mod_dblm))
+_mod_math_gpu := $(if $(filter 1,$(math_gpu)),math_gpu*)
+RECIPE_TOKENS := $(strip $(_mod_http) $(_mod_dom) $(_mod_env) $(_mod_path) $(_mod_fs) $(_mod_enc) $(_mod_re) $(_mod_hash) $(_mod_bytes) $(_mod_uibash) $(_mod_dbsl) $(_mod_dbmar) $(_mod_dblm) $(_mod_math_gpu))
 RECIPE := $(if $(RECIPE_TOKENS),$(subst $(space),$(comma),$(RECIPE_TOKENS)),(none))
 
 # Recurse with the same feature flags + verbosity.
 MAKE_REC = $(MAKE) V=$(V) UIWEB=$(UIWEB) tls=$(tls) WEBVIEW_ROOT=$(WEBVIEW_ROOT) WEBVIEW2_INCLUDE=$(WEBVIEW2_INCLUDE) \
 	http=$(http) dom=$(dom) dom_compile=$(dom_compile) \
-	env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) bytes=$(bytes) uibash=$(uibash) dbsl=$(dbsl) dbsl_compile=$(dbsl_compile) dbmar=$(dbmar) dbmar_compile=$(dbmar_compile) dblm=$(dblm)
+	env=$(env) path=$(path) fs=$(fs) enc=$(enc) re=$(re) re_compile=$(re_compile) hash=$(hash) bytes=$(bytes) uibash=$(uibash) dbsl=$(dbsl) dbsl_compile=$(dbsl_compile) dbmar=$(dbmar) dbmar_compile=$(dbmar_compile) dblm=$(dblm) math_gpu=$(math_gpu) VULKAN_CFLAGS=$(VULKAN_CFLAGS) VULKAN_LIBS=$(VULKAN_LIBS)
 
 ifeq ($(V),1)
 step_begin = :
@@ -959,7 +982,7 @@ $(shell mkdir -p "$(BINDIR)"; printf '%s\n' 'UIWEB=$(UIWEB)' 'OS=$(OS)' 'WEBVIEW
 NATIVE_MODULE_CONFIG_STAMP = $(BINDIR)/.native-module-config
 $(shell mkdir -p "$(BINDIR)"; printf '%s\n' \
 	'dbmar=$(dbmar)' 'dbmar_compile=$(dbmar_compile)' \
-	'dbsl=$(dbsl)' 'dbsl_compile=$(dbsl_compile)' 'dblm=$(dblm)' \
+	'dbsl=$(dbsl)' 'dbsl_compile=$(dbsl_compile)' 'dblm=$(dblm)' 'math_gpu=$(math_gpu)' \
 	'http=$(http)' 'dom=$(dom)' 'dom_compile=$(dom_compile)' \
 	'env=$(env)' 'path=$(path)' 'fs=$(fs)' 'enc=$(enc)' \
 	're=$(re)' 're_compile=$(re_compile)' 'hash=$(hash)' 'jwt=$(jwt)' \
@@ -1001,7 +1024,7 @@ endif
 
 $(BINDIR)/flvm$(EXEEXT): src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(UIWEB_BUILD_CONFIG_STAMP) $(NATIVE_MODULE_CONFIG_STAMP) $(if $(filter 1,$(jwt)),$(TF_PSA_CRYPTO_LIB),) $(if $(and $(filter 1,$(dbmar)),$(filter 1,$(dbmar_compile))),$(DBMAR_CLIENT_A),) | $(BINDIR) $(ENSURE_LIBZ_1)
 	@$(call step_begin,flvm)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) $(MATH_GPU_LIBS) -lm
 	@$(call step_end)
 
 $(BINDIR)/libflat_math_trig.so: $(PLUGIN_TRIG_SRCS) | $(BINDIR)
@@ -2242,9 +2265,11 @@ MATH_GPU_004_BIN = $(MATH_GPU_TEST_DIR)/004_compute_boundaries/compute_vulkan
 MATH_GPU_005_SPV = $(MATH_GPU_TEST_DIR)/005_repeat_dispatch/repeat.spv
 MATH_GPU_005_BIN = $(MATH_GPU_TEST_DIR)/005_repeat_dispatch/compute_vulkan
 MATH_GPU_006_BIN = $(MATH_GPU_TEST_DIR)/006_device_lifecycle/device_lifecycle
+MATH_GPU_009_SPV = $(MATH_GPU_TEST_DIR)/009_fence_sync/repeat.spv
+MATH_GPU_009_BIN = $(MATH_GPU_TEST_DIR)/009_fence_sync/fence_sync
 
-.PHONY: test-math-gpu-001 test-math-gpu-002 test-math-gpu-003 test-math-gpu-004 test-math-gpu-005 test-math-gpu-006
-.PHONY: run-math-gpu-001 run-math-gpu-002 run-math-gpu-003 run-math-gpu-004 run-math-gpu-005 run-math-gpu-006 run-math-gpu-007 run-math-gpu-008
+.PHONY: test-math-gpu-001 test-math-gpu-002 test-math-gpu-003 test-math-gpu-004 test-math-gpu-005 test-math-gpu-006 test-math-gpu-009
+.PHONY: run-math-gpu-001 run-math-gpu-002 run-math-gpu-003 run-math-gpu-004 run-math-gpu-005 run-math-gpu-006 run-math-gpu-007 run-math-gpu-008 run-math-gpu-009
 
 test-math-gpu-001: $(MATH_GPU_001_BIN)
 $(MATH_GPU_001_BIN): test/cases/math_gpu/001_vulkan_device/probe_vulkan.cpp Makefile
@@ -2308,6 +2333,17 @@ run-math-gpu-007: test-math-gpu-005
 # Exercise deterministic rejection of a malformed SPIR-V byte length after Vulkan setup.
 run-math-gpu-008: test-math-gpu-005
 	@mkdir -p "$(MATH_GPU_TEST_DIR)/invalid-inputs"; printf '\001\002\003' > "$(MATH_GPU_TEST_DIR)/invalid-inputs/three-bytes.spv"; output=$$("$(MATH_GPU_005_BIN)" "$(MATH_GPU_TEST_DIR)/invalid-inputs/three-bytes.spv" 2>&1); status=$$?; printf '%s\n' "$$output"; test "$$status" -eq 1 && printf '%s\n' "$$output" | grep -Fq 'Invalid SPIR-V file size: 3' && echo 'result: INVALID_SPIRV_SIZE_CLEANUP_PASS'
+
+# Verify repeated submissions with explicit fence completion instead of queue-idle waits.
+$(MATH_GPU_009_SPV): test/cases/math_gpu/005_repeat_dispatch/repeat.comp Makefile
+	@mkdir -p "$(@D)"
+	$(MATH_GPU_GLSLANG) -V --target-env vulkan1.0 "$<" -o "$@"
+$(MATH_GPU_009_BIN): test/cases/math_gpu/009_fence_sync/fence_sync.cpp $(MATH_GPU_009_SPV) Makefile
+	@mkdir -p "$(@D)"
+	$(MATH_GPU_CXX) $(MATH_GPU_CXXFLAGS) "$<" -lvulkan -o "$@"
+test-math-gpu-009: $(MATH_GPU_009_BIN)
+run-math-gpu-009: test-math-gpu-009
+	@"$(MATH_GPU_009_BIN)" "$(MATH_GPU_009_SPV)"
 
 # Runtime-owned WSS clients are closed and their reader threads joined at run teardown.
 .PHONY: test-wss-runtime-cleanup

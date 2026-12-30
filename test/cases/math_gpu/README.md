@@ -47,3 +47,8 @@ expression parser or `math_gpu` public API.
   Vulkan initialization. The probe's common teardown path must release all
   resources created before shader loading failed.
 - `008_invalid_shader_size`: rejects a 3-byte SPIR-V input before calling `vkCreateShaderModule`, after the compute probe has already created Vulkan resources; verifies the error exit and shared cleanup path.
+- `009_fence_sync`: submits the same recorded compute command buffer eight
+  times, waits for each submission with a Vulkan fence, resets the fence
+  between submissions, and verifies the final host-visible buffer contents.
+  This exercises explicit completion synchronization without using
+  `vkQueueWaitIdle` for each dispatch.
