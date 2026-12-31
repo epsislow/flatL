@@ -487,6 +487,45 @@ static FlatMathGpuCalcErr calc_list_length(const FlatMathGpuIr *ir,
     return FLAT_MATH_GPU_CALC_OK;
 }
 
+/* Run the scalar evaluator once per list element before attempting GPU
+ * dispatch. This is validation only: the values are discarded and are never
+ * returned as a CPU fallback. It lets deterministic type/range/divzero
+ * failures take precedence over a missing GPU operation or feature. */
+static FlatMathGpuCalcErr calc_preflight_list(
+        const FlatMathGpuIr *ir, const FlatValue *vars, int var_count,
+        const char (*var_names)[64], FlatStringPool *pool, FlatCollectionPool *coll,
+        const FlatSlotType *var_slot_types, const uint8_t *var_has_slot_type,
+        int lossy, int length, char *type_panic, size_t type_panic_sz) {
+    int i;
+    for (i = 0; i < length; ++i) {
+        EvalContext ctx;
+        FlatValue ignored;
+        FlatMathGpuCalcErr err;
+        memset(&ctx, 0, sizeof ctx);
+        ctx.vars = vars;
+        ctx.var_count = var_count;
+        ctx.var_names = var_names;
+        ctx.pool = pool;
+        ctx.coll = coll;
+        ctx.var_slot_types = var_slot_types;
+        ctx.var_has_slot_type = var_has_slot_type;
+        ctx.list_mode = 1;
+        ctx.list_index = i;
+        ctx.lossy = lossy != 0;
+        ctx.err = FLAT_MATH_GPU_CALC_OK;
+        err = calc_eval_ir(ir, &ctx, &ignored);
+        if (err != FLAT_MATH_GPU_CALC_OK) {
+            if (err == FLAT_MATH_GPU_CALC_TYPE_STRICT &&
+                type_panic && type_panic_sz > 0) {
+                snprintf(type_panic, type_panic_sz, "%s",
+                    ctx.type_panic[0] ? ctx.type_panic : "type.calc.type");
+            }
+            return err;
+        }
+    }
+    return FLAT_MATH_GPU_CALC_OK;
+}
+
 FlatMathGpuCalcErr flat_math_gpu_calc_eval(const char *expr, const FlatValue *vars, int var_count,
                                     const char (*var_names)[64], FlatStringPool *pool,
                                     FlatCollectionPool *coll, double *out) {
@@ -733,11 +772,6 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_list_lossy(
     FlatMathGpuCalcErr err;
     int length = 0;
 
-    (void)var_slot_types;
-    (void)var_has_slot_type;
-    (void)lossy;
-    (void)type_panic;
-    (void)type_panic_sz;
     if (!expr || !vars || !var_names || !pool || !coll || !out)
         return FLAT_MATH_GPU_CALC_SYNTAX;
     err = calc_parse(expr, &ir);
@@ -746,6 +780,23 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_list_lossy(
     if (err != FLAT_MATH_GPU_CALC_OK) {
         flat_math_gpu_ir_destroy(ir);
         return err;
+    }
+    err = calc_preflight_list(ir, vars, var_count, var_names, pool, coll,
+        var_slot_types, var_has_slot_type, lossy, length,
+        type_panic, type_panic_sz);
+    if (err != FLAT_MATH_GPU_CALC_OK) {
+        flat_math_gpu_ir_destroy(ir);
+        return err;
+    }
+    if (length == 0) {
+        uint32_t empty_id;
+        if (flat_list_build(coll, pool, NULL, 0, &empty_id) != 0) {
+            flat_math_gpu_ir_destroy(ir);
+            return FLAT_MATH_GPU_CALC_RANGE;
+        }
+        flat_value_set_list(out, empty_id);
+        flat_math_gpu_ir_destroy(ir);
+        return FLAT_MATH_GPU_CALC_OK;
     }
     {
         int gpu_handled = calc_try_gpu_s32_binary(ir, vars, var_count, var_names,
