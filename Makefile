@@ -40,13 +40,11 @@ $(error math_gpu=1 requires Vulkan headers (vulkan/vulkan.h); install the Vulkan
 endif
 CFLAGS += $(VULKAN_CFLAGS) -DFLAT_WITH_MATH_GPU=1
 MATH_GPU_SRC = src/lib/flat_math_gpu_runtime.c src/lib/flat_math_gpu_calc.c src/lib/flat_math_gpu_ir.c
-MATH_GPU_CLI_SRC = src/lib/flat_math_gpu_runtime.c
 MATH_GPU_NATIVE_SRC = src/lib/mod_math_gpu.c
 MATH_GPU_LIBS = $(VULKAN_LIBS)
 else ifeq ($(math_gpu),0)
 CFLAGS += -DFLAT_WITH_MATH_GPU=0
 MATH_GPU_SRC =
-MATH_GPU_CLI_SRC =
 MATH_GPU_NATIVE_SRC =
 MATH_GPU_LIBS =
 else
@@ -1035,9 +1033,9 @@ $(TF_PSA_CRYPTO_LIB): $(TF_PSA_CRYPTO_SOURCE_FILES) $(TF_PSA_CRYPTO_ROOT)/config
 tf-psa-crypto-native: $(TF_PSA_CRYPTO_LIB)
 endif
 
-$(BINDIR)/flvm$(EXEEXT): src/flvm/main.c $(MATH_GPU_CLI_SRC) $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(UIWEB_BUILD_CONFIG_STAMP) $(NATIVE_MODULE_CONFIG_STAMP) $(if $(filter 1,$(jwt)),$(TF_PSA_CRYPTO_LIB),) $(if $(and $(filter 1,$(dbmar)),$(filter 1,$(dbmar_compile))),$(DBMAR_CLIENT_A),) | $(BINDIR) $(ENSURE_LIBZ_1)
+$(BINDIR)/flvm$(EXEEXT): src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(UIWEB_BUILD_CONFIG_STAMP) $(NATIVE_MODULE_CONFIG_STAMP) $(if $(filter 1,$(jwt)),$(TF_PSA_CRYPTO_LIB),) $(if $(and $(filter 1,$(dbmar)),$(filter 1,$(dbmar_compile))),$(DBMAR_CLIENT_A),) | $(BINDIR) $(ENSURE_LIBZ_1)
 	@$(call step_begin,flvm)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ src/flvm/main.c $(MATH_GPU_CLI_SRC) $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ src/flvm/main.c $(FB_SRC) $(VM_SRC) $(PORT_SRC) $(UIWEB_NATIVE_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
 	@$(call step_end)
 
 $(BINDIR)/libflat_math_trig.so: $(PLUGIN_TRIG_SRCS) | $(BINDIR)
