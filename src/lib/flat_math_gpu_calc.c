@@ -577,9 +577,9 @@ static int calc_try_gpu_s32_binary(
     params.operation = operation;
     params.width = 32;
 
-    a = (int32_t *)malloc((size_t)length_a * sizeof(*a));
-    b = (int32_t *)malloc((size_t)length_a * sizeof(*b));
-    result = (int32_t *)malloc((size_t)length_a * sizeof(*result));
+    a = (uint32_t *)malloc((size_t)length_a * sizeof(*a));
+    b = (uint32_t *)malloc((size_t)length_a * sizeof(*b));
+    result = (uint32_t *)malloc((size_t)length_a * sizeof(*result));
     items = (FlatValue *)calloc((size_t)length_a, sizeof(*items));
     if (!a || !b || !result || !items) goto cleanup;
 
