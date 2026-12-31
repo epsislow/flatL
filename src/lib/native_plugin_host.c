@@ -112,6 +112,9 @@ static void plugin_staging_end(int commit) {
 static int g_loaded_math_trig;
 static int g_loaded_math_stats;
 static int g_loaded_math_mdim;
+#if FLAT_WITH_MATH_GPU
+static int g_loaded_math_gpu;
+#endif
 static int g_loaded_math;
 static int g_loaded_list;
 static int g_loaded_obj;
@@ -571,6 +574,12 @@ static void module_to_so_basename(const char *mod, char *out, size_t out_sz) {
 
 #if defined(FLAT_WASM_BUILD) || !defined(FLAT_HAVE_DLOPEN)
 static int load_module_plugin_static(const char *mod, char *err, size_t err_size) {
+#if FLAT_WITH_MATH_GPU
+    if (strcmp(mod, FLAT_NATIVE_MODULE_MATH_GPU) == 0) {
+        g_loaded_math_gpu = 1;
+        return 0;
+    }
+#endif
     if (strcmp(mod, FLAT_NATIVE_MODULE_MATH_TRIG) == 0) {
         if (g_loaded_math_trig) {
             return 0;
@@ -847,6 +856,11 @@ static int load_module_plugin(const char *mod, char *err, size_t err_size) {
     if (strcmp(mod, FLAT_NATIVE_MODULE_MATH_MDIM) == 0 && g_loaded_math_mdim) {
         return 0;
     }
+#if FLAT_WITH_MATH_GPU
+    if (strcmp(mod, FLAT_NATIVE_MODULE_MATH_GPU) == 0 && g_loaded_math_gpu) {
+        return 0;
+    }
+#endif
     if (strcmp(mod, FLAT_NATIVE_MODULE_MATH) == 0 && g_loaded_math) {
         return 0;
     }
@@ -936,6 +950,11 @@ ok:
     if (strcmp(mod, FLAT_NATIVE_MODULE_MATH_MDIM) == 0) {
         g_loaded_math_mdim = 1;
     }
+#if FLAT_WITH_MATH_GPU
+    if (strcmp(mod, FLAT_NATIVE_MODULE_MATH_GPU) == 0) {
+        g_loaded_math_gpu = 1;
+    }
+#endif
     if (strcmp(mod, FLAT_NATIVE_MODULE_MATH) == 0) {
         g_loaded_math = 1;
     }

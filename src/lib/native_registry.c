@@ -751,6 +751,9 @@ int flat_native_is_module_id(const char *mod) {
         FLAT_NATIVE_MODULE_MATH_TRIG,
         FLAT_NATIVE_MODULE_MATH_STATS,
         FLAT_NATIVE_MODULE_MATH_MDIM,
+#if FLAT_WITH_MATH_GPU
+        FLAT_NATIVE_MODULE_MATH_GPU,
+#endif
         FLAT_NATIVE_MODULE_MATH,
         FLAT_NATIVE_MODULE_LIST,
         FLAT_NATIVE_MODULE_OBJ,
