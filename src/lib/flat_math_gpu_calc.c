@@ -519,7 +519,7 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_strict(
     return err;
 }
 
-/* GPU implementation supports direct s32 add/subtract/multiply nodes. */
+/* GPU implementation supports direct signed 8/16/32-bit add/subtract/multiply nodes. */
 static int calc_try_gpu_s32_binary(
     const FlatMathGpuIr *ir, const FlatValue *vars, int var_count,
     const char (*var_names)[64], FlatStringPool *pool, FlatCollectionPool *coll,
@@ -527,8 +527,11 @@ static int calc_try_gpu_s32_binary(
     const FlatMathGpuIrNode *root, *left, *right;
     int ai, bi = -1, length_a, length_b, i;
     int right_is_scalar = 0;
+    FlatNumStor storage = FLAT_NUM_STOR_F64;
+    FlatSlotTypeKind slot_kind = FLAT_SLOT_TYPE_S32;
+    uint32_t width = 32;
     uint32_t operation;
-    struct { uint32_t count; uint32_t operation; } params;
+    struct { uint32_t count; uint32_t operation; uint32_t width; } params;
     int32_t *a = NULL, *b = NULL, *result = NULL;
     FlatValue *items = NULL;
     uint32_t list_id, count;
@@ -574,6 +577,7 @@ static int calc_try_gpu_s32_binary(
         (size_t)length_a > SIZE_MAX / sizeof(*a)) return -1;
     params.count = (uint32_t)length_a;
     params.operation = operation;
+    params.width = 32;
 
     a = (int32_t *)malloc((size_t)length_a * sizeof(*a));
     b = (int32_t *)malloc((size_t)length_a * sizeof(*b));
@@ -591,9 +595,18 @@ static int calc_try_gpu_s32_binary(
             goto cleanup;
         }
         if (right_is_scalar) bv = right->number_value;
-        if (av.tag != VAL_NUMBER || bv.tag != VAL_NUMBER ||
-            flat_number_stor(&av) != FLAT_NUM_STOR_S32 ||
-            flat_number_stor(&bv) != FLAT_NUM_STOR_S32) {
+        if (av.tag != VAL_NUMBER || bv.tag != VAL_NUMBER) {
+            handled = 0;
+            goto cleanup;
+        }
+        if (i == 0) {
+            storage = flat_number_stor(&av);
+            if (storage == FLAT_NUM_STOR_S8) { width = 8; slot_kind = FLAT_SLOT_TYPE_S8; }
+            else if (storage == FLAT_NUM_STOR_S16) { width = 16; slot_kind = FLAT_SLOT_TYPE_S16; }
+            else if (storage == FLAT_NUM_STOR_S32) { width = 32; slot_kind = FLAT_SLOT_TYPE_S32; }
+            else { handled = 0; goto cleanup; }
+        }
+        if (flat_number_stor(&av) != storage || flat_number_stor(&bv) != storage) {
             handled = 0;
             goto cleanup;
         }
@@ -601,6 +614,7 @@ static int calc_try_gpu_s32_binary(
         b[i] = (int32_t)bv.u.number.payload.i64;
     }
 
+    params.width = width;
     count = (uint32_t)length_a;
     status = flat_math_gpu_runtime_create(&runtime, &device_info,
                                           error_text, sizeof error_text);
@@ -633,7 +647,7 @@ static int calc_try_gpu_s32_binary(
         goto cleanup;
     if (gpu_status != 0) goto cleanup;
     for (i = 0; i < length_a; ++i) {
-        if (flat_number_set_for_slot_kind(&items[i], FLAT_SLOT_TYPE_S32, 0,
+        if (flat_number_set_for_slot_kind(&items[i], slot_kind, 0,
                                           (int64_t)result[i], 0.0) != 0) goto cleanup;
     }
     if (flat_list_build(coll, pool, items, length_a, &list_id) != 0) goto cleanup;

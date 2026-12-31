@@ -1,0 +1,9 @@
+suite = "math_gpu"
+id = 72
+desc = "math_gpu.calc_list executes s8 list add through Vulkan"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "math_gpu-calc_list-gpu-s8_add-ok"

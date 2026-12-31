@@ -17,6 +17,7 @@ layout(std430, set = 0, binding = 2) buffer Output {
 layout(std430, set = 0, binding = 3) readonly buffer Parameters {
     uint count;
     uint operation; /* 0 = add, 1 = subtract, 2 = multiply */
+    uint width; /* signed result width: 8, 16, or 32 */
 } params;
 
 void main() {
@@ -28,24 +29,28 @@ void main() {
     int a = input_a.values[index];
     int b = input_b.values[index];
     int value = 0;
+    int minimum = params.width == 8u ? -128 :
+                  params.width == 16u ? -32768 : (-2147483647 - 1);
+    int maximum = params.width == 8u ? 127 :
+                  params.width == 16u ? 32767 : 2147483647;
     bool overflow = false;
 
     /* Check bounds before arithmetic, so signed overflow never occurs in GLSL. */
     if (params.operation == 0u) {
-        overflow = (b > 0 && a > 2147483647 - b) ||
-                   (b < 0 && a < (-2147483647 - 1) - b);
+        overflow = (b > 0 && a > maximum - b) ||
+                   (b < 0 && a < minimum - b);
         if (!overflow) value = a + b;
     } else if (params.operation == 1u) {
-        overflow = (b < 0 && a > 2147483647 + b) ||
-                   (b > 0 && a < (-2147483647 - 1) + b);
+        overflow = (b < 0 && a > maximum + b) ||
+                   (b > 0 && a < minimum + b);
         if (!overflow) value = a - b;
     } else if (params.operation == 2u) {
         if (a > 0) {
-            overflow = (b > 0 && a > 2147483647 / b) ||
-                       (b < 0 && b < (-2147483647 - 1) / a);
+            overflow = (b > 0 && a > maximum / b) ||
+                       (b < 0 && b < minimum / a);
         } else if (a < 0) {
-            overflow = (b > 0 && a < (-2147483647 - 1) / b) ||
-                       (b < 0 && b < 2147483647 / a);
+            overflow = (b > 0 && a < minimum / b) ||
+                       (b < 0 && b < maximum / a);
         }
         if (!overflow) value = a * b;
     } else {

@@ -1,0 +1,10 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  a = [10:s8, -20:s8, 30:s8, 40:s8]
+  b = [2:s8, 2:s8, -3:s8, 2:s8]
+  result = mg.calc_list('a * b')
+  result == [20:s8, -40:s8, -90:s8, 80:s8]
+  out.outln('math_gpu-calc_list-gpu-s8_mul-ok')
+  OK
