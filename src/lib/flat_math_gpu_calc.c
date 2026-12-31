@@ -407,6 +407,7 @@ const char *flat_math_gpu_calc_reason(FlatMathGpuCalcErr err, char *buf, size_t 
     case FLAT_MATH_GPU_CALC_DIVZERO: sub = "math_gpu.calc.divzero"; break;
     case FLAT_MATH_GPU_CALC_RANGE: sub = "math_gpu.calc.range"; break;
     case FLAT_MATH_GPU_CALC_TYPE_STRICT: sub = "type.calc.type"; break;
+    case FLAT_MATH_GPU_CALC_UNSUPPORTED: sub = "math_gpu.calc.gpu_unsupported"; break;
     default: break;
     }
     if (buf && buf_sz > 0) snprintf(buf, buf_sz, "%s", sub);
@@ -518,10 +519,7 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_strict(
     return err;
 }
 
-/* First real Vulkan-backed calc_list path. This deliberately handles only a
- * direct `list_a + list_b` expression whose elements are all s32. Other IR
- * shapes remain on the existing reference evaluator until their GPU kernels
- * are added in subsequent stages. */
+/* GPU implementation currently supports only direct s32 list addition. */
 static int calc_try_gpu_s32_add(
     const FlatMathGpuIr *ir, const FlatValue *vars, int var_count,
     const char (*var_names)[64], FlatStringPool *pool, FlatCollectionPool *coll,
@@ -629,11 +627,13 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_list_lossy(
     char *type_panic, size_t type_panic_sz) {
     FlatMathGpuIr *ir = NULL;
     FlatMathGpuCalcErr err;
-    EvalContext ctx;
-    FlatValue *items = NULL;
-    int length = 0, i;
-    uint32_t list_id;
+    int length = 0;
 
+    (void)var_slot_types;
+    (void)var_has_slot_type;
+    (void)lossy;
+    (void)type_panic;
+    (void)type_panic_sz;
     if (!expr || !vars || !var_names || !pool || !coll || !out)
         return FLAT_MATH_GPU_CALC_SYNTAX;
     err = calc_parse(expr, &ir);
@@ -655,32 +655,9 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_list_lossy(
             return FLAT_MATH_GPU_CALC_RANGE;
         }
     }
-    if (length > 0) {
-        items = (FlatValue *)calloc((size_t)length, sizeof(*items));
-        if (!items) { flat_math_gpu_ir_destroy(ir); return FLAT_MATH_GPU_CALC_RANGE; }
-    }
-    for (i = 0; i < length; i++) {
-        FlatValue value;
-        memset(&ctx, 0, sizeof ctx);
-        ctx.vars = vars; ctx.var_count = var_count; ctx.var_names = var_names;
-        ctx.pool = pool; ctx.coll = coll; ctx.err = FLAT_MATH_GPU_CALC_OK;
-        ctx.var_slot_types = var_slot_types; ctx.var_has_slot_type = var_has_slot_type;
-        ctx.list_mode = 1; ctx.list_index = i; ctx.lossy = lossy != 0;
-        err = calc_eval_ir(ir, &ctx, &value);
-        if (err != FLAT_MATH_GPU_CALC_OK) {
-            if (err == FLAT_MATH_GPU_CALC_TYPE_STRICT && type_panic && type_panic_sz > 0)
-                snprintf(type_panic, type_panic_sz, "%s", ctx.type_panic[0] ? ctx.type_panic : "type.calc.type");
-            free(items); flat_math_gpu_ir_destroy(ir); return err;
-        }
-        items[i] = value;
-    }
-    if (flat_list_build(coll, pool, items, length, &list_id) != 0) {
-        free(items); flat_math_gpu_ir_destroy(ir); return FLAT_MATH_GPU_CALC_RANGE;
-    }
-    flat_value_set_list(out, list_id);
-    free(items);
+    /* No CPU fallback: unsupported expressions must remain visible as GPU gaps. */
     flat_math_gpu_ir_destroy(ir);
-    return FLAT_MATH_GPU_CALC_OK;
+    return FLAT_MATH_GPU_CALC_UNSUPPORTED;
 }
 
 /* Backward-compatible exact mode: precision-losing integer-to-f64 promotion is rejected. */

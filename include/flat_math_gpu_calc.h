@@ -13,7 +13,8 @@ typedef enum {
     FLAT_MATH_GPU_CALC_TYPE,
     FLAT_MATH_GPU_CALC_DIVZERO,
     FLAT_MATH_GPU_CALC_RANGE,
-    FLAT_MATH_GPU_CALC_TYPE_STRICT
+    FLAT_MATH_GPU_CALC_TYPE_STRICT,
+    FLAT_MATH_GPU_CALC_UNSUPPORTED
 } FlatMathGpuCalcErr;
 
 /* Writes a stable math_gpu.calc.* panic sub-reason into buf when sized. */
