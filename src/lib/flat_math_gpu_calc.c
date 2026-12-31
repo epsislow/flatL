@@ -617,7 +617,6 @@ static int calc_try_gpu_s32_binary(
             goto cleanup;
         }
         if (width == 64u) {
-            if (operation == 2u) { handled = 0; goto cleanup; }
             words_per_element = 2;
             a[i * 2] = (uint32_t)av.u.number.payload.u64;
             a[i * 2 + 1] = (uint32_t)(av.u.number.payload.u64 >> 32);

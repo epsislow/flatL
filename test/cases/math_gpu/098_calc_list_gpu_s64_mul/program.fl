@@ -1,0 +1,10 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  a = [3037000499:s64, -9223372036854775808:s64, -7:s64, 3037000499:s64]
+  b = [1:s64, 1:s64, -9:s64, 3037000499:s64]
+  r = mg.calc_list('a * b')
+  r == [3037000499:s64, -9223372036854775808:s64, 63:s64, 9223372030926249001:s64]
+  out.outln('math_gpu-s64-mul-ok')
+  OK

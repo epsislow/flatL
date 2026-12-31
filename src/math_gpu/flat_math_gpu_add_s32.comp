@@ -72,8 +72,59 @@ void main() {
                 bool sign_r = (r_hi & 0x80000000u) != 0u;
                 overflow = (sign_a != sign_b) && (sign_r != sign_a);
             }
+        } else if (params.operation == 2u) {
+            /* 64x64 -> 128 multiplication using 32-bit limbs only.
+             * umulExtended returns each 32x32 product as high/low words. */
+            bool negative = false;
+            uint ma_lo = a_lo, ma_hi = a_hi;
+            uint mb_lo = b_lo, mb_hi = b_hi;
+            if (params.is_unsigned == 0u) {
+                bool na = (a_hi & 0x80000000u) != 0u;
+                bool nb = (b_hi & 0x80000000u) != 0u;
+                negative = na != nb;
+                if (na) {
+                    ma_lo = ~ma_lo + 1u;
+                    ma_hi = ~ma_hi + uint(ma_lo == 0u);
+                }
+                if (nb) {
+                    mb_lo = ~mb_lo + 1u;
+                    mb_hi = ~mb_hi + uint(mb_lo == 0u);
+                }
+            }
+            uint p00_hi, p00_lo, p01_hi, p01_lo;
+            uint p10_hi, p10_lo, p11_hi, p11_lo;
+            umulExtended(ma_lo, mb_lo, p00_hi, p00_lo);
+            umulExtended(ma_lo, mb_hi, p01_hi, p01_lo);
+            umulExtended(ma_hi, mb_lo, p10_hi, p10_lo);
+            umulExtended(ma_hi, mb_hi, p11_hi, p11_lo);
+            uint cross1 = p00_hi + p01_lo;
+            bool c1 = cross1 < p00_hi;
+            uint r_hi = cross1 + p10_lo;
+            bool c2 = r_hi < cross1;
+            bool product_overflow = (p01_hi != 0u) || (p10_hi != 0u) ||
+                                    (p11_hi != 0u) || (p11_lo != 0u) || c1 || c2;
+            uint r_lo = p00_lo;
+            if (params.is_unsigned != 0u) {
+                overflow = product_overflow;
+            } else {
+                /* Signed result must fit [-2^63, 2^63-1]. */
+                if (!negative)
+                    overflow = product_overflow || ((r_hi & 0x80000000u) != 0u);
+                else
+                    overflow = product_overflow ||
+                        ((r_hi & 0x80000000u) != 0u &&
+                         (r_hi != 0x80000000u || r_lo != 0u));
+                if (negative) {
+                    r_lo = ~r_lo + 1u;
+                    r_hi = ~r_hi + uint(r_lo == 0u);
+                }
+            }
+            output_data.values[index * 2u] = r_lo;
+            output_data.values[index * 2u + 1u] = r_hi;
+            if (overflow) atomicOr(output_data.values[params.count * 2u], 1);
+            return;
         } else {
-            overflow = true; /* 64-bit multiply is added in a later stage. */
+            overflow = true;
         }
         if (overflow) atomicOr(output_data.values[params.count * 2u], 1);
         output_data.values[index * 2u] = r_lo;

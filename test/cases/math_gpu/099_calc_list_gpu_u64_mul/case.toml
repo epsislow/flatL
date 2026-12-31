@@ -1,0 +1,9 @@
+suite = "math_gpu"
+id = 99
+desc = "math_gpu u64 shader multiplication"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf ' ' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "math_gpu-u64-mul-ok"
