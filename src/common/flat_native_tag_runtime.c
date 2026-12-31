@@ -279,6 +279,11 @@ static int validate_tokens_for_native(uint16_t native_id, const char tokens[][FL
         return tag_policy_sort_order(native_id, tokens, n);
     case FLAT_NATIVE_LIST_VALUES_TO:
         return tag_policy_values_to(tokens, n);
+    case FLAT_NATIVE_LIST_RANGE:
+        return tag_policy_numeric_only(native_id, tokens, n) == 0 && n == 1 &&
+                       numeric_type_token_count(tokens, n) == 1
+                   ? 0
+                   : -1;
     case FLAT_NATIVE_BYTES_READ:
     case FLAT_NATIVE_BYTES_WRITE:
         return tag_policy_bytes(tokens, n);

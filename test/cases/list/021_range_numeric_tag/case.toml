@@ -1,0 +1,8 @@
+suite = "list"
+id = 32
+desc = "list.range builds values with an explicit numeric element type"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "{root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0

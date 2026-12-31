@@ -1,5 +1,6 @@
 #include "flat_list_shape.h"
 #include "flat_number.h"
+#include "flat_number.h"
 #include "flat_native_mod.h"
 #include "flat_native_tag.h"
 #include "flat_native_util.h"
@@ -952,7 +953,7 @@ static int parse_nonneg_int_expr(FlatNativeCtx *ctx, const char *expr, int *out)
 
 /* 0 ok; -2 step; -3 elems overflow; -1 other (full/build) */
 static int build_range_list(FlatNativeCtx *ctx, double start, double stop, double step,
-                            uint32_t *out_id) {
+                            const FlatSlotType *element_type, uint32_t *out_id) {
     FlatValue *items = NULL;
     int n;
     int i;
@@ -989,7 +990,23 @@ static int build_range_list(FlatNativeCtx *ctx, double start, double stop, doubl
     }
     x = start;
     for (i = 0; i < n; i++) {
-        flat_value_set_number(&items[i], x);
+        if (element_type) {
+            FlatValue source;
+            char panic[96] = {0};
+            if (flat_value_set_number(&source, x) != 0 ||
+                flat_number_coerce_for_slot(&source, element_type->kind, &items[i], panic,
+                                            sizeof panic) != 0) {
+                if (ctx->panic_detail[0] == '\0') {
+                    snprintf(ctx->panic_detail, sizeof ctx->panic_detail, "%.63s",
+                             panic[0] ? panic : "list.range.type");
+                }
+                free(items);
+                return -4;
+            }
+        } else if (flat_value_set_number(&items[i], x) != 0) {
+            free(items);
+            return -1;
+        }
         x += step;
     }
     i = flat_list_build(ctx->coll, ctx->pool, items, n, out_id);
@@ -1005,6 +1022,8 @@ int flat_native_list_range(FlatNativeCtx *ctx) {
     double step = 1.0;
     uint32_t id;
     int brc;
+    FlatSlotType element_type;
+    int has_element_type = 0;
 
     if (!ctx->inner || !ctx->out || !ctx->io_status || !ctx->coll) {
         return list_fail(ctx, "list.range");
@@ -1018,6 +1037,16 @@ int flat_native_list_range(FlatNativeCtx *ctx) {
         return list_fail(ctx, "list.range.args");
     }
     *ctx->io_status = FLAT_IO_OK;
+    if (flat_native_tag_resolve_type(ctx, FLAT_NATIVE_LIST_RANGE, &element_type,
+                                     &has_element_type) != 0) {
+        free(inner_buf);
+        return list_fail(ctx, "type.tag.not_accepted");
+    }
+    if (has_element_type &&
+        (!flat_slot_type_is_numeric(&element_type) || element_type.list_rank != 0)) {
+        free(inner_buf);
+        return list_fail(ctx, "type.tag.not_accepted");
+    }
     if (argc == 1) {
         if (parse_whole_number_expr(ctx, parts[0], &stop) != 0) {
             free(inner_buf);
@@ -1037,13 +1066,16 @@ int flat_native_list_range(FlatNativeCtx *ctx) {
             return list_fail(ctx, "list.range.args");
         }
     }
-    brc = build_range_list(ctx, start, stop, step, &id);
+    brc = build_range_list(ctx, start, stop, step, has_element_type ? &element_type : NULL, &id);
     free(inner_buf);
     if (brc == -2) {
         return list_fail(ctx, "list.range.step");
     }
     if (brc == -3) {
         return list_fail(ctx, "list.elems");
+    }
+    if (brc == -4) {
+        return list_fail(ctx, ctx->panic_detail[0] ? ctx->panic_detail : "list.range.type");
     }
     if (brc != 0) {
         return list_fail(ctx, "list.full");

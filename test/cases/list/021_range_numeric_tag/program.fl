@@ -1,0 +1,12 @@
+use native list with L
+
+#main
+  L.range(5; s32) -> xs
+  L.len(xs) == 5
+  L.get(xs, 0) == 0:s32
+  L.get(xs, 4) == 4:s32
+  L.range(2, 8, 2; u16) -> ys
+  L.len(ys) == 3
+  L.get(ys, 0) == 2:u16
+  L.get(ys, 2) == 6:u16
+  OK
