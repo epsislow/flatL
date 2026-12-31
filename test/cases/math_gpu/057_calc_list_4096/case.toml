@@ -1,0 +1,9 @@
+suite = "math_gpu"
+id = 57
+desc = "math_gpu.calc_list evaluates 4096 elements"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "math_gpu-calc_list-4096-ok"

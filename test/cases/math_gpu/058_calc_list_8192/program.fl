@@ -1,0 +1,17 @@
+@list:maxElements -1
+@list:maxLive -1
+
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  L.range(8192) -> a
+  result = mg.calc_list('(a >= 4096) * 2 + (a < 4096)')
+  L.len(result) == 8192
+  result[0] == 1:s32
+  result[4095] == 1:s32
+  result[4096] == 2:s32
+  result[8191] == 2:s32
+  out.outln('math_gpu-calc_list-8192-ok')
+  OK
