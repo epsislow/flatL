@@ -664,7 +664,11 @@ static int calc_try_gpu_s32_binary(
             goto cleanup;
         }
         if (i == 0) {
-            storage = flat_number_stor(&av);
+            /* The list operand defines the result storage.  In particular,
+             * for a scalar-left expression such as `10 - values`, `av` is
+             * the scalar literal (normally F64) while `bv` is the typed
+             * list element (for example S32). */
+            storage = flat_number_stor(list_is_left ? &av : &bv);
             switch (storage) {
             case FLAT_NUM_STOR_S8: width = 8; slot_kind = FLAT_SLOT_TYPE_S8; break;
             case FLAT_NUM_STOR_S16: width = 16; slot_kind = FLAT_SLOT_TYPE_S16; break;
