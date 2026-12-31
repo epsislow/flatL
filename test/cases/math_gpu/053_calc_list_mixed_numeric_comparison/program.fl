@@ -1,0 +1,13 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  a = [2:s32, 8:s32]
+  b = [2.5:f32, 7.5:f32]
+  c = [10:s32, 10:s32]
+  result = mg.calc_list('(a > b) + c')
+  L.get(result, 0) == 10:s32
+  L.get(result, 1) == 11:s32
+  out.outln('math_gpu-calc_list_mixed_numeric_comparison-ok')
+  OK

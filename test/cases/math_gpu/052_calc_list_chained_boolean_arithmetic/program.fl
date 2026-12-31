@@ -1,0 +1,13 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  a = [1:s32, 9:s32]
+  b = [3:s32, 2:s32]
+  c = [4:s32, 5:s32]
+  result = mg.calc_list('((a > b) + (b < c)) * 3')
+  L.get(result, 0) == 3:s32
+  L.get(result, 1) == 3:s32
+  out.outln('math_gpu-calc_list_chained_boolean_arithmetic-ok')
+  OK

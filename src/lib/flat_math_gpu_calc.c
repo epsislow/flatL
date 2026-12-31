@@ -331,6 +331,26 @@ static FlatValue eval_node(const FlatMathGpuIr *ir, int index, EvalContext *ctx,
     if (ctx->err != FLAT_MATH_GPU_CALC_OK) return number_zero();
     b = eval_node(ir, node->right, ctx, depth + 1);
     if (ctx->err != FLAT_MATH_GPU_CALC_OK) return number_zero();
+    if (node->op == FLAT_MATH_GPU_IR_LT || node->op == FLAT_MATH_GPU_IR_LE ||
+        node->op == FLAT_MATH_GPU_IR_GT || node->op == FLAT_MATH_GPU_IR_GE ||
+        node->op == FLAT_MATH_GPU_IR_EQ || node->op == FLAT_MATH_GPU_IR_NE) {
+        int cmp;
+        da = number_as_double(&a);
+        db = number_as_double(&b);
+        if (da < db) cmp = -1;
+        else if (da > db) cmp = 1;
+        else cmp = 0;
+        switch (node->op) {
+        case FLAT_MATH_GPU_IR_LT: dr = cmp < 0; break;
+        case FLAT_MATH_GPU_IR_LE: dr = cmp <= 0; break;
+        case FLAT_MATH_GPU_IR_GT: dr = cmp > 0; break;
+        case FLAT_MATH_GPU_IR_GE: dr = cmp >= 0; break;
+        case FLAT_MATH_GPU_IR_EQ: dr = cmp == 0; break;
+        default: dr = cmp != 0; break;
+        }
+        flat_number_set_for_slot_kind(&result, FLAT_SLOT_TYPE_S32, 0, (int64_t)dr, 0.0);
+        return result;
+    }
     {
         int typed = typed_integer_binary(node->op, &a, &b, &result);
         if (typed == -2) { set_err(ctx, FLAT_MATH_GPU_CALC_DIVZERO); return number_zero(); }

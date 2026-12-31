@@ -1,0 +1,21 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  a = [2:s32, 5:s32, 8:s32]
+  b = [5:s32, 5:s32, 5:s32]
+  lt = mg.calc_list('a < b')
+  le = mg.calc_list('a <= b')
+  eq = mg.calc_list('a == b')
+  ne = mg.calc_list('a != b')
+  gt = mg.calc_list('a > b')
+  ge = mg.calc_list('a >= b')
+  L.get(lt, 0) == 1:s32 and L.get(lt, 2) == 0:s32
+  L.get(le, 0) == 1:s32 and L.get(le, 1) == 1:s32
+  L.get(eq, 1) == 1:s32 and L.get(eq, 0) == 0:s32
+  L.get(ne, 0) == 1:s32 and L.get(ne, 1) == 0:s32
+  L.get(gt, 2) == 1:s32 and L.get(gt, 0) == 0:s32
+  L.get(ge, 1) == 1:s32 and L.get(ge, 0) == 0:s32
+  out.outln('math_gpu-calc_list_comparison_operators-ok')
+  OK

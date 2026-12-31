@@ -141,7 +141,7 @@ static int mul(Parser *p) {
         int b = unary(p); if (b < 0) return -1; a = make_op(p, op, a, b); if (a < 0) return -1;
     } return a;
 }
-static int expr(Parser *p) {
+static int additive(Parser *p) {
     int a = mul(p); if (a < 0) return -1;
     for (;;) { ws(p); FlatMathGpuIrOp op;
         if (*p->p == '+') { op = FLAT_MATH_GPU_IR_ADD; p->p++; }
@@ -149,6 +149,25 @@ static int expr(Parser *p) {
         else break;
         int b = mul(p); if (b < 0) return -1; a = make_op(p, op, a, b); if (a < 0) return -1;
     } return a;
+}
+static int expr(Parser *p) {
+    int a = additive(p);
+    if (a < 0) return -1;
+    for (;;) {
+        ws(p);
+        FlatMathGpuIrOp op;
+        size_t n = 0;
+        if (p->p[0] == '<' && p->p[1] == '=') { op = FLAT_MATH_GPU_IR_LE; n = 2; }
+        else if (p->p[0] == '>' && p->p[1] == '=') { op = FLAT_MATH_GPU_IR_GE; n = 2; }
+        else if (p->p[0] == '=' && p->p[1] == '=') { op = FLAT_MATH_GPU_IR_EQ; n = 2; }
+        else if (p->p[0] == '!' && p->p[1] == '=') { op = FLAT_MATH_GPU_IR_NE; n = 2; }
+        else if (*p->p == '<') { op = FLAT_MATH_GPU_IR_LT; n = 1; }
+        else if (*p->p == '>') { op = FLAT_MATH_GPU_IR_GT; n = 1; }
+        else break;
+        p->p += n;
+        { int b = additive(p); if (b < 0) return -1; a = make_op(p, op, a, b); if (a < 0) return -1; }
+    }
+    return a;
 }
 
 FlatMathGpuIrErr flat_math_gpu_ir_parse(const char *source, FlatMathGpuIr **out) {

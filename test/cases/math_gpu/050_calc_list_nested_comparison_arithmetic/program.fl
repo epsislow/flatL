@@ -1,0 +1,15 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  a = [2:s32, 8:s32]
+  b = [3:s32, 4:s32]
+  c = [2:s32, 5:s32]
+  d = [4:s32, 2:s32]
+  e = [10:s32, 20:s32]
+  result = mg.calc_list('((a + b) > (c * d)) + e')
+  L.get(result, 0) == 10:s32
+  L.get(result, 1) == 21:s32
+  out.outln('math_gpu-calc_list_nested_comparison_arithmetic-ok')
+  OK
