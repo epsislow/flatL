@@ -1,0 +1,12 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  values = [2:s32, 4:s32, 6:s32]
+  result = mg.calc_list('values * 3')
+  L.get(result, 0) == 6:s32
+  L.get(result, 1) == 12:s32
+  L.get(result, 2) == 18:s32
+  out.outln('math_gpu-scalar-right-ok')
+  OK

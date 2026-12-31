@@ -1,0 +1,12 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  values = [1:s32, 2:s32, 3:s32]
+  result = mg.calc_list('10 - values')
+  L.get(result, 0) == 9:s32
+  L.get(result, 1) == 8:s32
+  L.get(result, 2) == 7:s32
+  out.outln('math_gpu-scalar-left-ok')
+  OK

@@ -1,0 +1,11 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  a = []
+  b = []
+  result = mg.calc_list('a + b')
+  L.len(result) == 0
+  out.outln('math_gpu-two-empty-ok')
+  OK
