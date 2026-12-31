@@ -19,6 +19,7 @@ layout(std430, set = 0, binding = 3) readonly buffer Parameters {
     uint operation; /* 0 = add, 1 = subtract, 2 = multiply */
     uint width; /* integer width: 8, 16, or 32 */
     uint is_unsigned;
+    uint is_float;
 } params;
 
 void main() {
@@ -31,6 +32,23 @@ void main() {
     uint ub = input_b.values[index];
     uint uvalue = 0u;
     bool overflow = false;
+
+    /* f32 arithmetic is performed by the GPU. Inputs and outputs are
+     * transported as their IEEE-754 bit patterns in uint storage buffers. */
+    if (params.is_float != 0u) {
+        float a = uintBitsToFloat(ua);
+        float b = uintBitsToFloat(ub);
+        float value = 0.0;
+        if (params.operation == 0u) value = a + b;
+        else if (params.operation == 1u) value = a - b;
+        else if (params.operation == 2u) value = a * b;
+        else overflow = true;
+        overflow = overflow || isnan(value) || isinf(value);
+        if (!overflow) uvalue = floatBitsToUint(value);
+        if (overflow) atomicOr(output_data.values[params.count], 1);
+        output_data.values[index] = uvalue;
+        return;
+    }
 
     /* 64-bit values are represented as little-endian pairs of uint32 words.
      * This path deliberately uses no shaderInt64 capability. */

@@ -532,7 +532,7 @@ static int calc_try_gpu_s32_binary(
     uint32_t width = 32, is_unsigned = 0;
     uint32_t words_per_element = 1;
     uint32_t operation;
-    struct { uint32_t count; uint32_t operation; uint32_t width; uint32_t is_unsigned; } params;
+    struct { uint32_t count; uint32_t operation; uint32_t width; uint32_t is_unsigned; uint32_t is_float; } params;
     uint32_t *a = NULL, *b = NULL, *result = NULL;
     FlatValue *items = NULL;
     uint32_t list_id, count;
@@ -577,6 +577,7 @@ static int calc_try_gpu_s32_binary(
     params.count = (uint32_t)length_a;
     params.operation = operation;
     params.width = 32;
+    params.is_float = 0;
 
     a = (uint32_t *)malloc((size_t)length_a * 2u * sizeof(*a));
     b = (uint32_t *)malloc((size_t)length_a * 2u * sizeof(*b));
@@ -604,6 +605,7 @@ static int calc_try_gpu_s32_binary(
             case FLAT_NUM_STOR_S8: width = 8; slot_kind = FLAT_SLOT_TYPE_S8; break;
             case FLAT_NUM_STOR_S16: width = 16; slot_kind = FLAT_SLOT_TYPE_S16; break;
             case FLAT_NUM_STOR_S32: width = 32; slot_kind = FLAT_SLOT_TYPE_S32; break;
+            case FLAT_NUM_STOR_F32: width = 32; slot_kind = FLAT_SLOT_TYPE_F32; params.is_float = 1; break;
             case FLAT_NUM_STOR_U8: width = 8; is_unsigned = 1; slot_kind = FLAT_SLOT_TYPE_U8; break;
             case FLAT_NUM_STOR_U16: width = 16; is_unsigned = 1; slot_kind = FLAT_SLOT_TYPE_U16; break;
             case FLAT_NUM_STOR_U32: width = 32; is_unsigned = 1; slot_kind = FLAT_SLOT_TYPE_U32; break;
@@ -622,6 +624,9 @@ static int calc_try_gpu_s32_binary(
             a[i * 2 + 1] = (uint32_t)(av.u.number.payload.u64 >> 32);
             b[i * 2] = (uint32_t)bv.u.number.payload.u64;
             b[i * 2 + 1] = (uint32_t)(bv.u.number.payload.u64 >> 32);
+        } else if (params.is_float) {
+            memcpy(&a[i], &av.u.number.payload.f32, sizeof(uint32_t));
+            memcpy(&b[i], &bv.u.number.payload.f32, sizeof(uint32_t));
         } else if (is_unsigned) {
             a[i] = (uint32_t)av.u.number.payload.u64;
             b[i] = (uint32_t)bv.u.number.payload.u64;
@@ -669,7 +674,11 @@ static int calc_try_gpu_s32_binary(
         uint64_t raw = width == 64u ?
             ((uint64_t)result[i * 2 + 1] << 32) | (uint64_t)result[i * 2] :
             (uint64_t)result[i];
-        if (flat_number_set_for_slot_kind(&items[i], slot_kind,
+        if (params.is_float) {
+            float f;
+            memcpy(&f, &result[i], sizeof f);
+            flat_number_set_decimal_f32(&items[i], f);
+        } else if (flat_number_set_for_slot_kind(&items[i], slot_kind,
                 is_unsigned ? raw : 0u,
                 is_unsigned ? 0 : (int64_t)raw, 0.0) != 0) goto cleanup;
     }
