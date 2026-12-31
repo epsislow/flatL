@@ -1,0 +1,13 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  a = [8.5:f64, -4.0:f64, 10000000000000000.0:f64]
+  b = [1.25:f64, 2.5:f64, 2.0:f64]
+  result = mg.calc_list('a - b')
+  L.get(result, 0) == 7.25:f64
+  L.get(result, 1) == -6.5:f64
+  L.get(result, 2) == 9999999999999998.0:f64
+  out.outln('math_gpu-f64-sub-ok')
+  OK

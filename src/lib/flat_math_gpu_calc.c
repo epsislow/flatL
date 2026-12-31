@@ -4,6 +4,7 @@
 #include "flat_math_gpu_ir.h"
 #include "flat_math_gpu_runtime.h"
 #include "flat_math_gpu_add_s32_spv.h"
+#include "flat_math_gpu_f64_spv.h"
 #include "flat_native_util.h"
 #include "flat_obj_path.h"
 #include "flat_slot_type.h"
@@ -606,6 +607,7 @@ static int calc_try_gpu_s32_binary(
             case FLAT_NUM_STOR_S16: width = 16; slot_kind = FLAT_SLOT_TYPE_S16; break;
             case FLAT_NUM_STOR_S32: width = 32; slot_kind = FLAT_SLOT_TYPE_S32; break;
             case FLAT_NUM_STOR_F32: width = 32; slot_kind = FLAT_SLOT_TYPE_F32; params.is_float = 1; break;
+            case FLAT_NUM_STOR_F64: width = 64; slot_kind = FLAT_SLOT_TYPE_F64; params.is_float = 1; break;
             case FLAT_NUM_STOR_U8: width = 8; is_unsigned = 1; slot_kind = FLAT_SLOT_TYPE_U8; break;
             case FLAT_NUM_STOR_U16: width = 16; is_unsigned = 1; slot_kind = FLAT_SLOT_TYPE_U16; break;
             case FLAT_NUM_STOR_U32: width = 32; is_unsigned = 1; slot_kind = FLAT_SLOT_TYPE_U32; break;
@@ -618,7 +620,11 @@ static int calc_try_gpu_s32_binary(
             handled = 0;
             goto cleanup;
         }
-        if (width == 64u) {
+        if (params.is_float && width == 64u) {
+            words_per_element = 2;
+            memcpy(&a[i * 2], &av.u.number.payload.f64, sizeof(uint64_t));
+            memcpy(&b[i * 2], &bv.u.number.payload.f64, sizeof(uint64_t));
+        } else if (width == 64u) {
             words_per_element = 2;
             a[i * 2] = (uint32_t)av.u.number.payload.u64;
             a[i * 2 + 1] = (uint32_t)(av.u.number.payload.u64 >> 32);
@@ -642,8 +648,17 @@ static int calc_try_gpu_s32_binary(
     status = flat_math_gpu_runtime_create(&runtime, &device_info,
                                           error_text, sizeof error_text);
     if (status != FLAT_MATH_GPU_OK) goto cleanup;
-    status = flat_math_gpu_pipeline_create(runtime, flat_math_gpu_add_s32_spv,
-        flat_math_gpu_add_s32_spv_size, 4, &pipeline, error_text, sizeof error_text);
+    if (storage == FLAT_NUM_STOR_F64) {
+        if (!flat_math_gpu_runtime_supports_float64(runtime)) {
+            handled = 0;
+            goto cleanup;
+        }
+        status = flat_math_gpu_pipeline_create(runtime, flat_math_gpu_f64_spv,
+            flat_math_gpu_f64_spv_size, 4, &pipeline, error_text, sizeof error_text);
+    } else {
+        status = flat_math_gpu_pipeline_create(runtime, flat_math_gpu_add_s32_spv,
+            flat_math_gpu_add_s32_spv_size, 4, &pipeline, error_text, sizeof error_text);
+    }
     if (status != FLAT_MATH_GPU_OK) goto cleanup;
     for (i = 0; i < 4; ++i) {
         uint64_t words = (uint64_t)length_a * words_per_element;
@@ -674,7 +689,11 @@ static int calc_try_gpu_s32_binary(
         uint64_t raw = width == 64u ?
             ((uint64_t)result[i * 2 + 1] << 32) | (uint64_t)result[i * 2] :
             (uint64_t)result[i];
-        if (params.is_float) {
+        if (params.is_float && width == 64u) {
+            double d;
+            memcpy(&d, &result[i * 2], sizeof d);
+            flat_number_set_decimal_f64(&items[i], d);
+        } else if (params.is_float) {
             float f;
             memcpy(&f, &result[i], sizeof f);
             flat_number_set_decimal_f32(&items[i], f);

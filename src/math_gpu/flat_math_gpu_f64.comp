@@ -1,0 +1,40 @@
+#version 450
+#extension GL_ARB_gpu_shader_fp64 : require
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer InputA { uint values[]; } input_a;
+layout(std430, set = 0, binding = 1) readonly buffer InputB { uint values[]; } input_b;
+layout(std430, set = 0, binding = 2) buffer Output { uint values[]; } output_data;
+layout(std430, set = 0, binding = 3) readonly buffer Parameters {
+    uint count;
+    uint operation;
+    uint width;
+    uint is_unsigned;
+    uint is_float;
+} params;
+
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= params.count) return;
+
+    double a = packDouble2x32(uvec2(input_a.values[index * 2u], input_a.values[index * 2u + 1u]));
+    double b = packDouble2x32(uvec2(input_b.values[index * 2u], input_b.values[index * 2u + 1u]));
+    double value;
+    if (params.operation == 0u) value = a + b;
+    else if (params.operation == 1u) value = a - b;
+    else if (params.operation == 2u) value = a * b;
+    else {
+        atomicOr(output_data.values[params.count * 2u], 1u);
+        return;
+    }
+
+    if (isnan(value) || isinf(value)) {
+        atomicOr(output_data.values[params.count * 2u], 1u);
+        return;
+    }
+
+    uvec2 bits = unpackDouble2x32(value);
+    output_data.values[index * 2u] = bits.x;
+    output_data.values[index * 2u + 1u] = bits.y;
+}
