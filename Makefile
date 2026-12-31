@@ -2288,6 +2288,8 @@ MATH_GPU_011_BIN = $(MATH_GPU_TEST_DIR)/011_buffer_memory/buffer_memory
 MATH_GPU_012_SPV = $(MATH_GPU_TEST_DIR)/012_runtime_dispatch/dispatch.spv
 MATH_GPU_ADD_S32_SHADER = src/math_gpu/flat_math_gpu_add_s32.comp
 MATH_GPU_ADD_S32_SPV_HEADER = src/lib/flat_math_gpu_add_s32_spv.h
+MATH_GPU_IR_S32_SHADER = src/math_gpu/flat_math_gpu_ir_s32.comp
+MATH_GPU_IR_S32_SPV_HEADER = src/lib/flat_math_gpu_ir_s32_spv.h
 MATH_GPU_F64_SHADER = src/math_gpu/flat_math_gpu_f64.comp
 MATH_GPU_F64_SPV_HEADER = src/lib/flat_math_gpu_f64_spv.h
 MATH_GPU_012_BIN = $(MATH_GPU_TEST_DIR)/012_runtime_dispatch/runtime_dispatch
@@ -2390,12 +2392,22 @@ run-math-gpu-011: test-math-gpu-011
 # Runtime-owned compute pipeline and fence-backed dispatch through FlatL buffers.
 # Developer-only target: regenerate the checked-in embedded SPIR-V header.
 # Normal builds consume the header and do not require glslangValidator.
-.PHONY: math_gpu_shader
-math_gpu_shader: $(MATH_GPU_ADD_S32_SHADER) $(MATH_GPU_F64_SHADER) tools/embed_spirv.js
+.PHONY: math_gpu_shader math_gpu_ir_s32_shader
+math_gpu_ir_s32_shader: $(MATH_GPU_IR_S32_SHADER) tools/embed_spirv.js
+	node tools/embed_spirv.js --compiler "$(MATH_GPU_GLSLANG)" \
+		--input "$(MATH_GPU_IR_S32_SHADER)" \
+		--output "$(MATH_GPU_IR_S32_SPV_HEADER)" \
+		--symbol flat_math_gpu_ir_s32_spv --guard FLAT_MATH_GPU_IR_S32_SPV_H
+
+math_gpu_shader: $(MATH_GPU_ADD_S32_SHADER) $(MATH_GPU_IR_S32_SHADER) $(MATH_GPU_F64_SHADER) tools/embed_spirv.js
 	node tools/embed_spirv.js --compiler "$(MATH_GPU_GLSLANG)" \
 		--input "$(MATH_GPU_ADD_S32_SHADER)" \
 		--output "$(MATH_GPU_ADD_S32_SPV_HEADER)" \
 		--symbol flat_math_gpu_add_s32_spv
+	node tools/embed_spirv.js --compiler "$(MATH_GPU_GLSLANG)" \
+		--input "$(MATH_GPU_IR_S32_SHADER)" \
+		--output "$(MATH_GPU_IR_S32_SPV_HEADER)" \
+		--symbol flat_math_gpu_ir_s32_spv --guard FLAT_MATH_GPU_IR_S32_SPV_H
 	node tools/embed_spirv.js --compiler "$(MATH_GPU_GLSLANG)" \
 		--input "$(MATH_GPU_F64_SHADER)" \
 		--output "$(MATH_GPU_F64_SPV_HEADER)" \

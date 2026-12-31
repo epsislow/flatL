@@ -1,0 +1,118 @@
+#version 450
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer InputValues { uint values[]; } input_data;
+layout(std430, set = 0, binding = 1) readonly buffer ReservedInput { uint values[]; } reserved_input;
+layout(std430, set = 0, binding = 2) buffer OutputValues { uint values[]; } output_data;
+layout(std430, set = 0, binding = 3) readonly buffer Program {
+    uint count;
+    uint instruction_count;
+    uint input_word_count;
+    uint reserved0;
+    uint reserved1;
+    uint code[];
+} program_data;
+
+struct Value { int i; float f; uint is_float; };
+
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= program_data.count) return;
+
+    Value stack[128];
+    uint sp = 0u;
+    bool failed = false;
+
+    for (uint pc = 0u; pc < program_data.instruction_count && !failed; ++pc) {
+        uint op = program_data.code[pc * 3u];
+        uint arg = program_data.code[pc * 3u + 1u];
+        uint aux = program_data.code[pc * 3u + 2u];
+        Value a, b, r;
+        r.i = 0; r.f = 0.0; r.is_float = 0u;
+
+        if (op == 1u || op == 2u) { /* constant integer / float */
+            if (sp >= 128u) { failed = true; break; }
+            r.is_float = op == 2u ? 1u : 0u;
+            if (r.is_float != 0u) r.f = uintBitsToFloat(arg); else r.i = int(arg);
+            stack[sp++] = r;
+            continue;
+        }
+        if (op == 3u || op == 4u) { /* list input integer / float */
+            if (sp >= 128u || arg + index >= program_data.input_word_count) { failed = true; break; }
+            uint raw = input_data.values[arg + index];
+            r.is_float = op == 4u ? 1u : 0u;
+            if (r.is_float != 0u) r.f = uintBitsToFloat(raw); else r.i = int(raw);
+            stack[sp++] = r;
+            continue;
+        }
+        if (op == 5u) { /* unary minus */
+            if (sp < 1u) { failed = true; break; }
+            a = stack[sp - 1u];
+            if (a.is_float != 0u) a.f = -a.f;
+            else if (a.i == (-2147483647 - 1)) failed = true;
+            else a.i = -a.i;
+            stack[sp - 1u] = a;
+            continue;
+        }
+        if (sp < 2u) { failed = true; break; }
+        b = stack[--sp]; a = stack[--sp];
+
+        if (op >= 10u && op <= 15u) { /* comparisons */
+            bool result = false;
+            if (a.is_float != 0u || b.is_float != 0u) {
+                float x = a.is_float != 0u ? a.f : float(a.i);
+                float y = b.is_float != 0u ? b.f : float(b.i);
+                if (op == 10u) result = x < y;
+                else if (op == 11u) result = x <= y;
+                else if (op == 12u) result = x > y;
+                else if (op == 13u) result = x >= y;
+                else if (op == 14u) result = x == y;
+                else result = x != y;
+            } else {
+                if (op == 10u) result = a.i < b.i;
+                else if (op == 11u) result = a.i <= b.i;
+                else if (op == 12u) result = a.i > b.i;
+                else if (op == 13u) result = a.i >= b.i;
+                else if (op == 14u) result = a.i == b.i;
+                else result = a.i != b.i;
+            }
+            r.i = result ? 1 : 0;
+            stack[sp++] = r;
+            continue;
+        }
+
+        if (a.is_float != 0u || b.is_float != 0u) { failed = true; break; }
+        if (op == 6u) { /* add */
+            if ((b.i > 0 && a.i > 2147483647 - b.i) ||
+                (b.i < 0 && a.i < (-2147483647 - 1) - b.i)) failed = true;
+            else r.i = a.i + b.i;
+        } else if (op == 7u) { /* subtract */
+            if ((b.i < 0 && a.i > 2147483647 + b.i) ||
+                (b.i > 0 && a.i < (-2147483647 - 1) + b.i)) failed = true;
+            else r.i = a.i - b.i;
+        } else if (op == 8u) { /* multiply */
+            if (a.i > 0) {
+                if ((b.i > 0 && a.i > 2147483647 / b.i) ||
+                    (b.i < 0 && b.i < (-2147483647 - 1) / a.i)) failed = true;
+            } else if (a.i < 0) {
+                if ((b.i > 0 && a.i < (-2147483647 - 1) / b.i) ||
+                    (b.i < 0 && b.i < 2147483647 / a.i)) failed = true;
+            }
+            if (!failed) r.i = a.i * b.i;
+        } else if (op == 9u) { /* signed modulo */
+            if (b.i == 0 || (a.i == (-2147483647 - 1) && b.i == -1)) failed = true;
+            else r.i = a.i % b.i;
+        } else if (op == 16u) { /* floor modulo */
+            if (b.i == 0 || (a.i == (-2147483647 - 1) && b.i == -1)) failed = true;
+            else {
+                r.i = a.i % b.i;
+                if (r.i != 0 && ((r.i < 0) != (b.i < 0))) r.i += b.i;
+            }
+        } else failed = true;
+        if (!failed) stack[sp++] = r;
+    }
+
+    if (!failed && sp == 1u) output_data.values[index] = uint(stack[0].i);
+    else atomicOr(output_data.values[program_data.count], 1u);
+}
