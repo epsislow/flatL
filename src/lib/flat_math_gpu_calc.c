@@ -567,6 +567,8 @@ static int calc_try_gpu_s32_binary(
     const FlatMathGpuIrNode *root, *left, *right;
     int ai, bi = -1, length_a, length_b, i;
     int right_is_scalar = 0;
+    int left_is_scalar = 0;
+    int list_is_left = 1;
     FlatNumStor storage = FLAT_NUM_STOR_F64;
     FlatSlotTypeKind slot_kind = FLAT_SLOT_TYPE_S32;
     uint32_t width = 32, is_unsigned = 0;
@@ -594,21 +596,32 @@ static int calc_try_gpu_s32_binary(
     else return 0;
     left = flat_math_gpu_ir_node(ir, (size_t)root->left);
     right = flat_math_gpu_ir_node(ir, (size_t)root->right);
-    if (!left || !right || left->op != FLAT_MATH_GPU_IR_VARIABLE) return 0;
-
-    ai = flat_native_find_var(left->text, var_count, var_names);
-    if (ai < 0 || vars[ai].tag != VAL_LIST) return 0;
-    if (flat_list_len(coll, vars[ai].u.coll_id, &length_a) != 0 || length_a <= 0)
-        return 0;
-
-    if (right->op == FLAT_MATH_GPU_IR_VARIABLE) {
+    if (!left || !right) return 0;
+    if (left->op == FLAT_MATH_GPU_IR_VARIABLE) {
+        ai = flat_native_find_var(left->text, var_count, var_names);
+        if (ai < 0 || vars[ai].tag != VAL_LIST) return 0;
+        if (flat_list_len(coll, vars[ai].u.coll_id, &length_a) != 0 || length_a <= 0)
+            return 0;
+        if (right->op == FLAT_MATH_GPU_IR_VARIABLE) {
+            bi = flat_native_find_var(right->text, var_count, var_names);
+            if (bi < 0 || vars[bi].tag != VAL_LIST) return 0;
+            if (flat_list_len(coll, vars[bi].u.coll_id, &length_b) != 0 ||
+                length_a != length_b) return 0;
+        } else if (right->op == FLAT_MATH_GPU_IR_NUMBER) {
+            if (right->number_value.tag != VAL_NUMBER) return 0;
+            right_is_scalar = 1;
+        } else {
+            return 0;
+        }
+    } else if (left->op == FLAT_MATH_GPU_IR_NUMBER &&
+               right->op == FLAT_MATH_GPU_IR_VARIABLE) {
+        if (left->number_value.tag != VAL_NUMBER) return 0;
         bi = flat_native_find_var(right->text, var_count, var_names);
         if (bi < 0 || vars[bi].tag != VAL_LIST) return 0;
-        if (flat_list_len(coll, vars[bi].u.coll_id, &length_b) != 0 ||
-            length_a != length_b) return 0;
-    } else if (right->op == FLAT_MATH_GPU_IR_NUMBER) {
-        if (right->number_value.tag != VAL_NUMBER) return 0;
-        right_is_scalar = 1;
+        if (flat_list_len(coll, vars[bi].u.coll_id, &length_a) != 0 || length_a <= 0)
+            return 0;
+        left_is_scalar = 1;
+        list_is_left = 0;
     } else {
         return 0;
     }
@@ -629,12 +642,23 @@ static int calc_try_gpu_s32_binary(
      * are performed by the Vulkan compute shader. */
     for (i = 0; i < length_a; ++i) {
         FlatValue av, bv;
-        if (flat_list_get(coll, vars[ai].u.coll_id, i, &av) != 0 ||
-            (!right_is_scalar && flat_list_get(coll, vars[bi].u.coll_id, i, &bv) != 0)) {
-            handled = 0;
-            goto cleanup;
+        if (list_is_left) {
+            if (flat_list_get(coll, vars[ai].u.coll_id, i, &av) != 0) {
+                handled = 0;
+                goto cleanup;
+            }
+            if (right_is_scalar) bv = right->number_value;
+            else if (flat_list_get(coll, vars[bi].u.coll_id, i, &bv) != 0) {
+                handled = 0;
+                goto cleanup;
+            }
+        } else {
+            av = left->number_value;
+            if (flat_list_get(coll, vars[bi].u.coll_id, i, &bv) != 0) {
+                handled = 0;
+                goto cleanup;
+            }
         }
-        if (right_is_scalar) bv = right->number_value;
         if (av.tag != VAL_NUMBER || bv.tag != VAL_NUMBER) {
             handled = 0;
             goto cleanup;
@@ -654,6 +678,26 @@ static int calc_try_gpu_s32_binary(
             case FLAT_NUM_STOR_U64: width = 64; is_unsigned = 1; slot_kind = FLAT_SLOT_TYPE_U64; break;
             default: handled = 0; goto cleanup;
             }
+        }
+        if (left_is_scalar) {
+            FlatValue converted;
+            char panic[64];
+            if (flat_number_coerce_for_slot(&av, flat_number_stor_to_slot_kind(storage),
+                    &converted, panic, sizeof panic) != 0) {
+                handled = 0;
+                goto cleanup;
+            }
+            av = converted;
+        }
+        if (right_is_scalar) {
+            FlatValue converted;
+            char panic[64];
+            if (flat_number_coerce_for_slot(&bv, flat_number_stor_to_slot_kind(storage),
+                    &converted, panic, sizeof panic) != 0) {
+                handled = 0;
+                goto cleanup;
+            }
+            bv = converted;
         }
         if (flat_number_stor(&av) != storage || flat_number_stor(&bv) != storage) {
             handled = 0;
