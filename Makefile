@@ -423,7 +423,8 @@ PLUGIN_OBJ_SRCS = src/lib/plugin_obj_entry.c src/lib/mod_obj.c $(PLUGIN_COMMON_S
 PLUGIN_CSV_SRCS = src/lib/plugin_csv_entry.c src/lib/mod_csv.c src/common/flat_csv.c \
                src/common/flat_csv_runtime.c src/common/flat_file.c $(PLUGIN_COMMON_SRCS)
 PLUGIN_MATH_GPU_SRCS = src/lib/plugin_math_gpu_entry.c src/lib/mod_math_gpu.c \
-               src/lib/flat_math_gpu_calc.c src/lib/flat_math_gpu_ir.c $(PLUGIN_COMMON_SRCS)
+               src/lib/flat_math_gpu_runtime.c src/lib/flat_math_gpu_calc.c \
+               src/lib/flat_math_gpu_ir.c $(PLUGIN_COMMON_SRCS)
 ifeq ($(math_gpu),1)
 PLUGIN_TARGET += $(BINDIR)/libflat_math_gpu.so
 endif
@@ -1054,7 +1055,7 @@ $(BINDIR)/libflat_math_mdim.so: $(PLUGIN_MDIM_SRCS) | $(BINDIR)
 
 $(BINDIR)/libflat_math_gpu.so: $(PLUGIN_MATH_GPU_SRCS) | $(BINDIR)
 	@$(call step_begin,plugin-math-gpu)
-	$(CC) $(CFLAGS) -fPIC -shared -o $@ $(PLUGIN_MATH_GPU_SRCS) $(LDFLAGS) -lm
+	$(CC) $(CFLAGS) -fPIC -shared -o $@ $(PLUGIN_MATH_GPU_SRCS) $(LDFLAGS) $(MATH_GPU_LIBS) -lm
 	@$(call step_end)
 
 $(BINDIR)/libflat_math.so: $(PLUGIN_MATH_SRCS) | $(BINDIR)
