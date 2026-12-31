@@ -1,0 +1,17 @@
+@list:maxElements -1
+@list:maxLive -1
+
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  L.range(1100) -> a
+  result = mg.calc_list('(a > 549) + 2')
+  L.len(result) == 1100
+  result[0] == 2:s32
+  result[549] == 2:s32
+  result[550] == 3:s32
+  result[1099] == 3:s32
+  out.outln('math_gpu-calc_list-large-comparison-ok')
+  OK
