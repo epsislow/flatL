@@ -1,0 +1,6 @@
+use native math_gpu with mg
+
+#main
+  values = [-128:s8]
+  result = mg.calc_list('-values')
+  OK

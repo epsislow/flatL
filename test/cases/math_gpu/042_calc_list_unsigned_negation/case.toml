@@ -1,0 +1,10 @@
+suite = "math_gpu"
+id = 42
+desc = "math_gpu.calc_list handles unsigned unary negation rejects nonzero values"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 1
+stderr_contains = "math_gpu.calc.range"
+stdout_contains = "unhandled PANIC"
