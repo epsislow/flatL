@@ -1,0 +1,12 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  values = [7:s32, -7:s32]
+  divisors = [2:s32, 2:s32]
+  result = mg.calc_list('values / divisors')
+  L.get(result, 0) == 3.5:f64
+  L.get(result, 1) == -3.5:f64
+  out.outln('math_gpu-integer-division-f64-ok')
+  OK

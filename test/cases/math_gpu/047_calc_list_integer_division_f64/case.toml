@@ -1,0 +1,9 @@
+suite = "math_gpu"
+id = 47
+desc = "math_gpu.calc_list returns f64 for signed integer division"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "math_gpu-integer-division-f64-ok"

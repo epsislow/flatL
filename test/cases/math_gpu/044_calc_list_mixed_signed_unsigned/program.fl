@@ -1,0 +1,12 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  signed = [10:s32, -20:s32]
+  unsigned = [2:u32, 3:u32]
+  result = mg.calc_list('signed + unsigned')
+  L.get(result, 0) == 12.0:f64
+  L.get(result, 1) == -17.0:f64
+  out.outln('math_gpu-mixed-signed-unsigned-ok')
+  OK
