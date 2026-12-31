@@ -1,0 +1,16 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  empty = []
+  empty_result = mg.calc_list('empty + 7')
+  L.len(empty_result) == 0
+
+  one = [41:s32]
+  one_result = mg.calc_list('one * 2')
+  L.len(one_result) == 1
+  L.get(one_result, 0) == 82:s32
+
+  out.outln('math_gpu-empty-single-ok')
+  OK

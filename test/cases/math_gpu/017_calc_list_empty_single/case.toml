@@ -1,0 +1,9 @@
+suite = "math_gpu"
+id = 17
+desc = "math_gpu.calc_list handles empty and single-element lists"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "math_gpu-empty-single-ok"

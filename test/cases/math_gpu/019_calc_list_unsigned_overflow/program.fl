@@ -1,0 +1,6 @@
+use native math_gpu with mg
+
+#main
+  values = [255:u8]
+  result = mg.calc_list('values + 1:u8')
+  OK
