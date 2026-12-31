@@ -678,9 +678,22 @@ static int calc_try_gpu_s32_binary(
             float f;
             memcpy(&f, &result[i], sizeof f);
             flat_number_set_decimal_f32(&items[i], f);
-        } else if (flat_number_set_for_slot_kind(&items[i], slot_kind,
-                is_unsigned ? raw : 0u,
-                is_unsigned ? 0 : (int64_t)raw, 0.0) != 0) goto cleanup;
+        } else {
+            int64_t signed_raw;
+            if (is_unsigned) {
+                signed_raw = 0;
+            } else if (width == 64u) {
+                signed_raw = (int64_t)raw;
+            } else {
+                /* The shader stores <=32-bit signed results as a uint32
+                 * two's-complement word. Sign-extend before constructing
+                 * the FlatL numeric value. */
+                signed_raw = (int64_t)(int32_t)result[i];
+            }
+            if (flat_number_set_for_slot_kind(&items[i], slot_kind,
+                    is_unsigned ? raw : 0u, signed_raw, 0.0) != 0)
+                goto cleanup;
+        }
     }
     if (flat_list_build(coll, pool, items, length_a, &list_id) != 0) goto cleanup;
     flat_value_set_list(out, list_id);

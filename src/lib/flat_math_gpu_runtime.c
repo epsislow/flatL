@@ -12,6 +12,7 @@ struct FlatMathGpuRuntime {
     VkDevice device;
     VkQueue compute_queue;
     uint32_t queue_family_index;
+    uint32_t shader_float64;
     VkCommandPool command_pool;
     struct FlatMathGpuBuffer *buffers;
     struct FlatMathGpuPipeline *pipelines;
@@ -194,8 +195,15 @@ FlatMathGpuStatus flat_math_gpu_runtime_create(
 
     {
         float priority = 1.0f;
+        VkPhysicalDeviceFeatures supported_features;
+        VkPhysicalDeviceFeatures enabled_features;
         VkDeviceQueueCreateInfo queue_info;
         VkDeviceCreateInfo device_info;
+        memset(&supported_features, 0, sizeof(supported_features));
+        vkGetPhysicalDeviceFeatures(runtime->physical_device, &supported_features);
+        memset(&enabled_features, 0, sizeof(enabled_features));
+        runtime->shader_float64 = supported_features.shaderFloat64 ? 1u : 0u;
+        enabled_features.shaderFloat64 = supported_features.shaderFloat64;
         memset(&queue_info, 0, sizeof(queue_info));
         queue_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
         queue_info.queueFamilyIndex = selected_family;
@@ -205,6 +213,7 @@ FlatMathGpuStatus flat_math_gpu_runtime_create(
         device_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         device_info.queueCreateInfoCount = 1;
         device_info.pQueueCreateInfos = &queue_info;
+        device_info.pEnabledFeatures = &enabled_features;
         result = vkCreateDevice(runtime->physical_device, &device_info, NULL, &runtime->device);
     }
     if (result != VK_SUCCESS) {
@@ -234,6 +243,7 @@ FlatMathGpuStatus flat_math_gpu_runtime_create(
         memset(info, 0, sizeof(*info));
         vkGetPhysicalDeviceProperties(runtime->physical_device, &properties);
         info->api_version = properties.apiVersion;
+        info->shader_float64 = runtime->shader_float64;
         info->queue_family_index = selected_family;
         info->queue_flags = selected_flags;
         (void)snprintf(info->device_name, sizeof(info->device_name), "%s", properties.deviceName);
@@ -659,4 +669,10 @@ done:
     free(writes);
     free(buffer_info);
     return status;
+}
+
+/* Reports whether the selected device supports shaderFloat64 and the runtime
+ * enabled that feature when creating its logical device. */
+int flat_math_gpu_runtime_supports_float64(const FlatMathGpuRuntime *runtime) {
+    return runtime && runtime->shader_float64 != 0u;
 }

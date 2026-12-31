@@ -27,6 +27,7 @@ typedef struct {
     uint32_t api_version;
     uint32_t queue_family_index;
     uint32_t queue_flags;
+    uint32_t shader_float64;
     char device_name[256];
 } FlatMathGpuDeviceInfo;
 
@@ -83,6 +84,10 @@ FlatMathGpuStatus flat_math_gpu_dispatch(
 
 /* Waits for outstanding queue work, then destroys all owned Vulkan objects. */
 void flat_math_gpu_runtime_destroy(FlatMathGpuRuntime *runtime);
+
+/* True when the selected physical device supports shaderFloat64 and the
+ * feature was enabled on the logical device. */
+int flat_math_gpu_runtime_supports_float64(const FlatMathGpuRuntime *runtime);
 
 #ifdef __cplusplus
 }
