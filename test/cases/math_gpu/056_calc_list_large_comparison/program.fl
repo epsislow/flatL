@@ -6,7 +6,7 @@ use native list with L
 use native io with out
 
 #main
-  L.range(1100) -> a
+  L.range(1100; s32) -> a
   result = mg.calc_list('(a > 549) + 2')
   L.len(result) == 1100
   result[0] == 2:s32
