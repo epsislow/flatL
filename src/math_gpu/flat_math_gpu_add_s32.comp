@@ -16,6 +16,7 @@ layout(std430, set = 0, binding = 2) buffer Output {
 
 layout(std430, set = 0, binding = 3) readonly buffer Parameters {
     uint count;
+    uint operation; /* 0 = add, 1 = subtract, 2 = multiply */
 } params;
 
 void main() {
@@ -26,12 +27,32 @@ void main() {
 
     int a = input_a.values[index];
     int b = input_b.values[index];
-    int sum = a + b;
+    int value = 0;
+    bool overflow = false;
 
-    /* Detect signed 32-bit overflow using the sign-bit identity. The extra
-     * output slot at values[count] is a shared status word. */
-    if (((a ^ sum) & (b ^ sum)) < 0) {
-        atomicOr(output_data.values[params.count], 1);
+    /* Check bounds before arithmetic, so signed overflow never occurs in GLSL. */
+    if (params.operation == 0u) {
+        overflow = (b > 0 && a > 2147483647 - b) ||
+                   (b < 0 && a < (-2147483647 - 1) - b);
+        if (!overflow) value = a + b;
+    } else if (params.operation == 1u) {
+        overflow = (b < 0 && a > 2147483647 + b) ||
+                   (b > 0 && a < (-2147483647 - 1) + b);
+        if (!overflow) value = a - b;
+    } else if (params.operation == 2u) {
+        if (a > 0) {
+            overflow = (b > 0 && a > 2147483647 / b) ||
+                       (b < 0 && b < (-2147483647 - 1) / a);
+        } else if (a < 0) {
+            overflow = (b > 0 && a < (-2147483647 - 1) / b) ||
+                       (b < 0 && b < 2147483647 / a);
+        }
+        if (!overflow) value = a * b;
+    } else {
+        overflow = true;
     }
-    output_data.values[index] = sum;
+
+    /* The extra output slot at values[count] is a shared status word. */
+    if (overflow) atomicOr(output_data.values[params.count], 1);
+    output_data.values[index] = value;
 }

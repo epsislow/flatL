@@ -1,0 +1,9 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  values = [20:s32, 30:s32, 40:s32]
+  result = mg.calc_list('values - 5:s32')
+  result == [15:s32, 25:s32, 35:s32]
+  out.outln('math_gpu-calc_list-gpu-s32-sub-scalar-ok')
+  OK

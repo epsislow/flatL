@@ -519,14 +519,16 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_strict(
     return err;
 }
 
-/* GPU implementation currently supports only direct s32 list addition. */
-static int calc_try_gpu_s32_add(
+/* GPU implementation supports direct s32 add/subtract/multiply nodes. */
+static int calc_try_gpu_s32_binary(
     const FlatMathGpuIr *ir, const FlatValue *vars, int var_count,
     const char (*var_names)[64], FlatStringPool *pool, FlatCollectionPool *coll,
     FlatValue *out) {
     const FlatMathGpuIrNode *root, *left, *right;
     int ai, bi = -1, length_a, length_b, i;
     int right_is_scalar = 0;
+    uint32_t operation;
+    struct { uint32_t count; uint32_t operation; } params;
     int32_t *a = NULL, *b = NULL, *result = NULL;
     FlatValue *items = NULL;
     uint32_t list_id, count;
@@ -541,7 +543,11 @@ static int calc_try_gpu_s32_add(
 
     if (!ir || !vars || !var_names || !pool || !coll || !out) return 0;
     root = flat_math_gpu_ir_node(ir, (size_t)flat_math_gpu_ir_root(ir));
-    if (!root || root->op != FLAT_MATH_GPU_IR_ADD) return 0;
+    if (!root) return 0;
+    if (root->op == FLAT_MATH_GPU_IR_ADD) operation = 0;
+    else if (root->op == FLAT_MATH_GPU_IR_SUB) operation = 1;
+    else if (root->op == FLAT_MATH_GPU_IR_MUL) operation = 2;
+    else return 0;
     left = flat_math_gpu_ir_node(ir, (size_t)root->left);
     right = flat_math_gpu_ir_node(ir, (size_t)root->right);
     if (!left || !right || left->op != FLAT_MATH_GPU_IR_VARIABLE) return 0;
@@ -566,6 +572,8 @@ static int calc_try_gpu_s32_add(
     }
     if ((uint64_t)length_a > UINT32_MAX ||
         (size_t)length_a > SIZE_MAX / sizeof(*a)) return -1;
+    params.count = (uint32_t)length_a;
+    params.operation = operation;
 
     a = (int32_t *)malloc((size_t)length_a * sizeof(*a));
     b = (int32_t *)malloc((size_t)length_a * sizeof(*b));
@@ -601,7 +609,7 @@ static int calc_try_gpu_s32_add(
         flat_math_gpu_add_s32_spv_size, 4, &pipeline, error_text, sizeof error_text);
     if (status != FLAT_MATH_GPU_OK) goto cleanup;
     for (i = 0; i < 4; ++i) {
-        uint64_t bytes = i == 3 ? sizeof(count) :
+        uint64_t bytes = i == 3 ? sizeof(params) :
             ((uint64_t)length_a + (i == 2 ? 1u : 0u)) * sizeof(int32_t);
         status = flat_math_gpu_buffer_create(runtime, bytes,
             FLAT_MATH_GPU_BUFFER_STORAGE, &buffers[i], error_text, sizeof error_text);
@@ -613,7 +621,7 @@ static int calc_try_gpu_s32_add(
             (uint64_t)length_a * sizeof(int32_t), error_text, sizeof error_text) != FLAT_MATH_GPU_OK ||
         flat_math_gpu_buffer_write(buffers[2], (uint64_t)length_a * sizeof(int32_t),
             &gpu_status, sizeof gpu_status, error_text, sizeof error_text) != FLAT_MATH_GPU_OK ||
-        flat_math_gpu_buffer_write(buffers[3], 0, &count, sizeof count,
+        flat_math_gpu_buffer_write(buffers[3], 0, &params, sizeof params,
             error_text, sizeof error_text) != FLAT_MATH_GPU_OK) goto cleanup;
     if (flat_math_gpu_dispatch(pipeline, buffers, 4,
             (count + 63u) / 64u, 1, 1, error_text, sizeof error_text) != FLAT_MATH_GPU_OK)
@@ -662,7 +670,7 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_list_lossy(
         return err;
     }
     {
-        int gpu_handled = calc_try_gpu_s32_add(ir, vars, var_count, var_names,
+        int gpu_handled = calc_try_gpu_s32_binary(ir, vars, var_count, var_names,
                                                pool, coll, out);
         if (gpu_handled > 0) {
             flat_math_gpu_ir_destroy(ir);

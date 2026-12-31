@@ -1,0 +1,10 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  a = [20:s32, 30:s32, 40:s32, 50:s32]
+  b = [3:s32, 4:s32, 5:s32, 6:s32]
+  result = mg.calc_list('a - b')
+  result == [17:s32, 26:s32, 35:s32, 44:s32]
+  out.outln('math_gpu-calc_list-gpu-s32-sub-ok')
+  OK

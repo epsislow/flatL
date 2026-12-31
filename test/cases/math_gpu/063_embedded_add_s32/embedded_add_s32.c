@@ -8,6 +8,7 @@
 
 typedef struct {
     uint32_t count;
+    uint32_t operation;
 } FlatMathGpuAddS32Params;
 
 int main(void) {
@@ -46,6 +47,7 @@ int main(void) {
     if (status != FLAT_MATH_GPU_OK) goto failed;
 
     params.count = VALUE_COUNT;
+    params.operation = 0;
     bindings[0] = input_a;
     bindings[1] = input_b;
     bindings[2] = output;
