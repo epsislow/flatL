@@ -32,6 +32,55 @@ void main() {
     uint uvalue = 0u;
     bool overflow = false;
 
+    /* 64-bit values are represented as little-endian pairs of uint32 words.
+     * This path deliberately uses no shaderInt64 capability. */
+    if (params.width == 64u) {
+        uint a_lo = input_a.values[index * 2u];
+        uint a_hi = input_a.values[index * 2u + 1u];
+        uint b_lo = input_b.values[index * 2u];
+        uint b_hi = input_b.values[index * 2u + 1u];
+        uint r_lo = 0u;
+        uint r_hi = 0u;
+        if (params.operation == 0u) {
+            r_lo = a_lo + b_lo;
+            uint carry = uint(r_lo < a_lo);
+            r_hi = a_hi + b_hi;
+            bool high_overflow = r_hi < a_hi;
+            uint before_carry = r_hi;
+            r_hi += carry;
+            high_overflow = high_overflow || (carry != 0u && r_hi < before_carry);
+            if (params.is_unsigned != 0u) {
+                overflow = high_overflow;
+            } else {
+                bool sign_a = (a_hi & 0x80000000u) != 0u;
+                bool sign_b = (b_hi & 0x80000000u) != 0u;
+                bool sign_r = (r_hi & 0x80000000u) != 0u;
+                overflow = (sign_a == sign_b) && (sign_r != sign_a);
+            }
+        } else if (params.operation == 1u) {
+            uint borrow = uint(a_lo < b_lo);
+            r_lo = a_lo - b_lo;
+            uint high_sub = a_hi - b_hi;
+            bool high_underflow = a_hi < b_hi;
+            r_hi = high_sub - borrow;
+            high_underflow = high_underflow || (borrow != 0u && high_sub == 0u);
+            if (params.is_unsigned != 0u) {
+                overflow = high_underflow;
+            } else {
+                bool sign_a = (a_hi & 0x80000000u) != 0u;
+                bool sign_b = (b_hi & 0x80000000u) != 0u;
+                bool sign_r = (r_hi & 0x80000000u) != 0u;
+                overflow = (sign_a != sign_b) && (sign_r != sign_a);
+            }
+        } else {
+            overflow = true; /* 64-bit multiply is added in a later stage. */
+        }
+        if (overflow) atomicOr(output_data.values[params.count * 2u], 1);
+        output_data.values[index * 2u] = r_lo;
+        output_data.values[index * 2u + 1u] = r_hi;
+        return;
+    }
+
     if (params.is_unsigned != 0u) {
         uint maximum = params.width == 8u ? 255u :
                        params.width == 16u ? 65535u : 0xffffffffu;

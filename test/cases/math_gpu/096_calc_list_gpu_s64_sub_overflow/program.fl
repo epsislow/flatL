@@ -1,0 +1,7 @@
+use native math_gpu with mg
+
+#main
+  a = [-9223372036854775808:s64]
+  b = [1:s64]
+  mg.calc_list('a - b')
+  OK
