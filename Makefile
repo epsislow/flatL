@@ -4200,6 +4200,6 @@ MATH_GPU_013_BIN = $(MATH_GPU_TEST_DIR)/013_capabilities/probe_capabilities
 test-math-gpu-013: $(MATH_GPU_013_BIN)
 $(MATH_GPU_013_BIN): test/cases/math_gpu/013_capabilities/probe_capabilities.c Makefile
 	@mkdir -p "$(@D)"
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(VULKAN_CFLAGS) "$<" $(LDFLAGS) $(VULKAN_LIBS) -o "$@"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(VULKAN_CFLAGS) "$<" $(LDFLAGS) $(if $(strip $(VULKAN_LIBS)),$(VULKAN_LIBS),-lvulkan) -o "$@"
 run-math-gpu-013: test-math-gpu-013
 	@"$(MATH_GPU_013_BIN)"
