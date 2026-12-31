@@ -9,6 +9,9 @@
 #include "vm.h"
 #include "flat_runtime.h"
 #include "flat_port.h"
+#if FLAT_WITH_MATH_GPU
+#include "flat_math_gpu_runtime.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,9 +21,26 @@ static void print_version(void) {
     printf("flvm %s (flatL VM)\n", FLAT_TOOLCHAIN_VERSION);
 }
 
+static void flvm_print_gpu_flags(void) {
+#if FLAT_WITH_MATH_GPU
+    FlatMathGpuRuntime *runtime = NULL;
+    FlatMathGpuDeviceInfo info;
+    char error_text[256];
+    if (flat_math_gpu_runtime_create(&runtime, &info, error_text,
+                                     (uint32_t)sizeof(error_text)) == FLAT_MATH_GPU_OK) {
+        puts("compute");
+        if (info.shader_float64) {
+            puts("f64");
+        }
+        flat_math_gpu_runtime_destroy(runtime);
+    }
+#endif
+}
+
 static int usage(const char *prog) {
     fprintf(stderr, "Usage: %s --version\n", prog);
     fprintf(stderr, "       %s --mods\n", prog);
+    fprintf(stderr, "       %s --gpuflags\n", prog);
     fprintf(stderr,
             "       %s [--trace] [--trace-vars] [--max-steps N] [--time]\n"
             "           [--show-tasks-log] [--show-channel-log] [--log-buffer-size N]\n"
@@ -30,6 +50,7 @@ static int usage(const char *prog) {
     fprintf(stderr, "\n  --trace       log each opcode to stderr\n");
     fprintf(stderr, "  --trace-vars  log opcode + variable snapshot to stderr\n");
     fprintf(stderr, "  --mods        list native modules built into this binary (one per line)\n");
+    fprintf(stderr, "  --gpuflags    list Vulkan GPU capabilities available at runtime (one per line)\n");
     fprintf(stderr, "  --time        print load/run timings on stderr (flvm: time_ms …)\n");
     fprintf(stderr, "  --show-tasks-log    enable task runtime event output on stdout\n");
     fprintf(stderr, "  --show-channel-log  enable Channel event output on stdout\n");
@@ -87,6 +108,10 @@ int main(int argc, char **argv) {
         }
         if (strcmp(argv[i], "--mods") == 0) {
             flat_native_mods_print(stdout);
+            return 0;
+        }
+        if (strcmp(argv[i], "--gpuflags") == 0) {
+            flvm_print_gpu_flags();
             return 0;
         }
         if (strcmp(argv[i], "-r") == 0 || strcmp(argv[i], "--runtime") == 0) {
