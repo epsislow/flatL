@@ -2,11 +2,14 @@
 #include "flat_locale.h"
 #include "flat_math_gpu_calc.h"
 #include "flat_math_gpu_ir.h"
+#include "flat_math_gpu_runtime.h"
+#include "flat_math_gpu_add_s32_spv.h"
 #include "flat_native_util.h"
 #include "flat_obj_path.h"
 #include "flat_slot_type.h"
 
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -515,6 +518,110 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_strict(
     return err;
 }
 
+/* First real Vulkan-backed calc_list path. This deliberately handles only a
+ * direct `list_a + list_b` expression whose elements are all s32. Other IR
+ * shapes remain on the existing reference evaluator until their GPU kernels
+ * are added in subsequent stages. */
+static int calc_try_gpu_s32_add(
+    const FlatMathGpuIr *ir, const FlatValue *vars, int var_count,
+    const char (*var_names)[64], FlatStringPool *pool, FlatCollectionPool *coll,
+    FlatValue *out) {
+    const FlatMathGpuIrNode *root, *left, *right;
+    int ai, bi, length_a, length_b, i;
+    int32_t *a = NULL, *b = NULL, *result = NULL;
+    FlatValue *items = NULL;
+    uint32_t list_id, count;
+    FlatMathGpuRuntime *runtime = NULL;
+    FlatMathGpuPipeline *pipeline = NULL;
+    FlatMathGpuBuffer *buffers[4] = { NULL, NULL, NULL, NULL };
+    FlatMathGpuDeviceInfo device_info;
+    char error_text[256];
+    FlatMathGpuStatus status;
+    int handled = -1;
+
+    if (!ir || !vars || !var_names || !pool || !coll || !out) return 0;
+    root = flat_math_gpu_ir_node(ir, (size_t)flat_math_gpu_ir_root(ir));
+    if (!root || root->op != FLAT_MATH_GPU_IR_ADD) return 0;
+    left = flat_math_gpu_ir_node(ir, (size_t)root->left);
+    right = flat_math_gpu_ir_node(ir, (size_t)root->right);
+    if (!left || !right || left->op != FLAT_MATH_GPU_IR_VARIABLE ||
+        right->op != FLAT_MATH_GPU_IR_VARIABLE) return 0;
+
+    ai = flat_native_find_var(left->text, var_count, var_names);
+    bi = flat_native_find_var(right->text, var_count, var_names);
+    if (ai < 0 || bi < 0) return 0;
+    if (vars[ai].tag != VAL_LIST || vars[bi].tag != VAL_LIST) return 0;
+    if (flat_list_len(coll, vars[ai].u.coll_id, &length_a) != 0 ||
+        flat_list_len(coll, vars[bi].u.coll_id, &length_b) != 0 ||
+        length_a != length_b || length_a <= 0) return 0;
+    if ((uint64_t)length_a > UINT32_MAX ||
+        (size_t)length_a > SIZE_MAX / sizeof(*a)) return -1;
+
+    a = (int32_t *)malloc((size_t)length_a * sizeof(*a));
+    b = (int32_t *)malloc((size_t)length_a * sizeof(*b));
+    result = (int32_t *)malloc((size_t)length_a * sizeof(*result));
+    items = (FlatValue *)calloc((size_t)length_a, sizeof(*items));
+    if (!a || !b || !result || !items) goto cleanup;
+
+    /* Validate the complete input and s32 overflow before dispatch. The GPU
+     * shader uses 32-bit integer addition, so this preserves FlatL's checked
+     * integer semantics instead of accepting wrapped results. */
+    for (i = 0; i < length_a; ++i) {
+        FlatValue av, bv;
+        int64_t sum;
+        if (flat_list_get(coll, vars[ai].u.coll_id, i, &av) != 0 ||
+            flat_list_get(coll, vars[bi].u.coll_id, i, &bv) != 0 ||
+            av.tag != VAL_NUMBER || bv.tag != VAL_NUMBER ||
+            flat_number_stor(&av) != FLAT_NUM_STOR_S32 ||
+            flat_number_stor(&bv) != FLAT_NUM_STOR_S32) {
+            handled = 0;
+            goto cleanup;
+        }
+        a[i] = (int32_t)av.u.number.payload.i64;
+        b[i] = (int32_t)bv.u.number.payload.i64;
+        sum = (int64_t)a[i] + (int64_t)b[i];
+        if (sum < INT32_MIN || sum > INT32_MAX) goto cleanup;
+    }
+
+    count = (uint32_t)length_a;
+    status = flat_math_gpu_runtime_create(&runtime, &device_info,
+                                          error_text, sizeof error_text);
+    if (status != FLAT_MATH_GPU_OK) goto cleanup;
+    status = flat_math_gpu_pipeline_create(runtime, flat_math_gpu_add_s32_spv,
+        flat_math_gpu_add_s32_spv_size, 4, &pipeline, error_text, sizeof error_text);
+    if (status != FLAT_MATH_GPU_OK) goto cleanup;
+    for (i = 0; i < 4; ++i) {
+        uint64_t bytes = i == 3 ? sizeof(count) : (uint64_t)length_a * sizeof(int32_t);
+        status = flat_math_gpu_buffer_create(runtime, bytes,
+            FLAT_MATH_GPU_BUFFER_STORAGE, &buffers[i], error_text, sizeof error_text);
+        if (status != FLAT_MATH_GPU_OK) goto cleanup;
+    }
+    if (flat_math_gpu_buffer_write(buffers[0], 0, a,
+            (uint64_t)length_a * sizeof(int32_t), error_text, sizeof error_text) != FLAT_MATH_GPU_OK ||
+        flat_math_gpu_buffer_write(buffers[1], 0, b,
+            (uint64_t)length_a * sizeof(int32_t), error_text, sizeof error_text) != FLAT_MATH_GPU_OK ||
+        flat_math_gpu_buffer_write(buffers[3], 0, &count, sizeof count,
+            error_text, sizeof error_text) != FLAT_MATH_GPU_OK) goto cleanup;
+    if (flat_math_gpu_dispatch(pipeline, buffers, 4,
+            (count + 63u) / 64u, 1, 1, error_text, sizeof error_text) != FLAT_MATH_GPU_OK)
+        goto cleanup;
+    if (flat_math_gpu_buffer_read(buffers[2], 0, result,
+            (uint64_t)length_a * sizeof(int32_t), error_text, sizeof error_text) != FLAT_MATH_GPU_OK)
+        goto cleanup;
+    for (i = 0; i < length_a; ++i) {
+        if (flat_number_set_for_slot_kind(&items[i], FLAT_SLOT_TYPE_S32, 0,
+                                          (int64_t)result[i], 0.0) != 0) goto cleanup;
+    }
+    if (flat_list_build(coll, pool, items, length_a, &list_id) != 0) goto cleanup;
+    flat_value_set_list(out, list_id);
+    handled = 1;
+
+cleanup:
+    if (runtime) flat_math_gpu_runtime_destroy(runtime);
+    free(a); free(b); free(result); free(items);
+    return handled;
+}
+
 FlatMathGpuCalcErr flat_math_gpu_calc_eval_list_lossy(
     const char *expr, const FlatValue *vars, int var_count, const char (*var_names)[64],
     FlatStringPool *pool, FlatCollectionPool *coll, const FlatSlotType *var_slot_types,
@@ -535,6 +642,18 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_list_lossy(
     if (err != FLAT_MATH_GPU_CALC_OK) {
         flat_math_gpu_ir_destroy(ir);
         return err;
+    }
+    {
+        int gpu_handled = calc_try_gpu_s32_add(ir, vars, var_count, var_names,
+                                               pool, coll, out);
+        if (gpu_handled > 0) {
+            flat_math_gpu_ir_destroy(ir);
+            return FLAT_MATH_GPU_CALC_OK;
+        }
+        if (gpu_handled < 0) {
+            flat_math_gpu_ir_destroy(ir);
+            return FLAT_MATH_GPU_CALC_RANGE;
+        }
     }
     if (length > 0) {
         items = (FlatValue *)calloc((size_t)length, sizeof(*items));
