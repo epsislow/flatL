@@ -525,10 +525,12 @@ static int calc_try_gpu_s32_add(
     const char (*var_names)[64], FlatStringPool *pool, FlatCollectionPool *coll,
     FlatValue *out) {
     const FlatMathGpuIrNode *root, *left, *right;
-    int ai, bi, length_a, length_b, i;
+    int ai, bi = -1, length_a, length_b, i;
+    int right_is_scalar = 0;
     int32_t *a = NULL, *b = NULL, *result = NULL;
     FlatValue *items = NULL;
     uint32_t list_id, count;
+    int32_t gpu_status = 0;
     FlatMathGpuRuntime *runtime = NULL;
     FlatMathGpuPipeline *pipeline = NULL;
     FlatMathGpuBuffer *buffers[4] = { NULL, NULL, NULL, NULL };
@@ -542,16 +544,26 @@ static int calc_try_gpu_s32_add(
     if (!root || root->op != FLAT_MATH_GPU_IR_ADD) return 0;
     left = flat_math_gpu_ir_node(ir, (size_t)root->left);
     right = flat_math_gpu_ir_node(ir, (size_t)root->right);
-    if (!left || !right || left->op != FLAT_MATH_GPU_IR_VARIABLE ||
-        right->op != FLAT_MATH_GPU_IR_VARIABLE) return 0;
+    if (!left || !right || left->op != FLAT_MATH_GPU_IR_VARIABLE) return 0;
 
     ai = flat_native_find_var(left->text, var_count, var_names);
-    bi = flat_native_find_var(right->text, var_count, var_names);
-    if (ai < 0 || bi < 0) return 0;
-    if (vars[ai].tag != VAL_LIST || vars[bi].tag != VAL_LIST) return 0;
-    if (flat_list_len(coll, vars[ai].u.coll_id, &length_a) != 0 ||
-        flat_list_len(coll, vars[bi].u.coll_id, &length_b) != 0 ||
-        length_a != length_b || length_a <= 0) return 0;
+    if (ai < 0 || vars[ai].tag != VAL_LIST) return 0;
+    if (flat_list_len(coll, vars[ai].u.coll_id, &length_a) != 0 || length_a <= 0)
+        return 0;
+
+    if (right->op == FLAT_MATH_GPU_IR_VARIABLE) {
+        bi = flat_native_find_var(right->text, var_count, var_names);
+        if (bi < 0 || vars[bi].tag != VAL_LIST) return 0;
+        if (flat_list_len(coll, vars[bi].u.coll_id, &length_b) != 0 ||
+            length_a != length_b) return 0;
+    } else if (right->op == FLAT_MATH_GPU_IR_NUMBER) {
+        if (right->number_value.tag != VAL_NUMBER ||
+            flat_number_stor(&right->number_value) != FLAT_NUM_STOR_S32)
+            return 0;
+        right_is_scalar = 1;
+    } else {
+        return 0;
+    }
     if ((uint64_t)length_a > UINT32_MAX ||
         (size_t)length_a > SIZE_MAX / sizeof(*a)) return -1;
 
@@ -561,15 +573,17 @@ static int calc_try_gpu_s32_add(
     items = (FlatValue *)calloc((size_t)length_a, sizeof(*items));
     if (!a || !b || !result || !items) goto cleanup;
 
-    /* Validate the complete input and s32 overflow before dispatch. The GPU
-     * shader uses 32-bit integer addition, so this preserves FlatL's checked
-     * integer semantics instead of accepting wrapped results. */
+    /* Validate input representation only. Arithmetic and overflow detection
+     * are performed by the Vulkan compute shader. */
     for (i = 0; i < length_a; ++i) {
         FlatValue av, bv;
-        int64_t sum;
         if (flat_list_get(coll, vars[ai].u.coll_id, i, &av) != 0 ||
-            flat_list_get(coll, vars[bi].u.coll_id, i, &bv) != 0 ||
-            av.tag != VAL_NUMBER || bv.tag != VAL_NUMBER ||
+            (!right_is_scalar && flat_list_get(coll, vars[bi].u.coll_id, i, &bv) != 0)) {
+            handled = 0;
+            goto cleanup;
+        }
+        if (right_is_scalar) bv = right->number_value;
+        if (av.tag != VAL_NUMBER || bv.tag != VAL_NUMBER ||
             flat_number_stor(&av) != FLAT_NUM_STOR_S32 ||
             flat_number_stor(&bv) != FLAT_NUM_STOR_S32) {
             handled = 0;
@@ -577,8 +591,6 @@ static int calc_try_gpu_s32_add(
         }
         a[i] = (int32_t)av.u.number.payload.i64;
         b[i] = (int32_t)bv.u.number.payload.i64;
-        sum = (int64_t)a[i] + (int64_t)b[i];
-        if (sum < INT32_MIN || sum > INT32_MAX) goto cleanup;
     }
 
     count = (uint32_t)length_a;
@@ -589,7 +601,8 @@ static int calc_try_gpu_s32_add(
         flat_math_gpu_add_s32_spv_size, 4, &pipeline, error_text, sizeof error_text);
     if (status != FLAT_MATH_GPU_OK) goto cleanup;
     for (i = 0; i < 4; ++i) {
-        uint64_t bytes = i == 3 ? sizeof(count) : (uint64_t)length_a * sizeof(int32_t);
+        uint64_t bytes = i == 3 ? sizeof(count) :
+            ((uint64_t)length_a + (i == 2 ? 1u : 0u)) * sizeof(int32_t);
         status = flat_math_gpu_buffer_create(runtime, bytes,
             FLAT_MATH_GPU_BUFFER_STORAGE, &buffers[i], error_text, sizeof error_text);
         if (status != FLAT_MATH_GPU_OK) goto cleanup;
@@ -598,14 +611,19 @@ static int calc_try_gpu_s32_add(
             (uint64_t)length_a * sizeof(int32_t), error_text, sizeof error_text) != FLAT_MATH_GPU_OK ||
         flat_math_gpu_buffer_write(buffers[1], 0, b,
             (uint64_t)length_a * sizeof(int32_t), error_text, sizeof error_text) != FLAT_MATH_GPU_OK ||
+        flat_math_gpu_buffer_write(buffers[2], (uint64_t)length_a * sizeof(int32_t),
+            &gpu_status, sizeof gpu_status, error_text, sizeof error_text) != FLAT_MATH_GPU_OK ||
         flat_math_gpu_buffer_write(buffers[3], 0, &count, sizeof count,
             error_text, sizeof error_text) != FLAT_MATH_GPU_OK) goto cleanup;
     if (flat_math_gpu_dispatch(pipeline, buffers, 4,
             (count + 63u) / 64u, 1, 1, error_text, sizeof error_text) != FLAT_MATH_GPU_OK)
         goto cleanup;
     if (flat_math_gpu_buffer_read(buffers[2], 0, result,
-            (uint64_t)length_a * sizeof(int32_t), error_text, sizeof error_text) != FLAT_MATH_GPU_OK)
+            (uint64_t)length_a * sizeof(int32_t), error_text, sizeof error_text) != FLAT_MATH_GPU_OK ||
+        flat_math_gpu_buffer_read(buffers[2], (uint64_t)length_a * sizeof(int32_t),
+            &gpu_status, sizeof gpu_status, error_text, sizeof error_text) != FLAT_MATH_GPU_OK)
         goto cleanup;
+    if (gpu_status != 0) goto cleanup;
     for (i = 0; i < length_a; ++i) {
         if (flat_number_set_for_slot_kind(&items[i], FLAT_SLOT_TYPE_S32, 0,
                                           (int64_t)result[i], 0.0) != 0) goto cleanup;

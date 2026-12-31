@@ -10,7 +10,7 @@ layout(std430, set = 0, binding = 1) readonly buffer InputB {
     int values[];
 } input_b;
 
-layout(std430, set = 0, binding = 2) writeonly buffer Output {
+layout(std430, set = 0, binding = 2) buffer Output {
     int values[];
 } output_data;
 
@@ -23,5 +23,15 @@ void main() {
     if (index >= params.count) {
         return;
     }
-    output_data.values[index] = input_a.values[index] + input_b.values[index];
+
+    int a = input_a.values[index];
+    int b = input_b.values[index];
+    int sum = a + b;
+
+    /* Detect signed 32-bit overflow using the sign-bit identity. The extra
+     * output slot at values[count] is a shared status word. */
+    if (((a ^ sum) & (b ^ sum)) < 0) {
+        atomicOr(output_data.values[params.count], 1);
+    }
+    output_data.values[index] = sum;
 }
