@@ -845,6 +845,9 @@ static int load_module_plugin(const char *mod, char *err, size_t err_size) {
     char path[640];
     const char *env;
 
+    /* Keep the most recent dlopen/dlsym failure for diagnostics. */
+    if (err && err_size) err[0] = '\0';
+
 #if defined(FLAT_WASM_BUILD)
     return load_module_plugin_static(mod, err, err_size);
 #endif
@@ -936,9 +939,11 @@ static int load_module_plugin(const char *mod, char *err, size_t err_size) {
     return load_module_plugin_static(mod, err, err_size);
 #else
 
-    snprintf(err, err_size, "optional native plugin not found for \"%s\" (tried FLAT_NATIVE_PATH, "
-                           "VM dir, bin/)",
-             mod);
+    if (!err || !err_size || !err[0]) {
+        snprintf(err, err_size, "optional native plugin not found for \"%s\" (tried FLAT_NATIVE_PATH, "
+                               "VM dir, bin/)",
+                 mod);
+    }
     return -1;
 #endif
 
