@@ -1,10 +1,11 @@
 #include "flat_native.h"
+#include "flat_native_mod.h"
 #include "flat_native_plugin.h"
 
-/* The math_gpu module is introduced as a separate native plugin first.
- * Native operations are registered by the follow-up calc_list integration. */
 int flat_native_plugin_init(FlatNativePluginRegisterFn reg) {
-    return reg ? 0 : -1;
+    if (!reg) return -1;
+    reg(FLAT_NATIVE_MATH_GPU_CALC_LIST, flat_native_math_gpu_calc_list);
+    return 0;
 }
 
 FlatNativeThreadCapability flat_native_plugin_thread_capability(void) {

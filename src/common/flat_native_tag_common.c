@@ -246,6 +246,7 @@ int flat_native_native_accepts_tags(uint16_t native_id) {
     case FLAT_NATIVE_BYTES_READ:
     case FLAT_NATIVE_BYTES_WRITE:
     case FLAT_NATIVE_MATH_CONV_UNIT:
+    case FLAT_NATIVE_MATH_GPU_CALC_LIST:
         return 1;
     case FLAT_NATIVE_LIST_SORT:
     case FLAT_NATIVE_LIST_SORT_MULTI:
@@ -348,6 +349,7 @@ static int validate_tokens_for_native(uint16_t native_id, const char tokens[][FL
     case FLAT_NATIVE_STR_FROM_NUM:
         return tag_policy_from_num(native_id, tokens, n);
     case FLAT_NATIVE_MATH_CONV_UNIT:
+    case FLAT_NATIVE_MATH_GPU_CALC_LIST:
         return tag_policy_lossy(native_id, tokens, n);
     case FLAT_NATIVE_LIST_SORT:
     case FLAT_NATIVE_LIST_SORT_MULTI:

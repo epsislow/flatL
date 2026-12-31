@@ -1,0 +1,13 @@
+use native math_gpu with mg
+use native list with L
+use native io with io
+
+#main
+  a = [1, 2, 3]
+  b = [4, 5, 6]
+  c = mg.calc_list('a + b')
+  d = mg.calc_list('a + b'; 'lossy')
+  io.outln(L.get(c, 0))
+  io.outln(L.get(c, 1))
+  io.outln(L.get(c, 2))
+  OK

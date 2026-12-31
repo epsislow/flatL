@@ -40,10 +40,12 @@ $(error math_gpu=1 requires Vulkan headers (vulkan/vulkan.h); install the Vulkan
 endif
 CFLAGS += $(VULKAN_CFLAGS) -DFLAT_WITH_MATH_GPU=1
 MATH_GPU_SRC = src/lib/flat_math_gpu_runtime.c src/lib/flat_math_gpu_calc.c src/lib/flat_math_gpu_ir.c
+MATH_GPU_NATIVE_SRC = src/lib/mod_math_gpu.c
 MATH_GPU_LIBS = $(VULKAN_LIBS)
 else ifeq ($(math_gpu),0)
 CFLAGS += -DFLAT_WITH_MATH_GPU=0
 MATH_GPU_SRC =
+MATH_GPU_NATIVE_SRC =
 MATH_GPU_LIBS =
 else
 $(error math_gpu must be 0 or 1)
@@ -420,6 +422,8 @@ PLUGIN_LIST_SRCS = src/lib/plugin_list_entry.c src/lib/mod_list.c src/lib/mod_li
 PLUGIN_OBJ_SRCS = src/lib/plugin_obj_entry.c src/lib/mod_obj.c $(PLUGIN_COMMON_SRCS)
 PLUGIN_CSV_SRCS = src/lib/plugin_csv_entry.c src/lib/mod_csv.c src/common/flat_csv.c \
                src/common/flat_csv_runtime.c src/common/flat_file.c $(PLUGIN_COMMON_SRCS)
+PLUGIN_MATH_GPU_SRCS = src/lib/plugin_math_gpu_entry.c src/lib/mod_math_gpu.c \
+               src/lib/flat_math_gpu_calc.c src/lib/flat_math_gpu_ir.c $(PLUGIN_COMMON_SRCS)
 ifeq ($(math_gpu),1)
 PLUGIN_TARGET += $(BINDIR)/libflat_math_gpu.so
 endif
@@ -482,7 +486,7 @@ NATIVE_VM_SRC = src/lib/native_registry.c src/lib/native_capability.c src/lib/na
                 src/lib/native_dispatch.c src/lib/mod_panic_ext.c src/lib/mod_guard.c \
                 src/lib/flat_date.c src/lib/mod_io.c src/lib/mod_str.c src/lib/mod_json.c src/lib/mod_json_query.c \
                 src/lib/mod_date.c src/lib/mod_mem.c src/lib/mod_file.c src/lib/mod_vcx.c \
-                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(PROC_SRC) $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(DBSL_SRC) $(DBMAR_SRC) $(DBLM_SRC) $(MATH_GPU_SRC) $(UIBASH_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(FFI_MOD_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
+                src/lib/mod_vcx_dschema.c src/lib/mod_executor.c src/lib/mod_task.c src/lib/mod_channel.c src/lib/mod_mq.c src/lib/mod_sync.c src/lib/mod_uiweb.c src/lib/mod_sockets.c src/lib/mod_tls.c $(PROC_SRC) $(HTTP_SRC) $(DOM_SRC) $(ENV_SRC) $(PATH_SRC) $(FS_SRC) $(ENC_SRC) $(RE_SRC) $(HASH_SRC) $(JWT_SRC) $(JWT_CRYPTO_SRC) $(BYTES_SRC) $(DBSL_SRC) $(DBMAR_SRC) $(DBLM_SRC) $(MATH_GPU_SRC) $(MATH_GPU_NATIVE_SRC) $(UIBASH_SRC) $(FLAT_PATH_SRC) $(FLAT_ENC_SRC) $(NATIVE_MODS_SRC) $(FFI_MOD_SRC) $(NATIVE_VM_MATH) $(NATIVE_VM_PLUGIN)
 NATIVE_FLC_SRC = src/lib/native_registry.c src/lib/native_util.c $(NATIVE_MODS_SRC) src/common/flat_native_tag_common.c
 VM_SRC  = src/common/flat_locale.c src/common/flat_time.c src/common/flat_runtime_log.c src/common/flat_host_config.c src/common/flat_channel.c src/common/flat_mq.c src/common/flat_scheduler_sync.c src/common/flat_wait_graph.c src/common/flat_runtime_barrier.c src/common/flat_shutdown_coordinator.c src/common/flat_runtime.c src/common/flat_runtime_topic.c $(UIWEB_STUB_SRC) src/common/flat_runtime_socket_event.c src/common/flat_runtime_tcp.c src/common/flat_runtime_udp.c src/common/flat_runtime_virtual_udp.c src/common/flat_runtime_virtual_tcp.c src/net/flat_virtual_net.c src/common/flat_io_reactor.c src/common/flat_io_service.c src/net/flat_tcp_transport.c src/net/flat_udp_transport.c src/common/flat_vm_handle.c src/common/vm.c src/common/flat_func_tag.c $(FFI_SRC) \
           src/common/doc_lookup.c src/common/flat_number.c \
@@ -1048,9 +1052,9 @@ $(BINDIR)/libflat_math_mdim.so: $(PLUGIN_MDIM_SRCS) | $(BINDIR)
 	$(CC) $(CFLAGS) -fPIC -shared -o $@ $(PLUGIN_MDIM_SRCS) $(LDFLAGS) -lm
 	@$(call step_end)
 
-$(BINDIR)/libflat_math_gpu.so: src/lib/plugin_math_gpu_entry.c | $(BINDIR)
+$(BINDIR)/libflat_math_gpu.so: $(PLUGIN_MATH_GPU_SRCS) | $(BINDIR)
 	@$(call step_begin,plugin-math-gpu)
-	$(CC) $(CFLAGS) -fPIC -shared -o $@ src/lib/plugin_math_gpu_entry.c $(LDFLAGS)
+	$(CC) $(CFLAGS) -fPIC -shared -o $@ $(PLUGIN_MATH_GPU_SRCS) $(LDFLAGS) -lm
 	@$(call step_end)
 
 $(BINDIR)/libflat_math.so: $(PLUGIN_MATH_SRCS) | $(BINDIR)

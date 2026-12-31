@@ -534,7 +534,8 @@ int flat_native_tag_resolve_lossy(FlatNativeCtx *ctx, uint16_t native_id, int *l
     if (lossy_out) {
         *lossy_out = 0;
     }
-    if (!ctx || native_id != FLAT_NATIVE_MATH_CONV_UNIT) {
+    if (!ctx || (native_id != FLAT_NATIVE_MATH_CONV_UNIT &&
+                 native_id != FLAT_NATIVE_MATH_GPU_CALC_LIST)) {
         return 0;
     }
     if (!ctx->tag_expr || ctx->tag_expr[0] == '\0') {
