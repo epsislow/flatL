@@ -10,6 +10,7 @@ typedef struct {
     uint32_t count;
     uint32_t operation;
     uint32_t width;
+    uint32_t is_unsigned;
 } FlatMathGpuAddS32Params;
 
 int main(void) {
@@ -50,6 +51,7 @@ int main(void) {
     params.count = VALUE_COUNT;
     params.operation = 0;
     params.width = 32;
+    params.is_unsigned = 0;
     bindings[0] = input_a;
     bindings[1] = input_b;
     bindings[2] = output;

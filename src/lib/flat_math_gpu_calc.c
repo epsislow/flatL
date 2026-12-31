@@ -529,10 +529,10 @@ static int calc_try_gpu_s32_binary(
     int right_is_scalar = 0;
     FlatNumStor storage = FLAT_NUM_STOR_F64;
     FlatSlotTypeKind slot_kind = FLAT_SLOT_TYPE_S32;
-    uint32_t width = 32;
+    uint32_t width = 32, is_unsigned = 0;
     uint32_t operation;
-    struct { uint32_t count; uint32_t operation; uint32_t width; } params;
-    int32_t *a = NULL, *b = NULL, *result = NULL;
+    struct { uint32_t count; uint32_t operation; uint32_t width; uint32_t is_unsigned; } params;
+    uint32_t *a = NULL, *b = NULL, *result = NULL;
     FlatValue *items = NULL;
     uint32_t list_id, count;
     int32_t gpu_status = 0;
@@ -566,9 +566,7 @@ static int calc_try_gpu_s32_binary(
         if (flat_list_len(coll, vars[bi].u.coll_id, &length_b) != 0 ||
             length_a != length_b) return 0;
     } else if (right->op == FLAT_MATH_GPU_IR_NUMBER) {
-        if (right->number_value.tag != VAL_NUMBER ||
-            flat_number_stor(&right->number_value) != FLAT_NUM_STOR_S32)
-            return 0;
+        if (right->number_value.tag != VAL_NUMBER) return 0;
         right_is_scalar = 1;
     } else {
         return 0;
@@ -601,20 +599,31 @@ static int calc_try_gpu_s32_binary(
         }
         if (i == 0) {
             storage = flat_number_stor(&av);
-            if (storage == FLAT_NUM_STOR_S8) { width = 8; slot_kind = FLAT_SLOT_TYPE_S8; }
-            else if (storage == FLAT_NUM_STOR_S16) { width = 16; slot_kind = FLAT_SLOT_TYPE_S16; }
-            else if (storage == FLAT_NUM_STOR_S32) { width = 32; slot_kind = FLAT_SLOT_TYPE_S32; }
-            else { handled = 0; goto cleanup; }
+            switch (storage) {
+            case FLAT_NUM_STOR_S8: width = 8; slot_kind = FLAT_SLOT_TYPE_S8; break;
+            case FLAT_NUM_STOR_S16: width = 16; slot_kind = FLAT_SLOT_TYPE_S16; break;
+            case FLAT_NUM_STOR_S32: width = 32; slot_kind = FLAT_SLOT_TYPE_S32; break;
+            case FLAT_NUM_STOR_U8: width = 8; is_unsigned = 1; slot_kind = FLAT_SLOT_TYPE_U8; break;
+            case FLAT_NUM_STOR_U16: width = 16; is_unsigned = 1; slot_kind = FLAT_SLOT_TYPE_U16; break;
+            case FLAT_NUM_STOR_U32: width = 32; is_unsigned = 1; slot_kind = FLAT_SLOT_TYPE_U32; break;
+            default: handled = 0; goto cleanup;
+            }
         }
         if (flat_number_stor(&av) != storage || flat_number_stor(&bv) != storage) {
             handled = 0;
             goto cleanup;
         }
-        a[i] = (int32_t)av.u.number.payload.i64;
-        b[i] = (int32_t)bv.u.number.payload.i64;
+        if (is_unsigned) {
+            a[i] = (uint32_t)av.u.number.payload.u64;
+            b[i] = (uint32_t)bv.u.number.payload.u64;
+        } else {
+            a[i] = (uint32_t)(int32_t)av.u.number.payload.i64;
+            b[i] = (uint32_t)(int32_t)bv.u.number.payload.i64;
+        }
     }
 
     params.width = width;
+    params.is_unsigned = is_unsigned;
     count = (uint32_t)length_a;
     status = flat_math_gpu_runtime_create(&runtime, &device_info,
                                           error_text, sizeof error_text);
@@ -647,8 +656,9 @@ static int calc_try_gpu_s32_binary(
         goto cleanup;
     if (gpu_status != 0) goto cleanup;
     for (i = 0; i < length_a; ++i) {
-        if (flat_number_set_for_slot_kind(&items[i], slot_kind, 0,
-                                          (int64_t)result[i], 0.0) != 0) goto cleanup;
+        if (flat_number_set_for_slot_kind(&items[i], slot_kind,
+                is_unsigned ? (uint64_t)result[i] : 0u,
+                is_unsigned ? 0 : (int64_t)(int32_t)result[i], 0.0) != 0) goto cleanup;
     }
     if (flat_list_build(coll, pool, items, length_a, &list_id) != 0) goto cleanup;
     flat_value_set_list(out, list_id);

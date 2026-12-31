@@ -3,21 +3,22 @@
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 layout(std430, set = 0, binding = 0) readonly buffer InputA {
-    int values[];
+    uint values[];
 } input_a;
 
 layout(std430, set = 0, binding = 1) readonly buffer InputB {
-    int values[];
+    uint values[];
 } input_b;
 
 layout(std430, set = 0, binding = 2) buffer Output {
-    int values[];
+    uint values[];
 } output_data;
 
 layout(std430, set = 0, binding = 3) readonly buffer Parameters {
     uint count;
     uint operation; /* 0 = add, 1 = subtract, 2 = multiply */
-    uint width; /* signed result width: 8, 16, or 32 */
+    uint width; /* integer width: 8, 16, or 32 */
+    uint is_unsigned;
 } params;
 
 void main() {
@@ -26,38 +27,58 @@ void main() {
         return;
     }
 
-    int a = input_a.values[index];
-    int b = input_b.values[index];
-    int value = 0;
-    int minimum = params.width == 8u ? -128 :
-                  params.width == 16u ? -32768 : (-2147483647 - 1);
-    int maximum = params.width == 8u ? 127 :
-                  params.width == 16u ? 32767 : 2147483647;
+    uint ua = input_a.values[index];
+    uint ub = input_b.values[index];
+    uint uvalue = 0u;
     bool overflow = false;
 
-    /* Check bounds before arithmetic, so signed overflow never occurs in GLSL. */
-    if (params.operation == 0u) {
-        overflow = (b > 0 && a > maximum - b) ||
-                   (b < 0 && a < minimum - b);
-        if (!overflow) value = a + b;
-    } else if (params.operation == 1u) {
-        overflow = (b < 0 && a > maximum + b) ||
-                   (b > 0 && a < minimum + b);
-        if (!overflow) value = a - b;
-    } else if (params.operation == 2u) {
-        if (a > 0) {
-            overflow = (b > 0 && a > maximum / b) ||
-                       (b < 0 && b < minimum / a);
-        } else if (a < 0) {
-            overflow = (b > 0 && a < minimum / b) ||
-                       (b < 0 && b < maximum / a);
+    if (params.is_unsigned != 0u) {
+        uint maximum = params.width == 8u ? 255u :
+                       params.width == 16u ? 65535u : 0xffffffffu;
+        if (params.operation == 0u) {
+            overflow = ua > maximum - ub;
+            if (!overflow) uvalue = ua + ub;
+        } else if (params.operation == 1u) {
+            overflow = ua < ub;
+            if (!overflow) uvalue = ua - ub;
+        } else if (params.operation == 2u) {
+            overflow = ub != 0u && ua > maximum / ub;
+            if (!overflow) uvalue = ua * ub;
+        } else {
+            overflow = true;
         }
-        if (!overflow) value = a * b;
     } else {
-        overflow = true;
+        int a = int(ua);
+        int b = int(ub);
+        int value = 0;
+        int minimum = params.width == 8u ? -128 :
+                      params.width == 16u ? -32768 : (-2147483647 - 1);
+        int maximum = params.width == 8u ? 127 :
+                      params.width == 16u ? 32767 : 2147483647;
+        if (params.operation == 0u) {
+            overflow = (b > 0 && a > maximum - b) ||
+                       (b < 0 && a < minimum - b);
+            if (!overflow) value = a + b;
+        } else if (params.operation == 1u) {
+            overflow = (b < 0 && a > maximum + b) ||
+                       (b > 0 && a < minimum + b);
+            if (!overflow) value = a - b;
+        } else if (params.operation == 2u) {
+            if (a > 0) {
+                overflow = (b > 0 && a > maximum / b) ||
+                           (b < 0 && b < minimum / a);
+            } else if (a < 0) {
+                overflow = (b > 0 && a < minimum / b) ||
+                           (b < 0 && b < maximum / a);
+            }
+            if (!overflow) value = a * b;
+        } else {
+            overflow = true;
+        }
+        uvalue = uint(value);
     }
 
     /* The extra output slot at values[count] is a shared status word. */
     if (overflow) atomicOr(output_data.values[params.count], 1);
-    output_data.values[index] = value;
+    output_data.values[index] = uvalue;
 }
