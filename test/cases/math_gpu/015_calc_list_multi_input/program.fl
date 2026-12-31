@@ -1,0 +1,15 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  a = [1, 2, 3]
+  b = [10, 20, 30]
+  c = [100, 200, 300]
+  scale = 2
+  result = mg.calc_list('a + b * scale - c')
+  L.get(result, 0) == -79
+  L.get(result, 1) == -158
+  L.get(result, 2) == -237
+  out.outln('math_gpu-multi-input-ok')
+  OK
