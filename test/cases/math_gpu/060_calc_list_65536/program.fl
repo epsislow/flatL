@@ -1,0 +1,17 @@
+@list:maxElements -1
+@list:maxLive -1
+
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  L.range(65536) -> a
+  result = mg.calc_list('(a >= 32768) * 3 + (a < 32768)')
+  L.len(result) == 65536
+  result[0] == 1:s32
+  result[32767] == 1:s32
+  result[32768] == 3:s32
+  result[65535] == 3:s32
+  out.outln('math_gpu-calc_list-65536-ok')
+  OK
