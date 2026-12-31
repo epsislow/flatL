@@ -1,0 +1,12 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  values = [1.5:f32, 2.0:f32, 3.25:f32]
+  result = mg.calc_list('values * 2.0:f32')
+  L.get(result, 0) == 3.0:f32
+  L.get(result, 1) == 4.0:f32
+  L.get(result, 2) == 6.5:f32
+  out.outln('math_gpu-f32-scalar-ok')
+  OK
