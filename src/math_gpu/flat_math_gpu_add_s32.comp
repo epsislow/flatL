@@ -1,0 +1,27 @@
+#version 450
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer InputA {
+    int values[];
+} input_a;
+
+layout(std430, set = 0, binding = 1) readonly buffer InputB {
+    int values[];
+} input_b;
+
+layout(std430, set = 0, binding = 2) writeonly buffer Output {
+    int values[];
+} output_data;
+
+layout(std430, set = 0, binding = 3) readonly buffer Parameters {
+    uint count;
+} params;
+
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= params.count) {
+        return;
+    }
+    output_data.values[index] = input_a.values[index] + input_b.values[index];
+}

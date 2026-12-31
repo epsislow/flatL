@@ -1,0 +1,11 @@
+suite = "math_gpu"
+id = 63
+desc = "Embedded SPIR-V executes an s32 vector addition through the FlatL Vulkan runtime"
+kind = "pipeline"
+
+compile = "cd {root} && if [ \"${FLAT_RUN_TESTS_NO_CC_CACHE:-0}\" = 1 ]; then make -s -B math_gpu=1 test-math-gpu-013; else make -s math_gpu=1 test-math-gpu-013; fi"
+run = "cd {root} && make -s math_gpu=1 run-math-gpu-013"
+expect_exit = 0
+stdout_contains = "embedded_dispatch_values: 257"
+stdout_contains_2 = "embedded_dispatch_device:"
+stdout_contains_3 = "result: MATH_GPU_EMBEDDED_ADD_S32_PASS"
