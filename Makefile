@@ -4193,3 +4193,13 @@ test-ffi-callback-bridge-split:
 test-runtime-activity-shutdown: $(FLVM_TEST_COMMON_OBJ)
 	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
 	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/schedule/040_runtime_external_activity_shutdown/activity_shutdown_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
+
+# Standalone C capability report for the Vulkan device/driver used by math_gpu.
+MATH_GPU_013_BIN = $(MATH_GPU_TEST_DIR)/013_capabilities/probe_capabilities
+.PHONY: test-math-gpu-013 run-math-gpu-013
+test-math-gpu-013: $(MATH_GPU_013_BIN)
+$(MATH_GPU_013_BIN): test/cases/math_gpu/013_capabilities/probe_capabilities.c Makefile
+	@mkdir -p "$(@D)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(VULKAN_CFLAGS) "$<" $(LDFLAGS) $(VULKAN_LIBS) -o "$@"
+run-math-gpu-013: test-math-gpu-013
+	@"$(MATH_GPU_013_BIN)"
