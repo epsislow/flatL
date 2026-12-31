@@ -28,6 +28,8 @@ typedef struct {
     uint32_t queue_family_index;
     uint32_t queue_flags;
     uint32_t shader_float64;
+    uint32_t shader_int16;
+    uint32_t shader_int64;
     char device_name[256];
 } FlatMathGpuDeviceInfo;
 
@@ -88,6 +90,8 @@ void flat_math_gpu_runtime_destroy(FlatMathGpuRuntime *runtime);
 /* True when the selected physical device supports shaderFloat64 and the
  * feature was enabled on the logical device. */
 int flat_math_gpu_runtime_supports_float64(const FlatMathGpuRuntime *runtime);
+int flat_math_gpu_runtime_supports_int16(const FlatMathGpuRuntime *runtime);
+int flat_math_gpu_runtime_supports_int64(const FlatMathGpuRuntime *runtime);
 
 #ifdef __cplusplus
 }

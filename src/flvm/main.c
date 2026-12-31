@@ -29,8 +29,21 @@ static void flvm_print_gpu_flags(void) {
     if (flat_math_gpu_runtime_create(&runtime, &info, error_text,
                                      (uint32_t)sizeof(error_text)) == FLAT_MATH_GPU_OK) {
         puts("compute");
+        /* 32-bit floating-point and integer arithmetic are mandatory in
+         * Vulkan shader environments supported by this runtime. */
+        puts("f32");
+        puts("s32");
+        puts("u32");
         if (info.shader_float64) {
             puts("f64");
+        }
+        if (info.shader_int16) {
+            puts("s16");
+            puts("u16");
+        }
+        if (info.shader_int64) {
+            puts("s64");
+            puts("u64");
         }
         flat_math_gpu_runtime_destroy(runtime);
     }

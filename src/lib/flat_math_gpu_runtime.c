@@ -13,6 +13,8 @@ struct FlatMathGpuRuntime {
     VkQueue compute_queue;
     uint32_t queue_family_index;
     uint32_t shader_float64;
+    uint32_t shader_int16;
+    uint32_t shader_int64;
     VkCommandPool command_pool;
     struct FlatMathGpuBuffer *buffers;
     struct FlatMathGpuPipeline *pipelines;
@@ -203,7 +205,11 @@ FlatMathGpuStatus flat_math_gpu_runtime_create(
         vkGetPhysicalDeviceFeatures(runtime->physical_device, &supported_features);
         memset(&enabled_features, 0, sizeof(enabled_features));
         runtime->shader_float64 = supported_features.shaderFloat64 ? 1u : 0u;
+        runtime->shader_int16 = supported_features.shaderInt16 ? 1u : 0u;
+        runtime->shader_int64 = supported_features.shaderInt64 ? 1u : 0u;
         enabled_features.shaderFloat64 = supported_features.shaderFloat64;
+        enabled_features.shaderInt16 = supported_features.shaderInt16;
+        enabled_features.shaderInt64 = supported_features.shaderInt64;
         memset(&queue_info, 0, sizeof(queue_info));
         queue_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
         queue_info.queueFamilyIndex = selected_family;
@@ -244,6 +250,8 @@ FlatMathGpuStatus flat_math_gpu_runtime_create(
         vkGetPhysicalDeviceProperties(runtime->physical_device, &properties);
         info->api_version = properties.apiVersion;
         info->shader_float64 = runtime->shader_float64;
+        info->shader_int16 = runtime->shader_int16;
+        info->shader_int64 = runtime->shader_int64;
         info->queue_family_index = selected_family;
         info->queue_flags = selected_flags;
         (void)snprintf(info->device_name, sizeof(info->device_name), "%s", properties.deviceName);
@@ -675,4 +683,12 @@ done:
  * enabled that feature when creating its logical device. */
 int flat_math_gpu_runtime_supports_float64(const FlatMathGpuRuntime *runtime) {
     return runtime && runtime->shader_float64 != 0u;
+}
+
+int flat_math_gpu_runtime_supports_int16(const FlatMathGpuRuntime *runtime) {
+    return runtime && runtime->shader_int16 != 0u;
+}
+
+int flat_math_gpu_runtime_supports_int64(const FlatMathGpuRuntime *runtime) {
+    return runtime && runtime->shader_int64 != 0u;
 }

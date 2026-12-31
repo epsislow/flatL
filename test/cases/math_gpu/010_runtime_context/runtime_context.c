@@ -20,6 +20,15 @@ int main(void) {
             flat_math_gpu_runtime_destroy(runtime);
             return 2;
         }
+        if (info.shader_float64 > 1u || info.shader_int16 > 1u ||
+            info.shader_int64 > 1u ||
+            flat_math_gpu_runtime_supports_float64(runtime) != (int)info.shader_float64 ||
+            flat_math_gpu_runtime_supports_int16(runtime) != (int)info.shader_int16 ||
+            flat_math_gpu_runtime_supports_int64(runtime) != (int)info.shader_int64) {
+            fprintf(stderr, "runtime returned inconsistent shader capability information\n");
+            flat_math_gpu_runtime_destroy(runtime);
+            return 3;
+        }
         flat_math_gpu_runtime_destroy(runtime);
     }
     printf("runtime_cycles: %u\n", cycle);
