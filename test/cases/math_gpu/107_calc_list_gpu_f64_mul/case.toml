@@ -1,6 +1,7 @@
 suite = "math_gpu"
 id = 107
 desc = "math_gpu.calc_list performs f64 list multiplication on the GPU"
+mods = "gpu:f64"
 kind = "pipeline"
 source = "program.fl"
 compile = "{root}/bin/flc -o {tmp}/out.fb {src}"

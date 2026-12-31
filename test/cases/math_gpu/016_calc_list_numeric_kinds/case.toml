@@ -1,6 +1,7 @@
 suite = "math_gpu"
 id = 16
 desc = "math_gpu.calc_list preserves typed integer and float arithmetic"
+mods = "gpu:s8 gpu:u8"
 kind = "pipeline"
 source = "program.fl"
 compile = "{root}/bin/flc -o {tmp}/out.fb {src}"

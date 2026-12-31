@@ -44,7 +44,7 @@ typedef struct {
     int show_output; /* print captured command output after this case */
     int outlive;     /* with run_tests -o: stream child output live (PTY on POSIX) */
     int http_mock_enabled; /* [http.mock] fixture in this case.toml */
-    /* Required built modules (from mods= in case.toml); empty = no requirement. */
+    /* Required modules and gpu:<flag> capabilities (from mods=); empty = no requirement. */
     char mods[FLAT_CASE_MAX_MODS][FLAT_CASE_MOD_LEN];
     int mods_count;
     /* [env] KEY = "VAL" — injected into child process environment for this case. */

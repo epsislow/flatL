@@ -114,8 +114,9 @@ static void print_help(const char *prog) {
     printf("  --listcat                  list category tags and case counts (no tests run)\n");
     printf("  --list --listcat           categories, then indented suite lines per category\n");
     printf("  --listcases                under each suite, list #id and desc (needs --list)\n");
-    printf("\nCases with mods= in case.toml are skipped when a required module is not in\n");
-    printf("  `bin/flvm --mods` (fallback: flc / flatl). Example: mods = \"http\"\n");
+    printf("\nCases with mods= in case.toml are skipped when a required module or\n");
+    printf("  gpu:<flag> is unavailable. GPU flags come from `bin/flvm --gpuflags`.\n");
+    printf("  Examples: mods = \"http\" or mods = \"gpu:f64 gpu:s8\"\n");
     printf("\nSession footer Total tests time: is always printed on stdout after the summary.\n");
 }
 
@@ -220,6 +221,38 @@ static int load_built_mods(const char *repo, BuiltMods *out) {
     }
     out->loaded = 1;
     return 0;
+}
+
+static void load_built_gpu_flags(const char *repo, BuiltMods *out) {
+    char cmd[FLAT_CASE_MAX_PATH * 2];
+    char buf[4096];
+    int exit_code = 1;
+    char *line;
+
+    if (!repo || !out || !out->loaded || out->count >= BUILT_MODS_MAX) return;
+    snprintf(cmd, sizeof cmd, "%s/bin/flvm --gpuflags", repo);
+    flat_port_prepare_shell_cmd(cmd, sizeof cmd);
+    if (flat_port_shell_capture(cmd, &exit_code, buf, (int)sizeof buf, 0) != 0 || exit_code != 0)
+        return;
+    line = buf;
+    while (*line && out->count < BUILT_MODS_MAX) {
+        char *end = line;
+        char *next;
+        size_t n;
+        while (*end && *end != '\n' && *end != '\r') end++;
+        next = *end ? end + 1 : end;
+        while (line < end && isspace((unsigned char)*line)) line++;
+        while (end > line && isspace((unsigned char)end[-1])) end--;
+        n = (size_t)(end - line);
+        if (n > 0 && n + 4 < BUILT_MOD_LEN && *line != '#') {
+            memcpy(out->ids[out->count], "gpu:", 4);
+            memcpy(out->ids[out->count] + 4, line, n);
+            out->ids[out->count][n + 4] = '\0';
+            out->count++;
+        }
+        line = next;
+        while (*line == '\n' || *line == '\r') line++;
+    }
 }
 
 static int progress_ansi_suppressed(void) {
@@ -819,6 +852,8 @@ int main(int argc, char **argv) {
         fprintf(stderr,
                 "run_tests: warning: could not read flvm/flc/flatl --mods; mods= skips disabled\n");
         built_mods.loaded = 0;
+    } else {
+        load_built_gpu_flags(repo, &built_mods);
     }
 
     printf("Running (%d selected", run_total);
@@ -886,7 +921,7 @@ int main(int argc, char **argv) {
                     skipped++;
                     progress.run++;
                     if (each) {
-                        printf("  #%d (%d/%d) %s\n  %ss%s  skip (missing mod %s)\n", c->id,
+                        printf("  #%d (%d/%d) %s\n  %ss%s  skip (missing requirement %s)\n", c->id,
                                progress.run, progress.total, c->desc, ANSI_YELLOW, ANSI_RESET,
                                missing);
                     } else {

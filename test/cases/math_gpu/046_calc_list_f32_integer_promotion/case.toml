@@ -1,6 +1,7 @@
 suite = "math_gpu"
 id = 46
 desc = "math_gpu.calc_list promotes f32 multiplied by integer values to f64"
+mods = "gpu:f64"
 kind = "pipeline"
 source = "program.fl"
 compile = "{root}/bin/flc -o {tmp}/out.fb {src}"

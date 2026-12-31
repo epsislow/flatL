@@ -1,6 +1,7 @@
 suite = "math_gpu"
 id = 21
 desc = "math_gpu.calc_list permits lossy s64 to f64 promotion with lossy tag"
+mods = "gpu:f64"
 kind = "pipeline"
 source = "program.fl"
 compile = "{root}/bin/flc -o {tmp}/out.fb {src}"

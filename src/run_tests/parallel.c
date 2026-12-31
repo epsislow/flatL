@@ -249,6 +249,38 @@ static int load_built_mods(const char *repo, BuiltMods *out) {
     return 0;
 }
 
+static void load_built_gpu_flags(const char *repo, BuiltMods *out) {
+    char cmd[FLAT_CASE_MAX_PATH * 2];
+    char buf[4096];
+    int exit_code = 1;
+    char *line;
+
+    if (!repo || !out || !out->loaded || out->count >= BUILT_MODS_MAX) return;
+    snprintf(cmd, sizeof cmd, "%s/bin/flvm --gpuflags", repo);
+    flat_port_prepare_shell_cmd(cmd, sizeof cmd);
+    if (flat_port_shell_capture(cmd, &exit_code, buf, (int)sizeof buf, 0) != 0 || exit_code != 0)
+        return;
+    line = buf;
+    while (*line && out->count < BUILT_MODS_MAX) {
+        char *end = line;
+        char *next;
+        size_t n;
+        while (*end && *end != '\n' && *end != '\r') end++;
+        next = *end ? end + 1 : end;
+        while (line < end && isspace((unsigned char)*line)) line++;
+        while (end > line && isspace((unsigned char)end[-1])) end--;
+        n = (size_t)(end - line);
+        if (n > 0 && n + 4 < BUILT_MOD_LEN && *line != '#') {
+            memcpy(out->ids[out->count], "gpu:", 4);
+            memcpy(out->ids[out->count] + 4, line, n);
+            out->ids[out->count][n + 4] = '\0';
+            out->count++;
+        }
+        line = next;
+        while (*line == '\n' || *line == '\r') line++;
+    }
+}
+
 static void evt_write_line(int fd, const char *line) {
     size_t n = strlen(line);
     (void)write(fd, line, n);
@@ -463,6 +495,8 @@ int run_tests_fill_worker_main(const char *repo, FlatCase *cases, int ncases,
 
     if (load_built_mods(repo, &built_mods) != 0) {
         built_mods.loaded = 0;
+    } else {
+        load_built_gpu_flags(repo, &built_mods);
     }
 
     for (;;) {
@@ -584,6 +618,8 @@ int run_tests_worker_main(const char *repo, FlatCase *cases, int ncases,
 
     if (load_built_mods(repo, &built_mods) != 0) {
         built_mods.loaded = 0;
+    } else {
+        load_built_gpu_flags(repo, &built_mods);
     }
 
     for (;;) {
