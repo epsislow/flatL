@@ -939,6 +939,15 @@ static int calc_try_gpu_rpn(
                 return 0;
             node_is_float[i] = (uint8_t)(node_is_float[node->left] ||
                                          node_is_float[node->right]);
+            /* Mixed S32/F32 arithmetic is F64 in the scalar evaluator.
+             * Do not silently execute it as F32 in this S32/F32 shader.
+             * A future F64 RPN pipeline can handle it when shaderFloat64
+             * is available; until then the public path reports unsupported. */
+            if ((node->op == FLAT_MATH_GPU_IR_ADD ||
+                 node->op == FLAT_MATH_GPU_IR_SUB ||
+                 node->op == FLAT_MATH_GPU_IR_MUL) &&
+                node_is_float[node->left] != node_is_float[node->right])
+                return 0;
             /* Floating modulo is not part of this RPN shader's contract. */
             if ((node->op == FLAT_MATH_GPU_IR_MOD ||
                  node->op == FLAT_MATH_GPU_IR_FLOOR_MOD) && node_is_float[i])

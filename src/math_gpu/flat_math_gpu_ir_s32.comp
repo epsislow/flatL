@@ -16,6 +16,23 @@ layout(std430, set = 0, binding = 3) readonly buffer Program {
 
 struct Value { int i; float f; uint is_float; };
 
+/* Compare an exact S32 value with an F32 value without converting the
+ * integer to F32. Return 2 for unordered (NaN). */
+int compare_i32_f32(int integer_value, float float_value) {
+    int float_integer;
+    float truncated;
+    if (isnan(float_value)) return 2;
+    if (float_value >= 2147483648.0) return -1;
+    if (float_value < -2147483648.0) return 1;
+    float_integer = int(float_value);
+    if (integer_value < float_integer) return -1;
+    if (integer_value > float_integer) return 1;
+    truncated = float(float_integer);
+    if (float_value > truncated) return -1;
+    if (float_value < truncated) return 1;
+    return 0;
+}
+
 void main() {
     uint index = gl_GlobalInvocationID.x;
     if (index >= program_data.count) return;
@@ -60,15 +77,25 @@ void main() {
 
         if (op >= 10u && op <= 15u) { /* comparisons */
             bool result = false;
-            if (a.is_float != 0u || b.is_float != 0u) {
-                float x = a.is_float != 0u ? a.f : float(a.i);
-                float y = b.is_float != 0u ? b.f : float(b.i);
-                if (op == 10u) result = x < y;
-                else if (op == 11u) result = x <= y;
-                else if (op == 12u) result = x > y;
-                else if (op == 13u) result = x >= y;
-                else if (op == 14u) result = x == y;
-                else result = x != y;
+            if (a.is_float != 0u && b.is_float != 0u) {
+                if (op == 10u) result = a.f < b.f;
+                else if (op == 11u) result = a.f <= b.f;
+                else if (op == 12u) result = a.f > b.f;
+                else if (op == 13u) result = a.f >= b.f;
+                else if (op == 14u) result = a.f == b.f;
+                else result = a.f != b.f;
+            } else if (a.is_float != b.is_float) {
+                int cmp = a.is_float != 0u
+                    ? compare_i32_f32(b.i, a.f)
+                    : compare_i32_f32(a.i, b.f);
+                if (a.is_float != 0u && cmp != 2) cmp = -cmp;
+                if (cmp == 2) result = op == 15u;
+                else if (op == 10u) result = cmp < 0;
+                else if (op == 11u) result = cmp <= 0;
+                else if (op == 12u) result = cmp > 0;
+                else if (op == 13u) result = cmp >= 0;
+                else if (op == 14u) result = cmp == 0;
+                else result = cmp != 0;
             } else {
                 if (op == 10u) result = a.i < b.i;
                 else if (op == 11u) result = a.i <= b.i;

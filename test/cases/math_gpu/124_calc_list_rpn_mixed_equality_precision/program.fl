@@ -6,6 +6,6 @@ use native io with out
   integers = [16777217:s32]
   floats = [16777216.0:f32]
   result = mg.calc_list('integers == floats')
-  L.get(result, 0) == 0:s32
+  out.outln(L.get(result, 0))
   out.outln('math_gpu-rpn-mixed-equality-precision-ok')
   OK

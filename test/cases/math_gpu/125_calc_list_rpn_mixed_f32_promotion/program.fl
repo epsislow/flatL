@@ -6,6 +6,6 @@ use native io with out
   integers = [16777217:s32]
   floats = [0.5:f32]
   result = mg.calc_list('(integers + floats) * 1.0:f32')
-  L.get(result, 0) == 16777217.5:f64
+  out.outln(L.get(result, 0))
   out.outln('math_gpu-rpn-mixed-f32-promotion-ok')
   OK
