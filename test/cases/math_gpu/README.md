@@ -76,3 +76,13 @@ with independent `f32` inputs. The C harness repeats the worker-pool run three
 times, checks that all four tasks complete successfully, and verifies all four
 distinct result lists. The case requires the optional `libflat_math_gpu.so`
 plugin and a working Vulkan compute device.
+
+### 127 — concurrent runtime-worker dispatch stress
+
+Starts eight FlatL child tasks before waiting for any of them, then runs the
+program with eight native runtime workers. Each child performs ten independent
+`math_gpu.calc_list` calls using its own `f32` input lists. The C harness checks
+that all eight tasks complete successfully and that each of the eight distinct
+result lists is emitted exactly ten times (80 dispatches total), then verifies
+worker shutdown and runtime teardown. The case requires the optional
+`libflat_math_gpu.so` plugin and a working Vulkan compute device.

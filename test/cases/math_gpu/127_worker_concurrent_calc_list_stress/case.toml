@@ -1,0 +1,7 @@
+suite = "math_gpu"
+id = 127
+desc = "eight native worker tasks execute ten independent math_gpu.calc_list Vulkan dispatches each and verify all distinct results"
+kind = "exec"
+cmd = "cd {root} && {root}/bin/flc -o {tmp}/math_gpu_worker_stress.fb test/cases/math_gpu/127_worker_concurrent_calc_list_stress/program.fl && make -s bin/libflat_math_gpu.so math_gpu=1 && make -s test-worker-math-gpu-stress TEST_BIN={tmp}/math_gpu_worker_stress_test math_gpu=1 && FLAT_NATIVE_PATH={root}/bin {tmp}/math_gpu_worker_stress_test {tmp}/math_gpu_worker_stress.fb"
+expect_exit = 0
+stdout_contains = "math-gpu-worker-stress-ok workers=8 tasks=8 dispatches_per_task=10 total_dispatches=80"
