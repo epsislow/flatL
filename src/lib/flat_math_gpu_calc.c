@@ -206,8 +206,13 @@ static int mixed_integer_binary_exact(FlatMathGpuIrOp op, FlatSlotTypeKind resul
     sa = flat_number_stor(a); sb = flat_number_stor(b);
     ua = stor_is_unsigned(sa); ub = stor_is_unsigned(sb);
     if (ua == ub || (!ua && !stor_is_signed(sa)) || (!ub && !stor_is_signed(sb))) return 0;
-    if (exact_integer_as_double(a, &exact_a) != 0 ||
-        exact_integer_as_double(b, &exact_b) != 0) return -1;
+    /* Remainder is computed exactly in the widened integer domain. Its
+     * operands do not need to be independently representable as binary64;
+     * only the final F64 result (when the IR result kind is F64) must be
+     * exact. Arithmetic operations retain the stricter operand check. */
+    if (op != FLAT_MATH_GPU_IR_MOD && op != FLAT_MATH_GPU_IR_FLOOR_MOD &&
+        (exact_integer_as_double(a, &exact_a) != 0 ||
+         exact_integer_as_double(b, &exact_b) != 0)) return -1;
     x = ua ? (__int128)a->u.number.payload.u64 : (__int128)a->u.number.payload.i64;
     y = ub ? (__int128)b->u.number.payload.u64 : (__int128)b->u.number.payload.i64;
     switch (op) {
@@ -638,9 +643,14 @@ static FlatSlotTypeKind calc_ir_binary_result_kind(
     }
 
     /* Mixed signed/unsigned operands up to 32 bits fit exactly in S64.
-     * Keep these operations on the integer GPU path; wider mixed operands
-     * retain the scalar evaluator's F64/exactness handling. */
+     * Keep these operations on the integer GPU path. Mixed 64-bit modulo
+     * also uses an exact S64 result: remainder is bounded by the signed
+     * operand's magnitude, and floor-mod values outside S64 are rejected
+     * by the checked evaluator/shader rather than rounded through F64. */
     if ((arithmetic || modulo) && lb && rb && lb <= 32 && rb <= 32 &&
+        calc_ir_kind_is_signed(left) != calc_ir_kind_is_signed(right))
+        return FLAT_SLOT_TYPE_S64;
+    if (modulo && lb == 64 && rb == 64 &&
         calc_ir_kind_is_signed(left) != calc_ir_kind_is_signed(right))
         return FLAT_SLOT_TYPE_S64;
 
@@ -1331,6 +1341,17 @@ static int calc_try_gpu_rpn64(
                     (calc_ir_rpn64_kind(right->type_kind) != FLAT_SLOT_TYPE_S64 &&
                      calc_ir_rpn64_kind(right->type_kind) != FLAT_SLOT_TYPE_U64) ||
                     node->type_kind != FLAT_SLOT_TYPE_S32) return 0;
+            } else if (node->op == FLAT_MATH_GPU_IR_MOD ||
+                       node->op == FLAT_MATH_GPU_IR_FLOOR_MOD) {
+                FlatSlotTypeKind lk = calc_ir_rpn64_kind(left->type_kind);
+                FlatSlotTypeKind rk = calc_ir_rpn64_kind(right->type_kind);
+                FlatSlotTypeKind nk = calc_ir_rpn64_kind(node->type_kind);
+                if (lk != rk) {
+                    if (!((lk == FLAT_SLOT_TYPE_S64 && rk == FLAT_SLOT_TYPE_U64) ||
+                          (lk == FLAT_SLOT_TYPE_U64 && rk == FLAT_SLOT_TYPE_S64)) ||
+                        nk != FLAT_SLOT_TYPE_S64) return 0;
+                } else if (lk != nk ||
+                           (nk != FLAT_SLOT_TYPE_S64 && nk != FLAT_SLOT_TYPE_U64)) return 0;
             } else if (calc_ir_rpn64_kind(left->type_kind) !=
                            calc_ir_rpn64_kind(right->type_kind) ||
                        calc_ir_rpn64_kind(left->type_kind) !=

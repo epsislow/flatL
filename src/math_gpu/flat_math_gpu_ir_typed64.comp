@@ -120,6 +120,61 @@ void main() {
             continue;
         }
 
+        /* Mixed S64/U64 modulo is evaluated with unsigned magnitudes so
+         * INT64_MIN is safe and no operand is converted through float64.
+         * The result contract is S64; floor-mod results outside that range
+         * are reported as integer overflow. */
+        if ((op == 9u || op == 16u) && a.kind != b.kind &&
+            ((a.kind == KIND_S64 && b.kind == KIND_U64) ||
+             (a.kind == KIND_U64 && b.kind == KIND_S64)) &&
+            aux == KIND_S64) {
+            uint64_t magnitude, divisor, rem, result_bits;
+            bool dividend_negative = false;
+            bool divisor_negative = false;
+            if (a.kind == KIND_S64) {
+                int64_t sx = int64_t(a.bits);
+                dividend_negative = sx < int64_t(0);
+                magnitude = dividend_negative ? uint64_t(0) - a.bits : a.bits;
+                divisor = b.bits;
+            } else {
+                magnitude = a.bits;
+                int64_t sy = int64_t(b.bits);
+                divisor_negative = sy < int64_t(0);
+                divisor = divisor_negative ? uint64_t(0) - b.bits : b.bits;
+            }
+            if (divisor == uint64_t(0)) {
+                report_error(2u);
+                failed = true;
+                break;
+            }
+            rem = magnitude % divisor;
+            if (op == 9u) {
+                result_bits = dividend_negative && rem != uint64_t(0)
+                    ? uint64_t(0) - rem : rem;
+            } else if (a.kind == KIND_S64) {
+                if (dividend_negative && rem != uint64_t(0)) {
+                    uint64_t positive = divisor - rem;
+                    if (positive > uint64_t(0x7ffffffffffffffful)) {
+                        report_error(1u);
+                        failed = true;
+                        break;
+                    }
+                    result_bits = positive;
+                } else {
+                    result_bits = rem;
+                }
+            } else {
+                uint64_t signed_magnitude = divisor_negative && rem != uint64_t(0)
+                    ? divisor - rem : rem;
+                result_bits = divisor_negative && rem != uint64_t(0)
+                    ? uint64_t(0) - signed_magnitude : signed_magnitude;
+            }
+            r.kind = KIND_S64;
+            r.bits = result_bits;
+            stack[sp++] = r;
+            continue;
+        }
+
         if (a.kind != b.kind || a.kind != aux ||
             (aux != KIND_S64 && aux != KIND_U64)) {
             failed = true;
