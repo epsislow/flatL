@@ -1,0 +1,12 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  values:u8[] = [2:u8, 3:u8, 4:u8]
+  result = mg.calc_list('values * 2:u8 + 1:u8')
+  L.get(result, 0) == 5:u8
+  L.get(result, 1) == 7:u8
+  L.get(result, 2) == 9:u8
+  out.outln('math_gpu-rpn-u8-nested-ok')
+  OK

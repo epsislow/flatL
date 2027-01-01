@@ -1,0 +1,240 @@
+#version 450
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer InputValues { uint values[]; } input_data;
+layout(std430, set = 0, binding = 1) readonly buffer ReservedInput { uint values[]; } reserved_input;
+layout(std430, set = 0, binding = 2) buffer OutputValues { uint values[]; } output_data;
+layout(std430, set = 0, binding = 3) readonly buffer Program {
+    uint count;
+    uint instruction_count;
+    uint input_word_count;
+    uint result_kind;
+    uint reserved1;
+    uint code[];
+} program_data;
+
+const uint KIND_U8 = 1u;
+const uint KIND_U16 = 2u;
+const uint KIND_U32 = 3u;
+const uint KIND_S8 = 5u;
+const uint KIND_S16 = 6u;
+const uint KIND_S32 = 7u;
+const uint KIND_F32 = 9u;
+
+struct Value { int i; uint u; float f; uint kind; };
+
+bool kind_unsigned(uint kind) {
+    return kind == KIND_U8 || kind == KIND_U16 || kind == KIND_U32;
+}
+bool kind_float(uint kind) { return kind == KIND_F32; }
+uint kind_bits(uint kind) {
+    if (kind == KIND_U8 || kind == KIND_S8) return 8u;
+    if (kind == KIND_U16 || kind == KIND_S16) return 16u;
+    return 32u;
+}
+uint unsigned_max(uint bits) {
+    return bits == 32u ? 0xffffffffu : ((1u << bits) - 1u);
+}
+int signed_min(uint bits) {
+    if (bits == 8u) return -128;
+    if (bits == 16u) return -32768;
+    return (-2147483647 - 1);
+}
+int signed_max(uint bits) {
+    if (bits == 8u) return 127;
+    if (bits == 16u) return 32767;
+    return 2147483647;
+}
+
+/* Compare exact 32-bit integers against F32 without first rounding the integer. */
+int compare_i32_f32(int integer_value, float float_value) {
+    int float_integer;
+    float truncated;
+    if (isnan(float_value)) return 2;
+    if (float_value >= 2147483648.0) return -1;
+    if (float_value < -2147483648.0) return 1;
+    float_integer = int(float_value);
+    if (integer_value < float_integer) return -1;
+    if (integer_value > float_integer) return 1;
+    truncated = float(float_integer);
+    if (float_value > truncated) return -1;
+    if (float_value < truncated) return 1;
+    return 0;
+}
+int compare_u32_f32(uint integer_value, float float_value) {
+    uint float_integer;
+    float truncated;
+    if (isnan(float_value)) return 2;
+    if (float_value < 0.0) return 1;
+    if (float_value >= 4294967296.0) return -1;
+    truncated = trunc(float_value);
+    float_integer = uint(truncated);
+    if (integer_value < float_integer) return -1;
+    if (integer_value > float_integer) return 1;
+    if (float_value > truncated) return -1;
+    if (float_value < truncated) return 1;
+    return 0;
+}
+
+int compare_values(Value a, Value b) {
+    if (kind_float(a.kind) && kind_float(b.kind)) {
+        if (isnan(a.f) || isnan(b.f)) return 2;
+        return a.f < b.f ? -1 : (a.f > b.f ? 1 : 0);
+    }
+    if (kind_float(a.kind)) {
+        int cmp = kind_unsigned(b.kind) ? compare_u32_f32(b.u, a.f) : compare_i32_f32(b.i, a.f);
+        return cmp == 2 ? 2 : -cmp;
+    }
+    if (kind_float(b.kind))
+        return kind_unsigned(a.kind) ? compare_u32_f32(a.u, b.f) : compare_i32_f32(a.i, b.f);
+    if (kind_unsigned(a.kind) && kind_unsigned(b.kind))
+        return a.u < b.u ? -1 : (a.u > b.u ? 1 : 0);
+    if (!kind_unsigned(a.kind) && !kind_unsigned(b.kind))
+        return a.i < b.i ? -1 : (a.i > b.i ? 1 : 0);
+    if (!kind_unsigned(a.kind)) {
+        if (a.i < 0) return -1;
+        uint av = uint(a.i);
+        return av < b.u ? -1 : (av > b.u ? 1 : 0);
+    }
+    if (b.i < 0) return 1;
+    uint bv = uint(b.i);
+    return a.u < bv ? -1 : (a.u > bv ? 1 : 0);
+}
+
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= program_data.count) return;
+
+    Value stack[128];
+    uint sp = 0u;
+    bool failed = false;
+
+    for (uint pc = 0u; pc < program_data.instruction_count && !failed; ++pc) {
+        uint op = program_data.code[pc * 3u];
+        uint arg = program_data.code[pc * 3u + 1u];
+        uint aux = program_data.code[pc * 3u + 2u];
+        Value a, b, r;
+        r.i = 0; r.u = 0u; r.f = 0.0; r.kind = aux;
+
+        if (op == 1u || op == 2u) {
+            if (sp >= 128u) { failed = true; break; }
+            r.kind = aux;
+            if (kind_float(aux)) r.f = uintBitsToFloat(arg);
+            else if (kind_unsigned(aux)) r.u = arg;
+            else r.i = int(arg);
+            stack[sp++] = r;
+            continue;
+        }
+        if (op == 3u || op == 4u) {
+            if (sp >= 128u || arg + index >= program_data.input_word_count) { failed = true; break; }
+            uint raw = input_data.values[arg + index];
+            r.kind = aux;
+            if (kind_float(aux)) r.f = uintBitsToFloat(raw);
+            else if (kind_unsigned(aux)) r.u = raw;
+            else r.i = int(raw);
+            stack[sp++] = r;
+            continue;
+        }
+        if (op == 5u) {
+            if (sp < 1u) { failed = true; break; }
+            a = stack[sp - 1u];
+            if (kind_float(a.kind)) a.f = -a.f;
+            else if (kind_unsigned(a.kind)) { if (a.u != 0u) failed = true; }
+            else {
+                uint bits = kind_bits(a.kind);
+                if (a.i == signed_min(bits)) failed = true;
+                else a.i = -a.i;
+            }
+            stack[sp - 1u] = a;
+            continue;
+        }
+        if (sp < 2u) { failed = true; break; }
+        b = stack[--sp]; a = stack[--sp];
+
+        if (op >= 10u && op <= 15u) {
+            int cmp = compare_values(a, b);
+            bool result = false;
+            if (cmp == 2) result = op == 15u;
+            else if (op == 10u) result = cmp < 0;
+            else if (op == 11u) result = cmp <= 0;
+            else if (op == 12u) result = cmp > 0;
+            else if (op == 13u) result = cmp >= 0;
+            else if (op == 14u) result = cmp == 0;
+            else result = cmp != 0;
+            r.kind = KIND_S32;
+            r.i = result ? 1 : 0;
+            stack[sp++] = r;
+            continue;
+        }
+
+        if (kind_float(a.kind) || kind_float(b.kind)) {
+            float x, y;
+            if (op != 6u && op != 7u && op != 8u) { failed = true; break; }
+            if (!kind_float(a.kind) && a.kind != KIND_S32) { failed = true; break; }
+            if (!kind_float(b.kind) && b.kind != KIND_S32) { failed = true; break; }
+            x = kind_float(a.kind) ? a.f : float(a.i);
+            y = kind_float(b.kind) ? b.f : float(b.i);
+            r.kind = KIND_F32;
+            if (op == 6u) r.f = x + y;
+            else if (op == 7u) r.f = x - y;
+            else r.f = x * y;
+            if (isnan(r.f) || isinf(r.f)) failed = true;
+            else stack[sp++] = r;
+            continue;
+        }
+
+        if (kind_unsigned(a.kind) != kind_unsigned(b.kind)) { failed = true; break; }
+        if (kind_unsigned(aux)) {
+            uint bits = kind_bits(aux);
+            uint maxv = unsigned_max(bits);
+            if (op == 6u) {
+                if (a.u > maxv - b.u) failed = true;
+                else r.u = a.u + b.u;
+            } else if (op == 7u) {
+                if (a.u < b.u) failed = true;
+                else r.u = a.u - b.u;
+            } else if (op == 8u) {
+                if (b.u != 0u && a.u > maxv / b.u) failed = true;
+                else r.u = a.u * b.u;
+            } else if (op == 9u || op == 16u) {
+                if (b.u == 0u) failed = true;
+                else r.u = a.u % b.u;
+            } else failed = true;
+        } else {
+            uint bits = kind_bits(aux);
+            int minv = signed_min(bits), maxv = signed_max(bits);
+            if (op == 6u) {
+                if ((b.i > 0 && a.i > maxv - b.i) || (b.i < 0 && a.i < minv - b.i)) failed = true;
+                else r.i = a.i + b.i;
+            } else if (op == 7u) {
+                if ((b.i < 0 && a.i > maxv + b.i) || (b.i > 0 && a.i < minv + b.i)) failed = true;
+                else r.i = a.i - b.i;
+            } else if (op == 8u) {
+                if (a.i > 0) {
+                    if ((b.i > 0 && a.i > maxv / b.i) || (b.i < 0 && b.i < minv / a.i)) failed = true;
+                } else if (a.i < 0) {
+                    if ((b.i > 0 && a.i < minv / b.i) || (b.i < 0 && b.i < maxv / a.i)) failed = true;
+                }
+                if (!failed) r.i = a.i * b.i;
+            } else if (op == 9u || op == 16u) {
+                if (b.i == 0) failed = true;
+                else if (a.i == minv && b.i == -1) r.i = 0;
+                else {
+                    r.i = a.i % b.i;
+                    if (op == 16u && r.i != 0 && ((r.i < 0) != (b.i < 0))) r.i += b.i;
+                }
+            } else failed = true;
+        }
+        if (!failed) stack[sp++] = r;
+    }
+
+    if (!failed && sp == 1u) {
+        Value value = stack[0];
+        if (value.kind == program_data.result_kind) {
+            if (kind_float(value.kind)) output_data.values[index] = floatBitsToUint(value.f);
+            else if (kind_unsigned(value.kind)) output_data.values[index] = value.u;
+            else output_data.values[index] = uint(value.i);
+        } else atomicOr(output_data.values[program_data.count], 1u);
+    } else atomicOr(output_data.values[program_data.count], 1u);
+}

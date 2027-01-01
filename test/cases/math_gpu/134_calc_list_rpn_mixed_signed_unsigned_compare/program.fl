@@ -1,0 +1,13 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  signed:s16[] = [-1:s16, 5:s16, 10:s16]
+  unsigned:u16[] = [0:u16, 4:u16, 11:u16]
+  result = mg.calc_list('signed < unsigned')
+  L.get(result, 0) == 1:s32
+  L.get(result, 1) == 0:s32
+  L.get(result, 2) == 1:s32
+  out.outln('math_gpu-rpn-mixed-signed-unsigned-compare-ok')
+  OK
