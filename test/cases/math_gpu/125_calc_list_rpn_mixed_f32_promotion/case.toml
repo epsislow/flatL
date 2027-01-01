@@ -1,5 +1,6 @@
 suite = "math_gpu"
 id = 125
+mods = "gpu:f64"
 desc = "calc_list promotes nested mixed s32 and f32 arithmetic to f64"
 kind = "pipeline"
 source = "program.fl"
