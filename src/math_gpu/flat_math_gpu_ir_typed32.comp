@@ -13,6 +13,7 @@ layout(std430, set = 0, binding = 3) readonly buffer Program {
     uint reserved1;
     uint code[];
 } program_data;
+layout(std430, set = 0, binding = 4) buffer Status { uint value; } status_data;
 
 const uint KIND_U8 = 1u;
 const uint KIND_U16 = 2u;
@@ -198,7 +199,7 @@ void main() {
                 if (b.u != 0u && a.u > maxv / b.u) failed = true;
                 else r.u = a.u * b.u;
             } else if (op == 9u || op == 16u) {
-                if (b.u == 0u) { atomicOr(output_data.values[program_data.count], 2u); failed = true; }
+                if (b.u == 0u) { atomicOr(status_data.value, 2u); failed = true; }
                 else r.u = a.u % b.u;
             } else failed = true;
         } else {
@@ -218,7 +219,7 @@ void main() {
                 }
                 if (!failed) r.i = a.i * b.i;
             } else if (op == 9u || op == 16u) {
-                if (b.i == 0) { atomicOr(output_data.values[program_data.count], 2u); failed = true; }
+                if (b.i == 0) { atomicOr(status_data.value, 2u); failed = true; }
                 else if (a.i == minv && b.i == -1) r.i = 0;
                 else {
                     r.i = a.i % b.i;
@@ -235,6 +236,6 @@ void main() {
             if (kind_float(value.kind)) output_data.values[index] = floatBitsToUint(value.f);
             else if (kind_unsigned(value.kind)) output_data.values[index] = value.u;
             else output_data.values[index] = uint(value.i);
-        } else atomicOr(output_data.values[program_data.count], 1u);
-    } else atomicOr(output_data.values[program_data.count], 1u);
+        } else atomicOr(status_data.value, 1u);
+    } else atomicOr(status_data.value, 1u);
 }

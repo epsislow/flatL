@@ -269,3 +269,13 @@ The implementation must be delivered in strictly incremental patches against the
 - Exercise mixed `s64`/`u64` ordering at the signed minimum, zero, signed maximum, and unsigned maximum.
 - Exercise exact equality between signed and unsigned values, including values above the binary64 exact-integer range.
 - Keep comparisons mathematically signed/unsigned; never reinterpret a negative `s64` as a large positive `u64`.
+
+
+## 14.8 Single-dispatch numeric validation
+
+- Do not perform per-element numeric evaluation or preflight on the CPU. The CPU may parse the expression, construct and type-check the IR, validate list lengths and declared slot types, check device capabilities, and serialize inputs/program data.
+- Numeric evaluation and value-dependent validation must happen in the GPU shader during the same dispatch. This includes overflow/underflow, invalid conversions, division or modulo by zero, non-finite floating-point results, and the defined FlatL numeric range checks.
+- Use a dedicated GPU status buffer, separate from the result buffer. The shader reports failure status atomically; the host reads the status after the single dispatch and maps it through the existing `math_gpu` panic mechanism.
+- Do not reserve an extra result element for status, and do not let status writes alias result storage.
+- A failed element must not cause CPU reevaluation or a CPU fallback. If an operation cannot yet be validated correctly on the GPU, keep that operation unsupported until its shader-side validation is implemented.
+- Preserve one dispatch per `calc_list()` evaluation. Do not add a second validation dispatch.
