@@ -860,6 +860,7 @@ static int calc_try_gpu_rpn(
     };
     size_t node_count, i, input_words = 0, instruction_count = 0;
     uint8_t node_is_float[120] = { 0 };
+    uint8_t node_is_comparison[120] = { 0 };
     uint32_t *input = NULL, *program = NULL, *result = NULL;
     FlatValue *items = NULL;
     uint32_t list_id = 0;
@@ -946,12 +947,30 @@ static int calc_try_gpu_rpn(
             if ((node->op == FLAT_MATH_GPU_IR_ADD ||
                  node->op == FLAT_MATH_GPU_IR_SUB ||
                  node->op == FLAT_MATH_GPU_IR_MUL) &&
-                node_is_float[node->left] != node_is_float[node->right])
-                return 0;
+                node_is_float[node->left] != node_is_float[node->right]) {
+                /* A comparison result is an integer 0/1 that the shader can
+                 * safely combine with F32. An original S32 operand must not
+                 * be converted to F32 here: scalar promotion requires F64. */
+                if ((node_is_float[node->left] &&
+                     !node_is_comparison[node->right]) ||
+                    (node_is_float[node->right] &&
+                     !node_is_comparison[node->left]))
+                    return 0;
+            }
             /* Floating modulo is not part of this RPN shader's contract. */
             if ((node->op == FLAT_MATH_GPU_IR_MOD ||
                  node->op == FLAT_MATH_GPU_IR_FLOOR_MOD) && node_is_float[i])
                 return 0;
+        } else if (node->op == FLAT_MATH_GPU_IR_LT ||
+                   node->op == FLAT_MATH_GPU_IR_LE ||
+                   node->op == FLAT_MATH_GPU_IR_GT ||
+                   node->op == FLAT_MATH_GPU_IR_GE ||
+                   node->op == FLAT_MATH_GPU_IR_EQ ||
+                   node->op == FLAT_MATH_GPU_IR_NE) {
+            if (node->left < 0 || node->right < 0 ||
+                (size_t)node->left >= i || (size_t)node->right >= i)
+                return 0;
+            node_is_comparison[i] = 1;
         }
     }
     if (length <= 0 || (uint64_t)length > UINT32_MAX ||
