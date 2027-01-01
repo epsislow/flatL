@@ -109,6 +109,8 @@ static int atom(Parser *p) {
         return -1;
     }
     free(literal);
+    n.type_kind = flat_number_stor_to_slot_kind(flat_number_stor(&n.number_value));
+    n.type_known = n.type_kind != FLAT_SLOT_TYPE_NONE;
     n.number = flat_number_as_f64(&n.number_value);
     if (!isfinite(n.number)) { p->err = FLAT_MATH_GPU_IR_RANGE; return -1; }
     p->p = literal_end;
@@ -190,3 +192,11 @@ void flat_math_gpu_ir_destroy(FlatMathGpuIr *ir) {
 size_t flat_math_gpu_ir_node_count(const FlatMathGpuIr *ir) { return ir ? ir->count : 0; }
 int flat_math_gpu_ir_root(const FlatMathGpuIr *ir) { return ir ? ir->root : -1; }
 const FlatMathGpuIrNode *flat_math_gpu_ir_node(const FlatMathGpuIr *ir, size_t i) { return ir && i < ir->count ? &ir->nodes[i] : NULL; }
+
+int flat_math_gpu_ir_set_node_type(FlatMathGpuIr *ir, size_t index, FlatSlotTypeKind kind) {
+    if (!ir || index >= ir->count || kind == FLAT_SLOT_TYPE_NONE ||
+        kind == FLAT_SLOT_TYPE_DYNAMIC) return -1;
+    ir->nodes[index].type_kind = kind;
+    ir->nodes[index].type_known = 1;
+    return 0;
+}

@@ -2,7 +2,8 @@
 #define FLAT_MATH_GPU_IR_H
 
 #include <stddef.h>
-#include "flat_value.h"
+#include <stdint.h>
+#include "flat_slot_type.h"
 
 typedef struct FlatMathGpuIr FlatMathGpuIr;
 
@@ -33,6 +34,8 @@ typedef struct {
     int right;
     double number; /* compatibility view; typed evaluators must use number_value */
     FlatValue number_value; /* exact FlatL numeric literal representation */
+    FlatSlotTypeKind type_kind; /* resolved FlatL value type when type_known is set */
+    uint8_t type_known;
     const char *text;
 } FlatMathGpuIrNode;
 
@@ -49,5 +52,7 @@ void flat_math_gpu_ir_destroy(FlatMathGpuIr *ir);
 size_t flat_math_gpu_ir_node_count(const FlatMathGpuIr *ir);
 int flat_math_gpu_ir_root(const FlatMathGpuIr *ir);
 const FlatMathGpuIrNode *flat_math_gpu_ir_node(const FlatMathGpuIr *ir, size_t index);
+/* Attach resolved FlatL type metadata to a parsed node. */
+int flat_math_gpu_ir_set_node_type(FlatMathGpuIr *ir, size_t index, FlatSlotTypeKind kind);
 
 #endif
