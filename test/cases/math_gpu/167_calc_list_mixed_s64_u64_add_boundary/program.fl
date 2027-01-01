@@ -1,0 +1,7 @@
+use native math_gpu with mg
+
+#main
+  signed:s64[] = [9223372036854775807:s64]
+  unsigned:u64[] = [1:u64]
+  mg.calc_list('signed + unsigned')
+  OK

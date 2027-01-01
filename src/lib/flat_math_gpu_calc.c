@@ -179,6 +179,53 @@ static int typed_integer_compare(const FlatValue *a, const FlatValue *b, int *cm
     return 1;
 }
 
+/* Check exact binary64 representability for a signed 128-bit integer. */
+static int integer_i128_exact_f64(__int128 value) {
+    __uint128_t magnitude = value < 0 ? (__uint128_t)(-(value + 1)) + 1u : (__uint128_t)value;
+    unsigned significant = 0, trailing = 0;
+    __uint128_t n = magnitude;
+    if (n == 0) return 1;
+    while (n) { significant++; n >>= 1; }
+    n = magnitude;
+    while ((n & 1u) == 0u) { trailing++; n >>= 1; }
+    return significant - trailing <= 53;
+}
+
+/* Mixed signed/unsigned integer arithmetic must not round an exact integer
+ * result through binary64. The IR result type is F64 for mixed operands, so
+ * accept the operation only when its mathematical integer result is exactly
+ * representable in binary64. */
+static int mixed_integer_binary_exact(FlatMathGpuIrOp op, const FlatValue *a,
+                                      const FlatValue *b, FlatValue *out) {
+    FlatNumStor sa, sb;
+    int ua, ub;
+    __int128 x, y, z;
+    double exact_a, exact_b;
+    if (!a || !b || a->tag != VAL_NUMBER || b->tag != VAL_NUMBER) return 0;
+    sa = flat_number_stor(a); sb = flat_number_stor(b);
+    ua = stor_is_unsigned(sa); ub = stor_is_unsigned(sb);
+    if (ua == ub || (!ua && !stor_is_signed(sa)) || (!ub && !stor_is_signed(sb))) return 0;
+    if (exact_integer_as_double(a, &exact_a) != 0 ||
+        exact_integer_as_double(b, &exact_b) != 0) return -1;
+    x = ua ? (__int128)a->u.number.payload.u64 : (__int128)a->u.number.payload.i64;
+    y = ub ? (__int128)b->u.number.payload.u64 : (__int128)b->u.number.payload.i64;
+    switch (op) {
+    case FLAT_MATH_GPU_IR_ADD: z = x + y; break;
+    case FLAT_MATH_GPU_IR_SUB: z = x - y; break;
+    case FLAT_MATH_GPU_IR_MUL: z = x * y; break;
+    case FLAT_MATH_GPU_IR_MOD:
+    case FLAT_MATH_GPU_IR_FLOOR_MOD:
+        if (y == 0) return -2;
+        z = x % y;
+        if (op == FLAT_MATH_GPU_IR_FLOOR_MOD && z != 0 && ((z < 0) != (y < 0))) z += y;
+        break;
+    default: return 0;
+    }
+    if (!integer_i128_exact_f64(z)) return -1;
+    flat_number_set_for_slot_kind(out, FLAT_SLOT_TYPE_F64, 0, 0, (double)z);
+    return 1;
+}
+
 static int typed_integer_binary(FlatMathGpuIrOp op, const FlatValue *a, const FlatValue *b,
                                 FlatValue *out) {
     FlatNumStor sa = flat_number_stor(a), sb = flat_number_stor(b), sr;
@@ -406,6 +453,10 @@ static FlatValue eval_node(const FlatMathGpuIr *ir, int index, EvalContext *ctx,
     }
     {
         int typed = typed_integer_binary(node->op, &a, &b, &result);
+        if (typed == -2) { set_err(ctx, FLAT_MATH_GPU_CALC_DIVZERO); return number_zero(); }
+        if (typed < 0) { set_err(ctx, FLAT_MATH_GPU_CALC_RANGE); return number_zero(); }
+        if (typed > 0) return result;
+        typed = mixed_integer_binary_exact(node->op, &a, &b, &result);
         if (typed == -2) { set_err(ctx, FLAT_MATH_GPU_CALC_DIVZERO); return number_zero(); }
         if (typed < 0) { set_err(ctx, FLAT_MATH_GPU_CALC_RANGE); return number_zero(); }
         if (typed > 0) return result;
