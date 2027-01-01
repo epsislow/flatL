@@ -3,8 +3,8 @@ use native list with L
 use native io with out
 
 #main
-  integers = [16777217:s32]
-  floats = [0.5:f32]
+  integers:s32[] = [16777217:s32]
+  floats:f32[] = [0.5:f32]
   result = mg.calc_list('(integers + floats) * 1.0:f32')
   out.outln(L.get(result, 0))
   out.outln('math_gpu-rpn-mixed-f32-promotion-ok')

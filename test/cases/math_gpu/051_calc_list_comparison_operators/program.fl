@@ -2,8 +2,8 @@ use native math_gpu with mg
 use native io with out
 
 #main
-  a = [2:s32, 5:s32, 8:s32]
-  b = [5:s32, 5:s32, 5:s32]
+  a:s32[] = [2:s32, 5:s32, 8:s32]
+  b:s32[] = [5:s32, 5:s32, 5:s32]
   lt = mg.calc_list('a < b')
   le = mg.calc_list('a <= b')
   eq = mg.calc_list('a == b')

@@ -3,8 +3,8 @@ use native list with L
 use native io with out
 
 #main
-  a = [1, 2, 3]
-  b = [4, 5, 6]
+  a:s32[] = [1, 2, 3]
+  b:s32[] = [4, 5, 6]
   c = mg.calc_list('a + b')
   d = mg.calc_list('a + b'; 'lossy')
   out.outln(L.get(c, 0))

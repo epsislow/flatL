@@ -3,7 +3,7 @@ use native list with L
 use native io with out
 
 #main
-  values = [1.5:f64, -2.0:f64, 3.25:f64]
+  values:f64[] = [1.5:f64, -2.0:f64, 3.25:f64]
   result = mg.calc_list('values * 2.0:f64')
   L.get(result, 0) == 3.0:f64
   L.get(result, 1) == -4.0:f64

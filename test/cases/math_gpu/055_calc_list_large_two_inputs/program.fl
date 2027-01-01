@@ -6,8 +6,10 @@ use native list with L
 use native io with out
 
 #main
-  L.range(1100; s32) -> a
-  L.range(1100; s32) -> b
+  L.range(1100; s32) -> a_raw
+  a:s32[] = a_raw
+  L.range(1100; s32) -> b_raw
+  b:s32[] = b_raw
   result = mg.calc_list('a + b * 2')
   L.len(result) == 1100
   result[0] == 0:s32

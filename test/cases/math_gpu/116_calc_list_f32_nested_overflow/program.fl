@@ -1,6 +1,6 @@
 use native math_gpu with mg
 
 #main
-  values = [3.0e38:f32]
+  values:f32[] = [3.0e38:f32]
   mg.calc_list('values * 2.0:f32 + 1.0:f32')
   OK

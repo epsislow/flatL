@@ -3,9 +3,9 @@ use native io with out
 
 #main
   out.outln('worker-started')
-  a = [1.5:f32, 2.0:f32, 3.0:f32]
-  b = [2.0:f32, 3.0:f32, 4.0:f32]
-  c = [0.5:f32, 1.0:f32, 1.5:f32]
+  a:f32[] = [1.5:f32, 2.0:f32, 3.0:f32]
+  b:f32[] = [2.0:f32, 3.0:f32, 4.0:f32]
+  c:f32[] = [0.5:f32, 1.0:f32, 1.5:f32]
   result = mg.calc_list('a * b + c')
   out.outln(result)
   result = mg.calc_list('a * b + c')

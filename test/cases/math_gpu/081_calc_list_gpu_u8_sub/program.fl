@@ -2,8 +2,8 @@ use native math_gpu with mg
 use native io with out
 
 #main
-  a = [10:u8, 20:u8, 30:u8]
-  b = [1:u8, 2:u8, 3:u8]
+  a:u8[] = [10:u8, 20:u8, 30:u8]
+  b:u8[] = [1:u8, 2:u8, 3:u8]
   result = mg.calc_list('a - b')
   result == [9:u8, 18:u8, 27:u8]
   out.outln('math_gpu-calc_list-gpu-u8_sub-ok')

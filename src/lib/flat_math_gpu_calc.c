@@ -448,7 +448,9 @@ static FlatMathGpuCalcErr calc_run(const char *expr, EvalContext *ctx, FlatValue
 
 static FlatMathGpuCalcErr calc_list_length(const FlatMathGpuIr *ir,
         const FlatValue *vars, int var_count, const char (*var_names)[64],
-        FlatStringPool *pool, FlatCollectionPool *coll, int *out_len) {
+        FlatStringPool *pool, FlatCollectionPool *coll,
+        const FlatSlotType *var_slot_types, const uint8_t *var_has_slot_type,
+        int *out_len, char *type_panic, size_t type_panic_sz) {
     int length = -1;
     size_t i;
     for (i = 0; i < flat_math_gpu_ir_node_count(ir); i++) {
@@ -478,7 +480,17 @@ static FlatMathGpuCalcErr calc_list_length(const FlatMathGpuIr *ir,
                 return FLAT_MATH_GPU_CALC_TYPE;
         }
         if (resolved.tag == VAL_NUMBER) continue;
-        if (resolved.tag != VAL_LIST || flat_list_len(coll, resolved.u.coll_id, &n) != 0)
+        if (resolved.tag != VAL_LIST) return FLAT_MATH_GPU_CALC_TYPE;
+        /* The VM enforces explicit list contracts on assignment and mutation.
+         * Trust that metadata rather than scanning the list elements here. */
+        if (!var_has_slot_type || !var_slot_types || !var_has_slot_type[vi] ||
+            !var_slot_types[vi].list_slot || var_slot_types[vi].list_rank != 1 ||
+            !flat_slot_type_is_numeric(&var_slot_types[vi])) {
+            if (type_panic && type_panic_sz > 0)
+                snprintf(type_panic, type_panic_sz, "%s", "type.calc.type");
+            return FLAT_MATH_GPU_CALC_TYPE_STRICT;
+        }
+        if (flat_list_len(coll, resolved.u.coll_id, &n) != 0)
             return FLAT_MATH_GPU_CALC_TYPE;
         if (length < 0) length = n;
         else if (length != n) return FLAT_MATH_GPU_CALC_TYPE;
@@ -1159,7 +1171,8 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_list_lossy(
         return FLAT_MATH_GPU_CALC_SYNTAX;
     err = calc_parse(expr, &ir);
     if (err != FLAT_MATH_GPU_CALC_OK) return err;
-    err = calc_list_length(ir, vars, var_count, var_names, pool, coll, &length);
+    err = calc_list_length(ir, vars, var_count, var_names, pool, coll,
+        var_slot_types, var_has_slot_type, &length, type_panic, type_panic_sz);
     if (err != FLAT_MATH_GPU_CALC_OK) {
         flat_math_gpu_ir_destroy(ir);
         return err;

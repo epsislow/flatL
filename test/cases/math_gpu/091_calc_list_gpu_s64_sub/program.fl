@@ -2,8 +2,8 @@ use native math_gpu with mg
 use native io with out
 
 #main
-  a = [9007199254740993:s64, -9223372036854775800:s64]
-  b = [2:s64, -7:s64]
+  a:s64[] = [9007199254740993:s64, -9223372036854775800:s64]
+  b:s64[] = [2:s64, -7:s64]
   r = mg.calc_list('a - b')
   r == [9007199254740991:s64, -9223372036854775793:s64]
   out.outln('math_gpu-s64-sub-ok')

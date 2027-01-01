@@ -3,8 +3,8 @@ use native list with L
 use native io with out
 
 #main
-  a = [40:s32, 60:s32]
-  c = [3:s32, 4:s32]
+  a:s32[] = [40:s32, 60:s32]
+  c:s32[] = [3:s32, 4:s32]
   result = mg.calc_list('(a > 50) + c * 2')
   L.get(result, 0) == 6:s32
   L.get(result, 1) == 9:s32

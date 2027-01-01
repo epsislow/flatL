@@ -1,8 +1,8 @@
 use native math_gpu with mg
 
 #main
-  a = [1, 2]
-  b = [3, 4]
-  c = [5, 6, 7]
+  a:s32[] = [1, 2]
+  b:s32[] = [3, 4]
+  c:s32[] = [5, 6, 7]
   result = mg.calc_list('a + b + c')
   OK

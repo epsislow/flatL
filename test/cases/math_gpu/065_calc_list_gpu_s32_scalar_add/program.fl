@@ -2,7 +2,7 @@ use native math_gpu with mg
 use native io with out
 
 #main
-  values = [1:s32, 2:s32, 3:s32, 4:s32]
+  values:s32[] = [1:s32, 2:s32, 3:s32, 4:s32]
   result = mg.calc_list('values + 10:s32')
   result == [11:s32, 12:s32, 13:s32, 14:s32]
   out.outln('math_gpu-calc_list-gpu-s32-scalar-add-ok')

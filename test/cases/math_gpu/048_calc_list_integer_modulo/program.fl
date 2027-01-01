@@ -3,8 +3,8 @@ use native list with L
 use native io with out
 
 #main
-  values = [-7:s32, 7:s32]
-  divisors = [3:s32, 3:s32]
+  values:s32[] = [-7:s32, 7:s32]
+  divisors:s32[] = [3:s32, 3:s32]
   result = mg.calc_list('values % divisors')
   L.get(result, 0) == -1:s32
   L.get(result, 1) == 1:s32

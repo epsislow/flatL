@@ -1,7 +1,7 @@
 use native math_gpu with mg
 
 #main
-  a = [127:s8]
-  b = [1:s8]
+  a:s8[] = [127:s8]
+  b:s8[] = [1:s8]
   mg.calc_list('a + b')
   OK

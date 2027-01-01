@@ -1,6 +1,6 @@
 use native math_gpu with mg
 
 #main
-  values = [1.0:f64]
+  values:f64[] = [1.0:f64]
   result = mg.calc_list('values / 0.0:f64')
   OK

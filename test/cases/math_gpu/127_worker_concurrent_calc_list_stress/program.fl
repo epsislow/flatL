@@ -4,30 +4,30 @@ use native io with out
 use native channel
 
 #main
-  a1 = [1.5:f32, 2.0:f32, 3.0:f32]
-  b1 = [2.0:f32, 3.0:f32, 4.0:f32]
-  c1 = [0.5:f32, 1.0:f32, 1.5:f32]
-  a2 = [2.0:f32, 3.0:f32, 4.0:f32]
-  b2 = [3.0:f32, 4.0:f32, 5.0:f32]
-  c2 = [1.0:f32, 2.0:f32, 3.0:f32]
-  a3 = [3.0:f32, 4.0:f32, 5.0:f32]
-  b3 = [4.0:f32, 5.0:f32, 6.0:f32]
-  c3 = [1.5:f32, 2.0:f32, 2.5:f32]
-  a4 = [4.0:f32, 5.0:f32, 6.0:f32]
-  b4 = [5.0:f32, 6.0:f32, 7.0:f32]
-  c4 = [2.0:f32, 3.0:f32, 4.0:f32]
-  a5 = [5.0:f32, 6.0:f32, 7.0:f32]
-  b5 = [6.0:f32, 7.0:f32, 8.0:f32]
-  c5 = [2.5:f32, 3.5:f32, 4.5:f32]
-  a6 = [6.0:f32, 7.0:f32, 8.0:f32]
-  b6 = [7.0:f32, 8.0:f32, 9.0:f32]
-  c6 = [3.0:f32, 4.0:f32, 5.0:f32]
-  a7 = [7.0:f32, 8.0:f32, 9.0:f32]
-  b7 = [8.0:f32, 9.0:f32, 10.0:f32]
-  c7 = [3.5:f32, 4.5:f32, 5.5:f32]
-  a8 = [8.0:f32, 9.0:f32, 10.0:f32]
-  b8 = [9.0:f32, 10.0:f32, 11.0:f32]
-  c8 = [4.0:f32, 5.0:f32, 6.0:f32]
+  a1:f32[] = [1.5:f32, 2.0:f32, 3.0:f32]
+  b1:f32[] = [2.0:f32, 3.0:f32, 4.0:f32]
+  c1:f32[] = [0.5:f32, 1.0:f32, 1.5:f32]
+  a2:f32[] = [2.0:f32, 3.0:f32, 4.0:f32]
+  b2:f32[] = [3.0:f32, 4.0:f32, 5.0:f32]
+  c2:f32[] = [1.0:f32, 2.0:f32, 3.0:f32]
+  a3:f32[] = [3.0:f32, 4.0:f32, 5.0:f32]
+  b3:f32[] = [4.0:f32, 5.0:f32, 6.0:f32]
+  c3:f32[] = [1.5:f32, 2.0:f32, 2.5:f32]
+  a4:f32[] = [4.0:f32, 5.0:f32, 6.0:f32]
+  b4:f32[] = [5.0:f32, 6.0:f32, 7.0:f32]
+  c4:f32[] = [2.0:f32, 3.0:f32, 4.0:f32]
+  a5:f32[] = [5.0:f32, 6.0:f32, 7.0:f32]
+  b5:f32[] = [6.0:f32, 7.0:f32, 8.0:f32]
+  c5:f32[] = [2.5:f32, 3.5:f32, 4.5:f32]
+  a6:f32[] = [6.0:f32, 7.0:f32, 8.0:f32]
+  b6:f32[] = [7.0:f32, 8.0:f32, 9.0:f32]
+  c6:f32[] = [3.0:f32, 4.0:f32, 5.0:f32]
+  a7:f32[] = [7.0:f32, 8.0:f32, 9.0:f32]
+  b7:f32[] = [8.0:f32, 9.0:f32, 10.0:f32]
+  c7:f32[] = [3.5:f32, 4.5:f32, 5.5:f32]
+  a8:f32[] = [8.0:f32, 9.0:f32, 10.0:f32]
+  b8:f32[] = [9.0:f32, 10.0:f32, 11.0:f32]
+  c8:f32[] = [4.0:f32, 5.0:f32, 6.0:f32]
   gate = channel.create()
   channel.lock(gate)
   t1 = task.spawn(#worker, gate, a1, b1, c1)
@@ -51,26 +51,29 @@ use native channel
   OK
 
 #worker(gate, a, b, c)
+  a_t:f32[] = a
+  b_t:f32[] = b
+  c_t:f32[] = c
   channel.lock(gate)
   channel.unlock(gate)
-  result = mg.calc_list('a * b + c')
+  result = mg.calc_list('a_t * b_t + c_t')
   out.outln(result)
-  result = mg.calc_list('a * b + c')
+  result = mg.calc_list('a_t * b_t + c_t')
   out.outln(result)
-  result = mg.calc_list('a * b + c')
+  result = mg.calc_list('a_t * b_t + c_t')
   out.outln(result)
-  result = mg.calc_list('a * b + c')
+  result = mg.calc_list('a_t * b_t + c_t')
   out.outln(result)
-  result = mg.calc_list('a * b + c')
+  result = mg.calc_list('a_t * b_t + c_t')
   out.outln(result)
-  result = mg.calc_list('a * b + c')
+  result = mg.calc_list('a_t * b_t + c_t')
   out.outln(result)
-  result = mg.calc_list('a * b + c')
+  result = mg.calc_list('a_t * b_t + c_t')
   out.outln(result)
-  result = mg.calc_list('a * b + c')
+  result = mg.calc_list('a_t * b_t + c_t')
   out.outln(result)
-  result = mg.calc_list('a * b + c')
+  result = mg.calc_list('a_t * b_t + c_t')
   out.outln(result)
-  result = mg.calc_list('a * b + c')
+  result = mg.calc_list('a_t * b_t + c_t')
   out.outln(result)
   OK

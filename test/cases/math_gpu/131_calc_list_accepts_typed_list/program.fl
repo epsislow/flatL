@@ -1,0 +1,10 @@
+use native math_gpu with mg
+use native list with L
+
+#main
+  values:s32[] = [1, 2, 3]
+  result = mg.calc_list('values * 2:s32')
+  L.get(result, 0) == 2:s32
+  L.get(result, 1) == 4:s32
+  L.get(result, 2) == 6:s32
+  OK

@@ -1,6 +1,6 @@
 use native math_gpu with mg
 
 #main
-  values = [1, 2]
+  values:s32[] = [1, 2]
   result = mg.calc_list('missing + values')
   OK

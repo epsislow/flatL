@@ -3,8 +3,8 @@ use native list with L
 use native io with out
 
 #main
-  a = [1.5:f32, 2.25:f32]
-  b = [4.0:f32, 2.0:f32]
+  a:f32[] = [1.5:f32, 2.25:f32]
+  b:f32[] = [4.0:f32, 2.0:f32]
   result = mg.calc_list('a * b')
   L.get(result, 0) == 6.0:f32
   L.get(result, 1) == 4.5:f32

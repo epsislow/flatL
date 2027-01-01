@@ -3,8 +3,8 @@ use native list with L
 use native io with out
 
 #main
-  integers = [2:s16, -3:s16]
-  floats = [1.5:f32, 2.25:f32]
+  integers:s16[] = [2:s16, -3:s16]
+  floats:f32[] = [1.5:f32, 2.25:f32]
   result = mg.calc_list('integers + floats')
   L.get(result, 0) == 3.5:f64
   L.get(result, 1) == -0.75:f64

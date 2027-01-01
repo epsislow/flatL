@@ -3,7 +3,7 @@ use native list with L
 use native io with out
 
 #main
-  values = [9007199254740993:u64]
+  values:u64[] = [9007199254740993:u64]
   result = mg.calc_list('values + 2.0:f64'; 'lossy')
   L.get(result, 0) == 9007199254740994.0:f64
   out.outln('math_gpu-u64-lossy-ok')

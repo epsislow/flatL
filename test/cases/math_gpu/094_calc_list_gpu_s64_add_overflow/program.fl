@@ -1,7 +1,7 @@
 use native math_gpu with mg
 
 #main
-  a = [9223372036854775807:s64]
-  b = [1:s64]
+  a:s64[] = [9223372036854775807:s64]
+  b:s64[] = [1:s64]
   mg.calc_list('a + b')
   OK
