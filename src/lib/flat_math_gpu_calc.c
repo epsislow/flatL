@@ -685,12 +685,13 @@ static FlatMathGpuCalcErr calc_ir_resolve_types(
             kind = calc_ir_binary_result_kind(node->op, left, right);
             if (kind == FLAT_SLOT_TYPE_NONE) return FLAT_MATH_GPU_CALC_TYPE;
         }
-        /* Normalize bool operands to their numeric 0/1 representation in
-         * the typed IR. This also makes GPU input packing use an integer lane. */
-        if (kind == FLAT_SLOT_TYPE_B) kind = FLAT_SLOT_TYPE_S32;
+        /* Preserve Boolean leaf types in the IR. The 32-bit RPN encoder
+         * already packs VAL_BOOL as 0/1, while the 64-bit encoder needs the
+         * original Boolean kind to select its exact U64 comparison lane. */
         if (kind == FLAT_SLOT_TYPE_NONE ||
             (!calc_ir_kind_is_float(kind) &&
-             !calc_ir_kind_bits(kind) && node->op != FLAT_MATH_GPU_IR_NUMBER) ||
+             !calc_ir_kind_bits(kind) && kind != FLAT_SLOT_TYPE_B &&
+             node->op != FLAT_MATH_GPU_IR_NUMBER) ||
             flat_math_gpu_ir_set_node_type(ir, i, kind) != 0)
             return FLAT_MATH_GPU_CALC_TYPE;
     }
@@ -1118,9 +1119,20 @@ static int calc_ir_value_to_u32(const FlatValue *value, FlatSlotTypeKind kind,
     return -1;
 }
 
+static FlatSlotTypeKind calc_ir_rpn64_kind(FlatSlotTypeKind kind) {
+    /* The typed64 shader already compares signed and unsigned 64-bit values
+     * exactly. Encode Boolean operands as U64 0/1 so they can use that path. */
+    return kind == FLAT_SLOT_TYPE_B ? FLAT_SLOT_TYPE_U64 : kind;
+}
+
 static int calc_ir_value_to_u64(const FlatValue *value, FlatSlotTypeKind kind,
                                 uint64_t *raw) {
-    if (!value || !raw || value->tag != VAL_NUMBER ||
+    if (!value || !raw) return -1;
+    if (value->tag == VAL_BOOL && kind == FLAT_SLOT_TYPE_U64) {
+        *raw = value->u.boolean ? UINT64_C(1) : UINT64_C(0);
+        return 0;
+    }
+    if (value->tag != VAL_NUMBER ||
         flat_number_stor_to_slot_kind(flat_number_stor(value)) != kind)
         return -1;
     if (kind == FLAT_SLOT_TYPE_S64) {
@@ -1175,7 +1187,8 @@ static int calc_try_gpu_rpn64(
         if (!node || !node->type_known) return 0;
         if (node->type_kind != FLAT_SLOT_TYPE_S64 &&
             node->type_kind != FLAT_SLOT_TYPE_U64 &&
-            node->type_kind != FLAT_SLOT_TYPE_S32) return 0;
+            node->type_kind != FLAT_SLOT_TYPE_S32 &&
+            node->type_kind != FLAT_SLOT_TYPE_B) return 0;
         switch (node->op) {
         case FLAT_MATH_GPU_IR_NUMBER:
         case FLAT_MATH_GPU_IR_POS:
@@ -1230,8 +1243,10 @@ static int calc_try_gpu_rpn64(
             right = flat_math_gpu_ir_node(ir, (size_t)node->right);
             if (!left || !right) return 0;
             if (calc_ir_is_comparison(node->op)) {
-                if ((left->type_kind != FLAT_SLOT_TYPE_S64 && left->type_kind != FLAT_SLOT_TYPE_U64) ||
-                    (right->type_kind != FLAT_SLOT_TYPE_S64 && right->type_kind != FLAT_SLOT_TYPE_U64) ||
+                if ((calc_ir_rpn64_kind(left->type_kind) != FLAT_SLOT_TYPE_S64 &&
+                     calc_ir_rpn64_kind(left->type_kind) != FLAT_SLOT_TYPE_U64) ||
+                    (calc_ir_rpn64_kind(right->type_kind) != FLAT_SLOT_TYPE_S64 &&
+                     calc_ir_rpn64_kind(right->type_kind) != FLAT_SLOT_TYPE_U64) ||
                     node->type_kind != FLAT_SLOT_TYPE_S32) return 0;
             } else if (left->type_kind != right->type_kind ||
                        left->type_kind != node->type_kind ||
@@ -1261,10 +1276,11 @@ static int calc_try_gpu_rpn64(
 
     for (i = 0; i < node_count; ++i) {
         const FlatMathGpuIrNode *node = flat_math_gpu_ir_node(ir, i);
-        uint32_t op = 0, arg_lo = 0, arg_hi = 0, aux = (uint32_t)node->type_kind;
+        FlatSlotTypeKind encoded_kind = calc_ir_rpn64_kind(node->type_kind);
+        uint32_t op = 0, arg_lo = 0, arg_hi = 0, aux = (uint32_t)encoded_kind;
         uint64_t raw = 0;
         if (node->op == FLAT_MATH_GPU_IR_NUMBER) {
-            if (calc_ir_value_to_u64(&node->number_value, node->type_kind, &raw) != 0)
+            if (calc_ir_value_to_u64(&node->number_value, encoded_kind, &raw) != 0)
                 goto cleanup;
             arg_lo = (uint32_t)raw;
             arg_hi = (uint32_t)(raw >> 32);
@@ -1282,7 +1298,7 @@ static int calc_try_gpu_rpn64(
                 for (j = 0; j < length; ++j) {
                     FlatValue element;
                     if (flat_list_get(coll, value->u.coll_id, j, &element) != 0 ||
-                        calc_ir_value_to_u64(&element, node->type_kind, &raw) != 0)
+                        calc_ir_value_to_u64(&element, encoded_kind, &raw) != 0)
                         goto cleanup;
                     input[input_count * 2u] = (uint32_t)raw;
                     input[input_count * 2u + 1u] = (uint32_t)(raw >> 32);
@@ -1290,7 +1306,7 @@ static int calc_try_gpu_rpn64(
                 }
                 op = GPU_IR_LIST_I;
             } else {
-                if (calc_ir_value_to_u64(value, node->type_kind, &raw) != 0)
+                if (calc_ir_value_to_u64(value, encoded_kind, &raw) != 0)
                     goto cleanup;
                 arg_lo = (uint32_t)raw;
                 arg_hi = (uint32_t)(raw >> 32);

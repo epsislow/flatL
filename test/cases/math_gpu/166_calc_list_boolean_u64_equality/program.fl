@@ -1,0 +1,14 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  flags:b[] = [false, true, true, false]
+  values:u64[] = [0:u64, 1:u64, 2:u64, 18446744073709551615:u64]
+  result = mg.calc_list('flags == values')
+  L.get(result, 0) == 1:s32
+  L.get(result, 1) == 1:s32
+  L.get(result, 2) == 0:s32
+  L.get(result, 3) == 0:s32
+  out.outln('math_gpu-boolean-u64-equality-ok')
+  OK

@@ -1,0 +1,10 @@
+suite = "math_gpu"
+id = 164
+desc = "math_gpu.calc_list orders Boolean values against U64 values without precision loss"
+kind = "pipeline"
+mods = "gpu:u64"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "math_gpu-boolean-u64-ordered-left-ok"
