@@ -1,0 +1,10 @@
+suite = "math_gpu"
+id = 153
+desc = "math_gpu.calc_list preserves signed ordering when comparing U64 against negative S64"
+kind = "pipeline"
+mods = "gpu:s64 gpu:u64"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "math_gpu-rpn-s64-u64-signedness-ok"

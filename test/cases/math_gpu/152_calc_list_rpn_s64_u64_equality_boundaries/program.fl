@@ -1,0 +1,13 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  signed:s64[] = [42:s64, -1:s64, 9223372036854775807:s64]
+  unsigned:u64[] = [42:u64, 0:u64, 9223372036854775807:u64]
+  result = mg.calc_list('signed == unsigned')
+  L.get(result, 0) == 1:s32
+  L.get(result, 1) == 0:s32
+  L.get(result, 2) == 1:s32
+  out.outln('math_gpu-rpn-s64-u64-boundary-equality-ok')
+  OK

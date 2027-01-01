@@ -262,3 +262,10 @@ Do not add `s2`, `s4`, `u2`, or `u4`; these are not part of the current FlatL sl
 - Preserve per-node signedness and detect signed overflow, unsigned overflow/underflow, and division by zero in the shader. Comparisons across signed and unsigned 64-bit operands must use mathematically correct signed/unsigned ordering.
 
 The implementation must be delivered in strictly incremental patches against the latest agreed source state. Each patch must be checked against that exact base before delivery. Do not modify unrelated modules or add build-time/runtime dependencies as part of this work.
+
+#### 14.7.1 64-bit RPN boundary regression coverage
+
+- Add a regression for unary negation of `INT64_MIN`; it must report the existing `math_gpu.calc.range` panic.
+- Exercise mixed `s64`/`u64` ordering at the signed minimum, zero, signed maximum, and unsigned maximum.
+- Exercise exact equality between signed and unsigned values, including values above the binary64 exact-integer range.
+- Keep comparisons mathematically signed/unsigned; never reinterpret a negative `s64` as a large positive `u64`.
