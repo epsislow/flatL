@@ -67,3 +67,12 @@ fixed queue-family index, or memory-heap layout.
   Coherent memory is preferred but non-coherent memory is handled with flush
   and invalidate operations; no memory-type index or vendor-specific heap is
   assumed.
+
+### 126 — concurrent runtime-worker dispatch
+
+Starts four FlatL child tasks before waiting for any of them, then runs the
+program with four native runtime workers. Each child calls `math_gpu.calc_list`
+with independent `f32` inputs. The C harness repeats the worker-pool run three
+times, checks that all four tasks complete successfully, and verifies all four
+distinct result lists. The case requires the optional `libflat_math_gpu.so`
+plugin and a working Vulkan compute device.

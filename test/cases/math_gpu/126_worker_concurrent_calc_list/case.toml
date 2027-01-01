@@ -1,0 +1,7 @@
+suite = "math_gpu"
+id = 126
+desc = "four native worker tasks execute independent math_gpu.calc_list Vulkan dispatches concurrently and return distinct verified results"
+kind = "exec"
+cmd = "cd {root} && {root}/bin/flc -o {tmp}/math_gpu_worker_concurrent.fb test/cases/math_gpu/126_worker_concurrent_calc_list/program.fl && make -s bin/libflat_math_gpu.so math_gpu=1 && make -s test-worker-math-gpu-concurrency TEST_BIN={tmp}/math_gpu_worker_concurrent_test math_gpu=1 && FLAT_NATIVE_PATH={root}/bin {tmp}/math_gpu_worker_concurrent_test {tmp}/math_gpu_worker_concurrent.fb"
+expect_exit = 0
+stdout_contains = "math-gpu-worker-concurrency-ok runs=3 workers=4 tasks=4"
