@@ -1,0 +1,12 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  integers = [16777217:s32]
+  floats = [16777216.0:f32]
+  zeros = [0:s32]
+  result = mg.calc_list('(integers > floats) + zeros')
+  L.get(result, 0) == 1:s32
+  out.outln('math_gpu-rpn-mixed-compare-precision-ok')
+  OK
