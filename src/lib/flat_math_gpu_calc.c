@@ -267,7 +267,12 @@ static int typed_integer_binary(FlatMathGpuIrOp op, const FlatValue *a, const Fl
         __int128 maxv = bits == 64 ? (__int128)INT64_MAX : (((__int128)1 << (bits - 1)) - 1);
         if (is_mod) {
             if (y == 0) return -2;
-            z = x % y;
+            /* INT64_MIN % -1 is undefined in C because the mathematical
+             * quotient is not representable in int64_t. FlatL defines the
+             * remainder (and floor-mod) as zero for this boundary case;
+             * mirror the typed GPU shader before evaluating the operator. */
+            if (x == INT64_MIN && y == -1) z = 0;
+            else z = x % y;
             if (op == FLAT_MATH_GPU_IR_FLOOR_MOD && z != 0 && ((z < 0) != (y < 0)))
                 z += y;
         } else if (op == FLAT_MATH_GPU_IR_ADD) z = x + y;
