@@ -1,0 +1,9 @@
+suite = "math_gpu"
+id = 110
+desc = "math_gpu.calc_list reuses an f32 list in nested arithmetic"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "math_gpu-f32-reused-nested-ok"

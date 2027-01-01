@@ -9,7 +9,7 @@ layout(std430, set = 0, binding = 3) readonly buffer Program {
     uint count;
     uint instruction_count;
     uint input_word_count;
-    uint reserved0;
+    uint result_is_float;
     uint reserved1;
     uint code[];
 } program_data;
@@ -82,7 +82,21 @@ void main() {
             continue;
         }
 
-        if (a.is_float != 0u || b.is_float != 0u) { failed = true; break; }
+        if (a.is_float != 0u || b.is_float != 0u) {
+            if (op == 6u || op == 7u || op == 8u) {
+                float x = a.is_float != 0u ? a.f : float(a.i);
+                float y = b.is_float != 0u ? b.f : float(b.i);
+                r.is_float = 1u;
+                if (op == 6u) r.f = x + y;
+                else if (op == 7u) r.f = x - y;
+                else r.f = x * y;
+                if (isnan(r.f) || isinf(r.f)) failed = true;
+                else stack[sp++] = r;
+                continue;
+            }
+            failed = true;
+            break;
+        }
         if (op == 6u) { /* add */
             if ((b.i > 0 && a.i > 2147483647 - b.i) ||
                 (b.i < 0 && a.i < (-2147483647 - 1) - b.i)) failed = true;
@@ -113,6 +127,13 @@ void main() {
         if (!failed) stack[sp++] = r;
     }
 
-    if (!failed && sp == 1u) output_data.values[index] = uint(stack[0].i);
+    if (!failed && sp == 1u) {
+        if (program_data.result_is_float != 0u && stack[0].is_float != 0u)
+            output_data.values[index] = floatBitsToUint(stack[0].f);
+        else if (program_data.result_is_float == 0u && stack[0].is_float == 0u)
+            output_data.values[index] = uint(stack[0].i);
+        else
+            atomicOr(output_data.values[program_data.count], 1u);
+    }
     else atomicOr(output_data.values[program_data.count], 1u);
 }

@@ -815,7 +815,7 @@ cleanup:
 /* The RPN shader below is intentionally S32 arithmetic (F32 values are
  * supported only as comparison operands). Keep direct F32 arithmetic on the
  * existing typed binary shader path, which preserves F32 result storage. */
-static int calc_s32_ir_direct_operand_is_f32(
+static int calc_ir_leaf_is_f32(
     const FlatMathGpuIrNode *node, const FlatValue *vars, int var_count,
     const char (*var_names)[64], FlatCollectionPool *coll) {
     if (!node) return 0;
@@ -842,10 +842,10 @@ static int calc_s32_ir_direct_operand_is_f32(
     return 0;
 }
 
-/* GPU S32 IR execution. The parser stores nodes in post-order, so the node
- * array is already a compact RPN program. Every list leaf gets a packed input
- * slice; repeated variables are intentionally allowed. */
-static int calc_try_gpu_s32_binary(
+/* GPU integer/F32 IR execution. The parser stores nodes in post-order, so the
+ * node array is already a compact RPN program. Every list leaf gets a packed
+ * input slice; repeated variables are intentionally allowed. */
+static int calc_try_gpu_rpn(
     const FlatMathGpuIr *ir, const FlatValue *vars, int var_count,
     const char (*var_names)[64], FlatStringPool *pool, FlatCollectionPool *coll,
     FlatValue *out) {
@@ -859,6 +859,7 @@ static int calc_try_gpu_s32_binary(
         GPU_IR_FLOOR_MOD = 16
     };
     size_t node_count, i, input_words = 0, instruction_count = 0;
+    uint8_t node_is_float[120] = { 0 };
     uint32_t *input = NULL, *program = NULL, *result = NULL;
     FlatValue *items = NULL;
     uint32_t list_id = 0;
@@ -869,12 +870,15 @@ static int calc_try_gpu_s32_binary(
     FlatMathGpuDeviceInfo device_info;
     char error_text[256];
     FlatMathGpuStatus status;
-    int length = -1, handled = 0;
+    int length = -1, handled = 0, root_index;
+    int result_is_float;
     uint32_t count;
 
     if (!ir || !vars || !var_names || !pool || !coll || !out) return 0;
     node_count = flat_math_gpu_ir_node_count(ir);
     if (node_count == 0 || node_count > 120u) return 0;
+    root_index = flat_math_gpu_ir_root(ir);
+    if (root_index < 0 || (size_t)root_index >= node_count) return 0;
 
     /* First pass: validate supported IR and count packed input words. */
     for (i = 0; i < node_count; ++i) {
@@ -913,15 +917,42 @@ static int calc_try_gpu_s32_binary(
         default:
             return 0;
         }
+
+        /* Infer the RPN result representation from the post-order IR. A
+         * comparison always produces an integer 0/1; arithmetic promotes to
+         * F32 when either input is F32. */
+        if (node->op == FLAT_MATH_GPU_IR_NUMBER ||
+            node->op == FLAT_MATH_GPU_IR_VARIABLE) {
+            node_is_float[i] = (uint8_t)calc_ir_leaf_is_f32(
+                node, vars, var_count, var_names, coll);
+        } else if (node->op == FLAT_MATH_GPU_IR_POS ||
+                   node->op == FLAT_MATH_GPU_IR_NEG) {
+            if (node->left < 0 || (size_t)node->left >= i) return 0;
+            node_is_float[i] = node_is_float[node->left];
+        } else if (node->op == FLAT_MATH_GPU_IR_ADD ||
+                   node->op == FLAT_MATH_GPU_IR_SUB ||
+                   node->op == FLAT_MATH_GPU_IR_MUL ||
+                   node->op == FLAT_MATH_GPU_IR_MOD ||
+                   node->op == FLAT_MATH_GPU_IR_FLOOR_MOD) {
+            if (node->left < 0 || node->right < 0 ||
+                (size_t)node->left >= i || (size_t)node->right >= i)
+                return 0;
+            node_is_float[i] = (uint8_t)(node_is_float[node->left] ||
+                                         node_is_float[node->right]);
+            /* Floating modulo is not part of this RPN shader's contract. */
+            if ((node->op == FLAT_MATH_GPU_IR_MOD ||
+                 node->op == FLAT_MATH_GPU_IR_FLOOR_MOD) && node_is_float[i])
+                return 0;
+        }
     }
     if (length <= 0 || (uint64_t)length > UINT32_MAX ||
         input_words > UINT32_MAX || input_words > SIZE_MAX / sizeof(uint32_t))
         return 0;
+    result_is_float = node_is_float[root_index] != 0;
 
     /* Direct F32 arithmetic already has a typed GPU implementation. Let it
-     * handle these leaf-only expressions instead of sending floats to the
-     * S32 RPN shader, where arithmetic is deliberately rejected. Comparisons
-     * involving F32 remain on the RPN path and produce integer 0/1 values. */
+     * handle leaf-only expressions; the RPN path handles nested F32 arithmetic
+     * and comparisons involving F32, which produce integer 0/1 values. */
     {
         const FlatMathGpuIrNode *root = flat_math_gpu_ir_node(
             ir, (size_t)flat_math_gpu_ir_root(ir));
@@ -933,8 +964,8 @@ static int calc_try_gpu_s32_binary(
             if (left && right &&
                 (left->op == FLAT_MATH_GPU_IR_VARIABLE || left->op == FLAT_MATH_GPU_IR_NUMBER) &&
                 (right->op == FLAT_MATH_GPU_IR_VARIABLE || right->op == FLAT_MATH_GPU_IR_NUMBER) &&
-                (calc_s32_ir_direct_operand_is_f32(left, vars, var_count, var_names, coll) ||
-                 calc_s32_ir_direct_operand_is_f32(right, vars, var_count, var_names, coll)))
+                (calc_ir_leaf_is_f32(left, vars, var_count, var_names, coll) ||
+                 calc_ir_leaf_is_f32(right, vars, var_count, var_names, coll)))
                 return 0;
         }
     }
@@ -948,6 +979,7 @@ static int calc_try_gpu_s32_binary(
     program[0] = (uint32_t)length;
     program[1] = 0;
     program[2] = (uint32_t)input_words;
+    program[3] = result_is_float ? 1u : 0u;
     code = program + 5;
     input_words = 0;
 
@@ -1067,8 +1099,15 @@ static int calc_try_gpu_s32_binary(
         goto cleanup;
     if (result[length] != 0u) { handled = -1; goto cleanup; }
     for (i = 0; i < (size_t)length; ++i) {
-        if (flat_number_set_for_slot_kind(&items[i], FLAT_SLOT_TYPE_S32,
-                0u, (int64_t)(int32_t)result[i], 0.0) != 0) goto cleanup;
+        if (result_is_float) {
+            float value;
+            memcpy(&value, &result[i], sizeof value);
+            if (!isfinite(value)) { handled = -1; goto cleanup; }
+            flat_number_set_decimal_f32(&items[i], value);
+        } else if (flat_number_set_for_slot_kind(&items[i], FLAT_SLOT_TYPE_S32,
+                       0u, (int64_t)(int32_t)result[i], 0.0) != 0) {
+            goto cleanup;
+        }
     }
     if (flat_list_build(coll, pool, items, length, &list_id) != 0) goto cleanup;
     flat_value_set_list(out, list_id);
@@ -1115,7 +1154,7 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_list_lossy(
         return FLAT_MATH_GPU_CALC_OK;
     }
     {
-        int gpu_handled = calc_try_gpu_s32_binary(ir, vars, var_count, var_names,
+        int gpu_handled = calc_try_gpu_rpn(ir, vars, var_count, var_names,
                                                pool, coll, out);
         if (gpu_handled == 0)
             gpu_handled = calc_try_gpu_s32_ir(ir, vars, var_count, var_names,

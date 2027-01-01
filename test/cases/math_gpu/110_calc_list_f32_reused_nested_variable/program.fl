@@ -1,0 +1,12 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  values = [1.5:f32, 2.0:f32, 3.25:f32]
+  result = mg.calc_list('values + values * 2.0:f32')
+  L.get(result, 0) == 4.5:f32
+  L.get(result, 1) == 6.0:f32
+  L.get(result, 2) == 9.75:f32
+  out.outln('math_gpu-f32-reused-nested-ok')
+  OK

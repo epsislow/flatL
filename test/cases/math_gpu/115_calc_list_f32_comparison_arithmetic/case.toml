@@ -1,0 +1,9 @@
+suite = "math_gpu"
+id = 115
+desc = "calc_list composes an f32 comparison with f32 arithmetic"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "math_gpu-f32-comparison-arithmetic-ok"
