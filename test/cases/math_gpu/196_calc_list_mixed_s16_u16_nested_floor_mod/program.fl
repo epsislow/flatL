@@ -1,0 +1,12 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  values:s16[] = [-32768:s16, 32767:s16]
+  divisors:u16[] = [3:u16, 3:u16]
+  result = mg.calc_list('values %% (divisors + 0:u16)')
+  L.get(result, 0) == 1:s64
+  L.get(result, 1) == 1:s64
+  out.outln('math_gpu-mixed-s16-nested-floor-mod-ok')
+  OK

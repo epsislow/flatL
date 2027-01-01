@@ -1,0 +1,10 @@
+suite = "math_gpu"
+id = 195
+desc = "mixed S16/U16 remainder preserves negative dividend sign"
+kind = "pipeline"
+mods = "gpu:s16 gpu:u16"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "math_gpu-mixed-s16-mod-ok"

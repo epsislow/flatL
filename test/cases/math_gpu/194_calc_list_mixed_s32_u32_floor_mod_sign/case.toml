@@ -1,0 +1,10 @@
+suite = "math_gpu"
+id = 194
+desc = "mixed S32/U32 floor modulo uses positive divisor sign"
+kind = "pipeline"
+mods = "gpu:s32 gpu:u32"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "math_gpu-mixed-floor-mod-ok"

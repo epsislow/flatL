@@ -1,0 +1,14 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  values:s32[] = [-7:s32, 7:s32, -7:s32, 7:s32]
+  divisors:s32[] = [3:s32, 3:s32, -3:s32, -3:s32]
+  result = mg.calc_list('values %% divisors')
+  L.get(result, 0) == 2:s32
+  L.get(result, 1) == 1:s32
+  L.get(result, 2) == -1:s32
+  L.get(result, 3) == -2:s32
+  out.outln('math_gpu-floor-mod-sign-matrix-ok')
+  OK
