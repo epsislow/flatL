@@ -1198,7 +1198,8 @@ static int calc_ir_value_to_u64(const FlatValue *value, FlatSlotTypeKind source_
             return 0;
         }
     }
-    if (encoded_kind == FLAT_SLOT_TYPE_U64 && source_kind == FLAT_SLOT_TYPE_U64) {
+    if (encoded_kind == FLAT_SLOT_TYPE_U64 &&
+        (source_kind == FLAT_SLOT_TYPE_U64 || source_kind == FLAT_SLOT_TYPE_U32)) {
         *raw = value->u.number.payload.u64;
         return 0;
     }
@@ -1291,7 +1292,8 @@ static int calc_try_gpu_rpn64(
             child = flat_math_gpu_ir_node(ir, (size_t)node->left);
             if (!child || (node->op == FLAT_MATH_GPU_IR_NEG &&
                 ((child->type_kind != FLAT_SLOT_TYPE_S64 &&
-                  child->type_kind != FLAT_SLOT_TYPE_U64) ||
+                  child->type_kind != FLAT_SLOT_TYPE_U64 &&
+                  child->type_kind != FLAT_SLOT_TYPE_U32) ||
                  node->type_kind != FLAT_SLOT_TYPE_S64))) return 0;
         } else if (node->op == FLAT_MATH_GPU_IR_ADD ||
                    node->op == FLAT_MATH_GPU_IR_SUB ||
@@ -1360,7 +1362,22 @@ static int calc_try_gpu_rpn64(
     for (i = 0; i < node_count; ++i) {
         const FlatMathGpuIrNode *node = flat_math_gpu_ir_node(ir, i);
         FlatSlotTypeKind encoded_kind = calc_ir_rpn64_kind(node->type_kind);
-        uint32_t op = 0, arg_lo = 0, arg_hi = 0, aux = (uint32_t)encoded_kind;
+        uint32_t op = 0, arg_lo = 0, arg_hi = 0, aux;
+        size_t parent_index;
+        /* Preserve unsigned semantics for a U32 value consumed directly by
+         * unary minus. Widening it as S64 would make the shader negate it as
+         * signed and miss FlatL's unsigned-negation range rule. */
+        if (node->type_kind == FLAT_SLOT_TYPE_U32) {
+            for (parent_index = i + 1u; parent_index < node_count; ++parent_index) {
+                const FlatMathGpuIrNode *parent = flat_math_gpu_ir_node(ir, parent_index);
+                if (parent && parent->op == FLAT_MATH_GPU_IR_NEG &&
+                    parent->left == (int)i) {
+                    encoded_kind = FLAT_SLOT_TYPE_U64;
+                    break;
+                }
+            }
+        }
+        aux = (uint32_t)encoded_kind;
         uint64_t raw = 0;
         if (node->op == FLAT_MATH_GPU_IR_NUMBER) {
             if (calc_ir_value_to_u64(&node->number_value, node->type_kind,
@@ -1502,7 +1519,7 @@ static int calc_try_gpu_rpn(
         GPU_IR_MUL = 8, GPU_IR_MOD = 9,
         GPU_IR_LT = 10, GPU_IR_LE = 11, GPU_IR_GT = 12,
         GPU_IR_GE = 13, GPU_IR_EQ = 14, GPU_IR_NE = 15,
-        GPU_IR_FLOOR_MOD = 16
+        GPU_IR_FLOOR_MOD = 16, GPU_IR_DIV = 17
     };
     size_t node_count, i, input_words = 0, instruction_count = 0;
     uint32_t *input = NULL, *program = NULL, *result = NULL;
@@ -1544,6 +1561,7 @@ static int calc_try_gpu_rpn(
         case FLAT_MATH_GPU_IR_ADD:
         case FLAT_MATH_GPU_IR_SUB:
         case FLAT_MATH_GPU_IR_MUL:
+        case FLAT_MATH_GPU_IR_DIV:
         case FLAT_MATH_GPU_IR_MOD:
         case FLAT_MATH_GPU_IR_FLOOR_MOD:
         case FLAT_MATH_GPU_IR_LT:
@@ -1575,6 +1593,7 @@ static int calc_try_gpu_rpn(
         } else if (node->op == FLAT_MATH_GPU_IR_ADD ||
                    node->op == FLAT_MATH_GPU_IR_SUB ||
                    node->op == FLAT_MATH_GPU_IR_MUL ||
+                   node->op == FLAT_MATH_GPU_IR_DIV ||
                    node->op == FLAT_MATH_GPU_IR_MOD ||
                    node->op == FLAT_MATH_GPU_IR_FLOOR_MOD ||
                    calc_ir_is_comparison(node->op)) {
@@ -1584,6 +1603,10 @@ static int calc_try_gpu_rpn(
             left = flat_math_gpu_ir_node(ir, (size_t)node->left);
             right = flat_math_gpu_ir_node(ir, (size_t)node->right);
             if (!left || !right || !left->type_known || !right->type_known) return 0;
+            if (node->op == FLAT_MATH_GPU_IR_DIV &&
+                (left->type_kind != FLAT_SLOT_TYPE_F32 ||
+                 right->type_kind != FLAT_SLOT_TYPE_F32 ||
+                 node->type_kind != FLAT_SLOT_TYPE_F32)) return 0;
             if ((node->op == FLAT_MATH_GPU_IR_MOD ||
                  node->op == FLAT_MATH_GPU_IR_FLOOR_MOD) &&
                 (left->type_kind == FLAT_SLOT_TYPE_F32 ||
@@ -1669,6 +1692,7 @@ static int calc_try_gpu_rpn(
         else if (node->op == FLAT_MATH_GPU_IR_ADD) op = GPU_IR_ADD;
         else if (node->op == FLAT_MATH_GPU_IR_SUB) op = GPU_IR_SUB;
         else if (node->op == FLAT_MATH_GPU_IR_MUL) op = GPU_IR_MUL;
+        else if (node->op == FLAT_MATH_GPU_IR_DIV) op = GPU_IR_DIV;
         else if (node->op == FLAT_MATH_GPU_IR_MOD) op = GPU_IR_MOD;
         else if (node->op == FLAT_MATH_GPU_IR_FLOOR_MOD) op = GPU_IR_FLOOR_MOD;
         else if (node->op == FLAT_MATH_GPU_IR_LT) op = GPU_IR_LT;

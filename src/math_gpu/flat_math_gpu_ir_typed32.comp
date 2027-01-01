@@ -171,13 +171,16 @@ void main() {
 
         if (kind_float(a.kind) || kind_float(b.kind)) {
             float x, y;
-            if (op != 6u && op != 7u && op != 8u) { failed = true; break; }
+            if (op != 6u && op != 7u && op != 8u && op != 17u) { failed = true; break; }
             if (!kind_float(a.kind) && a.kind != KIND_S32) { failed = true; break; }
             if (!kind_float(b.kind) && b.kind != KIND_S32) { failed = true; break; }
             x = kind_float(a.kind) ? a.f : float(a.i);
             y = kind_float(b.kind) ? b.f : float(b.i);
             r.kind = KIND_F32;
-            if (op == 6u) r.f = x + y;
+            if (op == 17u) {
+                if (y == 0.0) { atomicOr(status_data.value, 2u); failed = true; }
+                else r.f = x / y;
+            } else if (op == 6u) r.f = x + y;
             else if (op == 7u) r.f = x - y;
             else r.f = x * y;
             if (isnan(r.f) || isinf(r.f)) failed = true;
