@@ -1,0 +1,6 @@
+use native math_gpu with mg
+
+#main
+  values = [50000:s32]
+  mg.calc_list('values * 50000:s32 * 2:s32')
+  OK

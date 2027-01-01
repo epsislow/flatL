@@ -1,0 +1,6 @@
+use native math_gpu with mg
+
+#main
+  values = [2147483647:s32]
+  mg.calc_list('values + 1:s32 + 1:s32')
+  OK

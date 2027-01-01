@@ -115,10 +115,12 @@ void main() {
             }
             if (!failed) r.i = a.i * b.i;
         } else if (op == 9u) { /* signed modulo */
-            if (b.i == 0 || (a.i == (-2147483647 - 1) && b.i == -1)) failed = true;
+            if (b.i == 0) failed = true;
+            else if (a.i == (-2147483647 - 1) && b.i == -1) r.i = 0;
             else r.i = a.i % b.i;
         } else if (op == 16u) { /* floor modulo */
-            if (b.i == 0 || (a.i == (-2147483647 - 1) && b.i == -1)) failed = true;
+            if (b.i == 0) failed = true;
+            else if (a.i == (-2147483647 - 1) && b.i == -1) r.i = 0;
             else {
                 r.i = a.i % b.i;
                 if (r.i != 0 && ((r.i < 0) != (b.i < 0))) r.i += b.i;

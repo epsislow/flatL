@@ -1,0 +1,7 @@
+use native math_gpu with mg
+
+#main
+  values = [7:s32]
+  divisors = [3:s32]
+  mg.calc_list('values % (divisors - divisors)')
+  OK
