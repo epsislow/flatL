@@ -1,0 +1,9 @@
+suite = "math_gpu"
+id = 208
+desc = "Nested U64 and S64 remainder then floor modulo stays exact"
+kind = "pipeline"
+mods = "gpu:u64 gpu:s64"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0

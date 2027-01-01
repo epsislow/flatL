@@ -1,0 +1,9 @@
+suite = "math_gpu"
+id = 207
+desc = "U64 maximum floor modulo by S64 minimum is negative one"
+kind = "pipeline"
+mods = "gpu:u64 gpu:s64"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0

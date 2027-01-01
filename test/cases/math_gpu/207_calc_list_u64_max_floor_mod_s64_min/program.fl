@@ -1,0 +1,9 @@
+use native math_gpu with mg
+use native list with L
+
+#main
+  values:u64[] = [18446744073709551615:u64]
+  divisors:s64[] = [-9223372036854775808:s64]
+  result = mg.calc_list('values %% divisors')
+  L.get(result, 0) == -1:s64
+  OK
