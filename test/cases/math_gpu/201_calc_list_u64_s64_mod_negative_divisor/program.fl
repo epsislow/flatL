@@ -1,0 +1,12 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  dividend:u64[] = [7:u64, 7:u64]
+  divisor:s64[] = [-3:s64, 3:s64]
+  result = mg.calc_list('dividend % divisor')
+  L.get(result, 0) == 1
+  L.get(result, 1) == 1
+  out.outln('math_gpu-u64-s64-mod-ok')
+  OK

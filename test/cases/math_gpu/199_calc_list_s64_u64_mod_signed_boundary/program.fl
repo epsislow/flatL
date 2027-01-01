@@ -1,0 +1,12 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  signed:s64[] = [-9223372036854775808:s64, 9223372036854775807:s64]
+  divisor:u64[] = [3:u64, 3:u64]
+  result = mg.calc_list('signed % divisor')
+  L.get(result, 0) == -2
+  L.get(result, 1) == 1
+  out.outln('math_gpu-s64-u64-mod-boundary-ok')
+  OK

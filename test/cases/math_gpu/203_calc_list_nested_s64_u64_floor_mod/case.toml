@@ -1,0 +1,9 @@
+suite = "math_gpu"
+id = 203
+desc = "Nested S64/U64 modulo retains exact signed boundary result"
+kind = "pipeline"
+mods = "gpu:s64 gpu:u64"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
