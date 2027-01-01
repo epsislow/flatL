@@ -1,0 +1,12 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  flags:b[] = [true, false]
+  values:s32[] = [1, 0]
+  result = mg.calc_list('flags == values')
+  L.get(result, 0) == 1:s32
+  L.get(result, 1) == 1:s32
+  out.outln('math_gpu-boolean-numeric-equality-ok')
+  OK

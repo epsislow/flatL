@@ -372,13 +372,20 @@ static FlatValue eval_node(const FlatMathGpuIr *ir, int index, EvalContext *ctx,
         node->op == FLAT_MATH_GPU_IR_EQ || node->op == FLAT_MATH_GPU_IR_NE) {
         int cmp;
         if (a.tag == VAL_BOOL || b.tag == VAL_BOOL) {
-            if (a.tag != VAL_BOOL || b.tag != VAL_BOOL ||
-                (node->op != FLAT_MATH_GPU_IR_EQ && node->op != FLAT_MATH_GPU_IR_NE)) {
-                set_err(ctx, FLAT_MATH_GPU_CALC_TYPE);
-                return number_zero();
+            FlatValue na, nb;
+            if (a.tag == VAL_BOOL)
+                flat_number_set_for_slot_kind(&na, FLAT_SLOT_TYPE_S32,
+                    0, a.u.boolean ? 1 : 0, 0.0);
+            else na = a;
+            if (b.tag == VAL_BOOL)
+                flat_number_set_for_slot_kind(&nb, FLAT_SLOT_TYPE_S32,
+                    0, b.u.boolean ? 1 : 0, 0.0);
+            else nb = b;
+            if (!typed_integer_compare(&na, &nb, &cmp)) {
+                da = number_as_double(&na);
+                db = number_as_double(&nb);
+                cmp = da < db ? -1 : (da > db ? 1 : 0);
             }
-            cmp = a.u.boolean < b.u.boolean ? -1 :
-                  (a.u.boolean > b.u.boolean ? 1 : 0);
         } else if (!typed_integer_compare(&a, &b, &cmp)) {
             da = number_as_double(&a);
             db = number_as_double(&b);
@@ -534,10 +541,10 @@ static FlatSlotTypeKind calc_ir_binary_result_kind(
                      op == FLAT_MATH_GPU_IR_MUL;
     int modulo = op == FLAT_MATH_GPU_IR_MOD || op == FLAT_MATH_GPU_IR_FLOOR_MOD;
 
+    /* Boolean values are numeric 0/1 in math_gpu expressions. Treat them
+     * as S32 for comparisons so they can be compared with typed numbers. */
     if (left == FLAT_SLOT_TYPE_B || right == FLAT_SLOT_TYPE_B) {
-        if (left == FLAT_SLOT_TYPE_B && right == FLAT_SLOT_TYPE_B &&
-            (op == FLAT_MATH_GPU_IR_EQ || op == FLAT_MATH_GPU_IR_NE))
-            return FLAT_SLOT_TYPE_S32;
+        if (calc_ir_is_comparison(op)) return FLAT_SLOT_TYPE_S32;
         return FLAT_SLOT_TYPE_NONE;
     }
 
@@ -678,8 +685,11 @@ static FlatMathGpuCalcErr calc_ir_resolve_types(
             kind = calc_ir_binary_result_kind(node->op, left, right);
             if (kind == FLAT_SLOT_TYPE_NONE) return FLAT_MATH_GPU_CALC_TYPE;
         }
+        /* Normalize bool operands to their numeric 0/1 representation in
+         * the typed IR. This also makes GPU input packing use an integer lane. */
+        if (kind == FLAT_SLOT_TYPE_B) kind = FLAT_SLOT_TYPE_S32;
         if (kind == FLAT_SLOT_TYPE_NONE ||
-            (kind != FLAT_SLOT_TYPE_B && !calc_ir_kind_is_float(kind) &&
+            (!calc_ir_kind_is_float(kind) &&
              !calc_ir_kind_bits(kind) && node->op != FLAT_MATH_GPU_IR_NUMBER) ||
             flat_math_gpu_ir_set_node_type(ir, i, kind) != 0)
             return FLAT_MATH_GPU_CALC_TYPE;
@@ -1080,10 +1090,12 @@ static int calc_ir_rpn_kind_supported(FlatSlotTypeKind kind) {
 static int calc_ir_value_to_u32(const FlatValue *value, FlatSlotTypeKind kind,
                                 uint32_t *raw) {
     if (!value || !raw) return -1;
-    if (kind == FLAT_SLOT_TYPE_B) {
-        if (value->tag != VAL_BOOL) return -1;
-        *raw = value->u.boolean ? 1u : 0u;
-        return 0;
+    if (kind == FLAT_SLOT_TYPE_B || kind == FLAT_SLOT_TYPE_S32) {
+        if (value->tag == VAL_BOOL) {
+            *raw = value->u.boolean ? 1u : 0u;
+            return 0;
+        }
+        if (kind == FLAT_SLOT_TYPE_B) return -1;
     }
     if (value->tag != VAL_NUMBER ||
         flat_number_stor_to_slot_kind(flat_number_stor(value)) != kind)
