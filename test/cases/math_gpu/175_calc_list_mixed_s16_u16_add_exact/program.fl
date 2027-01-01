@@ -1,0 +1,7 @@
+use native math_gpu with mg
+
+#main
+  a = [-32768:s16]
+  b = [65535:u16]
+  mg.calc_list('a + b')
+  OK

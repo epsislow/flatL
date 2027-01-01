@@ -1,0 +1,10 @@
+suite = "math_gpu"
+id = 176
+desc = "accepts exact mixed S16/U16 subtraction"
+kind = "pipeline"
+mods = "gpu:s16 gpu:u16"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+
