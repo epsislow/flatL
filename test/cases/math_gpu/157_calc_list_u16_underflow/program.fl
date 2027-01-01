@@ -1,0 +1,6 @@
+use native math_gpu with mg
+
+#main
+  values:u16[] = [0:u16]
+  mg.calc_list('values - 1:u16')
+  OK
