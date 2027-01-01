@@ -4227,3 +4227,9 @@ $(MATH_GPU_013_BIN): test/cases/math_gpu/013_capabilities/probe_capabilities.c M
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(VULKAN_CFLAGS) "$<" $(LDFLAGS) $(if $(strip $(VULKAN_LIBS)),$(VULKAN_LIBS),-lvulkan) -o "$@"
 run-math-gpu-013: test-math-gpu-013
 	@"$(MATH_GPU_013_BIN)"
+
+# Verify DRAIN lets active math_gpu worker dispatches finish before runtime teardown.
+.PHONY: test-worker-math-gpu-drain
+test-worker-math-gpu-drain: $(FLVM_TEST_COMMON_OBJ)
+	@test -n "$(TEST_BIN)" || (echo "TEST_BIN is required" >&2; exit 2)
+	$(CC) $(CFLAGS) -pthread -o $(TEST_BIN) test/cases/math_gpu/128_worker_drain_during_dispatch/drain_test.c $(FLVM_TEST_COMMON_OBJ) $(LDFLAGS) $(FLC_LDFLAGS) $(EXPORT_DYNAMIC) $(VM_EXTRA_LIBS) $(UIWEB_NATIVE_LIBS) $(HTTP_CFLAGS) $(DOM_CFLAGS) $(RE_CFLAGS) $(HASH_CFLAGS) $(HTTP_LIBS) $(DOM_LIBS) $(RE_LIBS) -lm
