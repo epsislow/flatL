@@ -198,7 +198,7 @@ void main() {
                 if (b.u != 0u && a.u > maxv / b.u) failed = true;
                 else r.u = a.u * b.u;
             } else if (op == 9u || op == 16u) {
-                if (b.u == 0u) failed = true;
+                if (b.u == 0u) { atomicOr(output_data.values[program_data.count], 2u); failed = true; }
                 else r.u = a.u % b.u;
             } else failed = true;
         } else {
@@ -218,7 +218,7 @@ void main() {
                 }
                 if (!failed) r.i = a.i * b.i;
             } else if (op == 9u || op == 16u) {
-                if (b.i == 0) failed = true;
+                if (b.i == 0) { atomicOr(output_data.values[program_data.count], 2u); failed = true; }
                 else if (a.i == minv && b.i == -1) r.i = 0;
                 else {
                     r.i = a.i % b.i;

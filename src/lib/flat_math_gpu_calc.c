@@ -832,44 +832,29 @@ static FlatMathGpuCalcErr calc_list_length(const FlatMathGpuIr *ir,
     return FLAT_MATH_GPU_CALC_OK;
 }
 
-/* Run the scalar evaluator once per list element before attempting GPU
- * dispatch. This is validation only: the values are discarded and are never
- * returned as a CPU fallback. It lets deterministic type/range/divzero
- * failures take precedence over a missing GPU operation or feature. */
-static FlatMathGpuCalcErr calc_preflight_list(
-        const FlatMathGpuIr *ir, const FlatValue *vars, int var_count,
-        const char (*var_names)[64], FlatStringPool *pool, FlatCollectionPool *coll,
-        const FlatSlotType *var_slot_types, const uint8_t *var_has_slot_type,
-        int lossy, int length, char *type_panic, size_t type_panic_sz) {
-    int i;
-    for (i = 0; i < length; ++i) {
-        EvalContext ctx;
-        FlatValue ignored;
-        FlatMathGpuCalcErr err;
-        memset(&ctx, 0, sizeof ctx);
-        ctx.vars = vars;
-        ctx.var_count = var_count;
-        ctx.var_names = var_names;
-        ctx.pool = pool;
-        ctx.coll = coll;
-        ctx.var_slot_types = var_slot_types;
-        ctx.var_has_slot_type = var_has_slot_type;
-        ctx.list_mode = 1;
-        ctx.list_index = i;
-        ctx.lossy = lossy != 0;
-        ctx.err = FLAT_MATH_GPU_CALC_OK;
-        err = calc_eval_ir(ir, &ctx, &ignored);
-        if (err != FLAT_MATH_GPU_CALC_OK) {
-            if (err == FLAT_MATH_GPU_CALC_TYPE_STRICT &&
-                type_panic && type_panic_sz > 0) {
-                snprintf(type_panic, type_panic_sz, "%s",
-                    ctx.type_panic[0] ? ctx.type_panic : "type.calc.type");
-            }
-            return err;
-        }
+/* A literal zero divisor is independent of list contents and can be rejected
+ * once on the CPU. Dynamic divisors are checked by the GPU invocation that
+ * evaluates each element. */
+static int calc_ir_has_literal_zero_divisor(const FlatMathGpuIr *ir) {
+    size_t i;
+    for (i = 0; i < flat_math_gpu_ir_node_count(ir); ++i) {
+        const FlatMathGpuIrNode *node = flat_math_gpu_ir_node(ir, i);
+        const FlatMathGpuIrNode *right;
+        if (!node || (node->op != FLAT_MATH_GPU_IR_DIV &&
+                      node->op != FLAT_MATH_GPU_IR_MOD &&
+                      node->op != FLAT_MATH_GPU_IR_FLOOR_MOD) || node->right < 0)
+            continue;
+        right = flat_math_gpu_ir_node(ir, (size_t)node->right);
+        if (right && right->op == FLAT_MATH_GPU_IR_NUMBER &&
+            flat_number_as_f64(&right->number_value) == 0.0)
+            return 1;
     }
-    return FLAT_MATH_GPU_CALC_OK;
+    return 0;
 }
+
+/* List expressions are validated structurally on the CPU. Numeric evaluation and
+ * value-dependent errors are handled by the selected GPU shader in the same
+ * dispatch that produces the result buffer. */
 
 FlatMathGpuCalcErr flat_math_gpu_calc_eval(const char *expr, const FlatValue *vars, int var_count,
                                     const char (*var_names)[64], FlatStringPool *pool,
@@ -1757,7 +1742,7 @@ static int calc_try_gpu_rpn(
     if (flat_math_gpu_buffer_read(buffers[2], 0, result,
             ((uint64_t)length + 1u) * sizeof(uint32_t), error_text, sizeof error_text) != FLAT_MATH_GPU_OK)
         goto cleanup;
-    if (result[length] != 0u) { handled = -1; goto cleanup; }
+    if (result[length] != 0u) { handled = (result[length] & 2u) ? -2 : -1; goto cleanup; }
     for (i = 0; i < (size_t)length; ++i) {
         if (result_kind == FLAT_SLOT_TYPE_F32) {
             float value;
@@ -1811,12 +1796,9 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_list_lossy(
         flat_math_gpu_ir_destroy(ir);
         return err;
     }
-    err = calc_preflight_list(ir, vars, var_count, var_names, pool, coll,
-        var_slot_types, var_has_slot_type, lossy, length,
-        type_panic, type_panic_sz);
-    if (err != FLAT_MATH_GPU_CALC_OK) {
+    if (calc_ir_has_literal_zero_divisor(ir)) {
         flat_math_gpu_ir_destroy(ir);
-        return err;
+        return FLAT_MATH_GPU_CALC_DIVZERO;
     }
     if (length == 0) {
         uint32_t empty_id;
