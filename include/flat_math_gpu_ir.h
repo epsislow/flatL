@@ -36,6 +36,7 @@ typedef struct {
     FlatValue number_value; /* exact FlatL numeric literal representation */
     FlatSlotTypeKind type_kind; /* resolved FlatL value type when type_known is set */
     uint8_t type_known;
+    uint8_t type_explicit; /* numeric literal carries an explicit :type suffix */
     const char *text;
 } FlatMathGpuIrNode;
 
@@ -54,5 +55,8 @@ int flat_math_gpu_ir_root(const FlatMathGpuIr *ir);
 const FlatMathGpuIrNode *flat_math_gpu_ir_node(const FlatMathGpuIr *ir, size_t index);
 /* Attach resolved FlatL type metadata to a parsed node. */
 int flat_math_gpu_ir_set_node_type(FlatMathGpuIr *ir, size_t index, FlatSlotTypeKind kind);
+/* Contextually coerce an unsuffixed integer literal when exactly representable. */
+int flat_math_gpu_ir_coerce_unsuffixed_integer(FlatMathGpuIr *ir, size_t index,
+                                               FlatSlotTypeKind kind);
 
 #endif

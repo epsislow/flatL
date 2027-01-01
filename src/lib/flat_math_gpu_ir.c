@@ -111,6 +111,7 @@ static int atom(Parser *p) {
     free(literal);
     n.type_kind = flat_number_stor_to_slot_kind(flat_number_stor(&n.number_value));
     n.type_known = n.type_kind != FLAT_SLOT_TYPE_NONE;
+    n.type_explicit = literal_end != end;
     n.number = flat_number_as_f64(&n.number_value);
     if (!isfinite(n.number)) { p->err = FLAT_MATH_GPU_IR_RANGE; return -1; }
     p->p = literal_end;
@@ -198,5 +199,27 @@ int flat_math_gpu_ir_set_node_type(FlatMathGpuIr *ir, size_t index, FlatSlotType
         kind == FLAT_SLOT_TYPE_DYNAMIC) return -1;
     ir->nodes[index].type_kind = kind;
     ir->nodes[index].type_known = 1;
+    return 0;
+}
+
+int flat_math_gpu_ir_coerce_unsuffixed_integer(FlatMathGpuIr *ir, size_t index,
+                                               FlatSlotTypeKind kind) {
+    FlatMathGpuIrNode *node;
+    FlatValue converted;
+    char panic[64];
+    if (!ir || index >= ir->count || kind == FLAT_SLOT_TYPE_NONE) return -1;
+    node = &ir->nodes[index];
+    if (node->op != FLAT_MATH_GPU_IR_NUMBER || node->type_explicit ||
+        node->type_kind != FLAT_SLOT_TYPE_F64 ||
+        (kind != FLAT_SLOT_TYPE_S8 && kind != FLAT_SLOT_TYPE_S16 &&
+         kind != FLAT_SLOT_TYPE_S32 && kind != FLAT_SLOT_TYPE_U8 &&
+         kind != FLAT_SLOT_TYPE_U16 && kind != FLAT_SLOT_TYPE_U32))
+        return -1;
+    if (flat_number_coerce_for_slot(&node->number_value, kind, &converted,
+                                    panic, sizeof panic) != 0) return -1;
+    node->number_value = converted;
+    node->number = flat_number_as_f64(&converted);
+    node->type_kind = kind;
+    node->type_known = 1;
     return 0;
 }

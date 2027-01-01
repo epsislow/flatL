@@ -606,6 +606,27 @@ static FlatMathGpuCalcErr calc_ir_resolve_types(
             right = flat_math_gpu_ir_node(ir, (size_t)node->right);
             if (!left || !right || !left->type_known || !right->type_known)
                 return FLAT_MATH_GPU_CALC_TYPE;
+            /* Unsuffixed whole-number literals are contextually narrowed to a
+             * typed integer operand only when the conversion is exact. This
+             * preserves established expressions such as `s32_list + 2` while
+             * keeping explicit `2:s64` distinct and rejecting out-of-range
+             * constants rather than truncating them. */
+            if (left->op == FLAT_MATH_GPU_IR_NUMBER && !left->type_explicit &&
+                left->type_kind == FLAT_SLOT_TYPE_F64 &&
+                calc_ir_kind_bits(right->type_kind) > 0 &&
+                calc_ir_kind_bits(right->type_kind) <= 32) {
+                if (flat_math_gpu_ir_coerce_unsuffixed_integer(
+                        ir, (size_t)node->left, right->type_kind) == 0)
+                    left = flat_math_gpu_ir_node(ir, (size_t)node->left);
+            }
+            if (right->op == FLAT_MATH_GPU_IR_NUMBER && !right->type_explicit &&
+                right->type_kind == FLAT_SLOT_TYPE_F64 &&
+                calc_ir_kind_bits(left->type_kind) > 0 &&
+                calc_ir_kind_bits(left->type_kind) <= 32) {
+                if (flat_math_gpu_ir_coerce_unsuffixed_integer(
+                        ir, (size_t)node->right, left->type_kind) == 0)
+                    right = flat_math_gpu_ir_node(ir, (size_t)node->right);
+            }
             kind = calc_ir_binary_result_kind(node->op, left, right);
             if (kind == FLAT_SLOT_TYPE_NONE) return FLAT_MATH_GPU_CALC_TYPE;
         }
