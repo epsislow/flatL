@@ -1,0 +1,9 @@
+use native math_gpu with mg
+use native list with L
+
+#main
+  a:s16[] = [-32768:s16]
+  b:u16[] = [65535:u16]
+  result = mg.calc_list('a + b')
+  L.get(result, 0) == 32767:s64
+  OK

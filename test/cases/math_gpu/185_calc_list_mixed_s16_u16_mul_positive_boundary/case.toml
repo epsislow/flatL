@@ -1,0 +1,9 @@
+suite = "math_gpu"
+id = 185
+desc = "checks exact S16/U16 multiplication at upper boundary"
+kind = "pipeline"
+mods = "gpu:s16 gpu:u16"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0

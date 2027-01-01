@@ -1,0 +1,9 @@
+use native math_gpu with mg
+use native list with L
+
+#main
+  a:s16[] = [32767:s16]
+  b:u16[] = [65535:u16]
+  result = mg.calc_list('a * b')
+  L.get(result, 0) == 2147385345:s64
+  OK
