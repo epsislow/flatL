@@ -1,0 +1,29 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  values:s32[] = [0, 2, 1, -1]
+  flags:b[] = [true, false, true, false]
+  less = mg.calc_list('values < flags')
+  less_equal = mg.calc_list('values <= flags')
+  greater = mg.calc_list('values > flags')
+  greater_equal = mg.calc_list('values >= flags')
+  L.get(less, 0) == 1:s32
+  L.get(less, 1) == 0:s32
+  L.get(less, 2) == 0:s32
+  L.get(less, 3) == 1:s32
+  L.get(less_equal, 0) == 1:s32
+  L.get(less_equal, 1) == 0:s32
+  L.get(less_equal, 2) == 1:s32
+  L.get(less_equal, 3) == 1:s32
+  L.get(greater, 0) == 0:s32
+  L.get(greater, 1) == 1:s32
+  L.get(greater, 2) == 0:s32
+  L.get(greater, 3) == 0:s32
+  L.get(greater_equal, 0) == 0:s32
+  L.get(greater_equal, 1) == 1:s32
+  L.get(greater_equal, 2) == 1:s32
+  L.get(greater_equal, 3) == 0:s32
+  out.outln('math_gpu-numeric-boolean-ordered-ok')
+  OK
