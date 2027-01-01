@@ -1,0 +1,10 @@
+suite = "math_gpu"
+id = 143
+desc = "math_gpu.calc_list evaluates nested S64 modulo including minimum modulo negative one"
+kind = "pipeline"
+mods = "gpu:s64"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "math_gpu-rpn-s64-modulo-ok"

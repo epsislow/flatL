@@ -1,0 +1,190 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer InputValues { uint values[]; } input_data;
+layout(std430, set = 0, binding = 1) readonly buffer ReservedInput { uint values[]; } reserved_input;
+layout(std430, set = 0, binding = 2) buffer OutputValues { uint values[]; } output_data;
+layout(std430, set = 0, binding = 3) readonly buffer Program {
+    uint count;
+    uint instruction_count;
+    uint input_count;
+    uint result_kind;
+    uint reserved1;
+    uint code[];
+} program_data;
+
+const uint KIND_U64 = 4u;
+const uint KIND_S32 = 7u;
+const uint KIND_S64 = 8u;
+
+struct Value { uint64_t bits; uint kind; };
+
+void report_error(uint code) {
+    atomicOr(output_data.values[program_data.count * 2u], code);
+}
+
+int compare_values(Value a, Value b) {
+    if (a.kind == KIND_S64 && b.kind == KIND_S64) {
+        int64_t x = int64_t(a.bits), y = int64_t(b.bits);
+        return x < y ? -1 : (x > y ? 1 : 0);
+    }
+    if (a.kind == KIND_U64 && b.kind == KIND_U64)
+        return a.bits < b.bits ? -1 : (a.bits > b.bits ? 1 : 0);
+    if (a.kind == KIND_S64) {
+        int64_t x = int64_t(a.bits);
+        if (x < int64_t(0)) return -1;
+        uint64_t ux = uint64_t(x);
+        return ux < b.bits ? -1 : (ux > b.bits ? 1 : 0);
+    }
+    if (b.kind == KIND_S64) {
+        int64_t y = int64_t(b.bits);
+        if (y < int64_t(0)) return 1;
+        uint64_t uy = uint64_t(y);
+        return a.bits < uy ? -1 : (a.bits > uy ? 1 : 0);
+    }
+    return 0;
+}
+
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= program_data.count) return;
+
+    Value stack[128];
+    uint sp = 0u;
+    bool failed = false;
+
+    for (uint pc = 0u; pc < program_data.instruction_count && !failed; ++pc) {
+        uint base = pc * 4u;
+        uint op = program_data.code[base];
+        uint arg_lo = program_data.code[base + 1u];
+        uint arg_hi = program_data.code[base + 2u];
+        uint aux = program_data.code[base + 3u];
+        Value a, b, r;
+        r.bits = uint64_t(0);
+        r.kind = aux;
+
+        if (op == 1u || op == 2u) {
+            if (sp >= 128u || (aux != KIND_S64 && aux != KIND_U64)) {
+                failed = true;
+                break;
+            }
+            r.bits = uint64_t(arg_lo) | (uint64_t(arg_hi) << 32u);
+            stack[sp++] = r;
+            continue;
+        }
+        if (op == 3u || op == 4u) {
+            if (sp >= 128u || arg_lo + index >= program_data.input_count ||
+                (aux != KIND_S64 && aux != KIND_U64)) {
+                failed = true;
+                break;
+            }
+            uint offset = (arg_lo + index) * 2u;
+            r.bits = uint64_t(input_data.values[offset]) |
+                     (uint64_t(input_data.values[offset + 1u]) << 32u);
+            stack[sp++] = r;
+            continue;
+        }
+        if (op == 5u) {
+            if (sp < 1u) { failed = true; break; }
+            a = stack[sp - 1u];
+            if (a.kind == KIND_U64) {
+                /* FlatL unary minus on U64 is valid only for zero. */
+                if (a.bits != uint64_t(0)) { report_error(1u); failed = true; break; }
+                a.kind = KIND_S64;
+                a.bits = uint64_t(0);
+            } else {
+                if (a.kind != KIND_S64) { failed = true; break; }
+                int64_t x = int64_t(a.bits);
+                if (x == (-9223372036854775807l - 1l)) { report_error(1u); failed = true; break; }
+                a.bits = uint64_t(-x);
+            }
+            stack[sp - 1u] = a;
+            continue;
+        }
+        if (sp < 2u) { failed = true; break; }
+        b = stack[--sp];
+        a = stack[--sp];
+
+        if (op >= 10u && op <= 15u) {
+            int cmp = compare_values(a, b);
+            bool result = op == 10u ? cmp < 0 :
+                          op == 11u ? cmp <= 0 :
+                          op == 12u ? cmp > 0 :
+                          op == 13u ? cmp >= 0 :
+                          op == 14u ? cmp == 0 : cmp != 0;
+            r.kind = KIND_S32;
+            r.bits = result ? uint64_t(1) : uint64_t(0);
+            stack[sp++] = r;
+            continue;
+        }
+
+        if (a.kind != b.kind || a.kind != aux ||
+            (aux != KIND_S64 && aux != KIND_U64)) {
+            failed = true;
+            break;
+        }
+
+        if (aux == KIND_U64) {
+            uint64_t x = a.bits, y = b.bits, z = uint64_t(0);
+            if (op == 6u) {
+                z = x + y;
+                if (z < x) { report_error(1u); failed = true; }
+            } else if (op == 7u) {
+                if (x < y) { report_error(1u); failed = true; }
+                else z = x - y;
+            } else if (op == 8u) {
+                if (y != uint64_t(0) && x > uint64_t(0xfffffffffffffffful) / y) {
+                    report_error(1u); failed = true;
+                } else z = x * y;
+            } else if (op == 9u || op == 16u) {
+                if (y == uint64_t(0)) { report_error(2u); failed = true; }
+                else z = x % y;
+            } else { failed = true; }
+            r.bits = z;
+        } else {
+            int64_t x = int64_t(a.bits), y = int64_t(b.bits);
+            int64_t z = int64_t(0);
+            const int64_t minv = (-9223372036854775807l - 1l);
+            const int64_t maxv = 9223372036854775807l;
+            if (op == 6u) {
+                if ((y > 0 && x > maxv - y) || (y < 0 && x < minv - y)) {
+                    report_error(1u); failed = true;
+                } else z = x + y;
+            } else if (op == 7u) {
+                if ((y < 0 && x > maxv + y) || (y > 0 && x < minv + y)) {
+                    report_error(1u); failed = true;
+                } else z = x - y;
+            } else if (op == 8u) {
+                if (x > 0) {
+                    if ((y > 0 && x > maxv / y) || (y < 0 && y < minv / x)) {
+                        report_error(1u); failed = true;
+                    }
+                } else if (x < 0) {
+                    if ((y > 0 && x < minv / y) || (y < 0 && y < maxv / x)) {
+                        report_error(1u); failed = true;
+                    }
+                }
+                if (!failed) z = x * y;
+            } else if (op == 9u || op == 16u) {
+                if (y == 0) { report_error(2u); failed = true; }
+                else if (x == minv && y == -1) z = 0;
+                else {
+                    z = x % y;
+                    if (op == 16u && z != 0 && ((z < 0) != (y < 0))) z += y;
+                }
+            } else { failed = true; }
+            r.bits = uint64_t(z);
+        }
+        if (!failed) stack[sp++] = r;
+    }
+
+    if (!failed && sp == 1u && stack[0].kind == program_data.result_kind) {
+        uint64_t raw = stack[0].bits;
+        output_data.values[index * 2u] = uint(raw);
+        output_data.values[index * 2u + 1u] = uint(raw >> 32u);
+    } else {
+        report_error(1u);
+    }
+}

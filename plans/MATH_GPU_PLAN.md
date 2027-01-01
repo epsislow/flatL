@@ -231,8 +231,8 @@ Do not add `s2`, `s4`, `u2`, or `u4`; these are not part of the current FlatL sl
 - `b` is a distinct semantic type; it is not an alias for `u8`, `u32`, or another numeric type.
 - Boolean values may use a wider physical GPU transport representation when required by the shader/storage layout, but that representation must not change their FlatL type.
 - Boolean list inputs must be validated from their declared `b[]` type metadata without scanning the list. Values produced or stored through the normal FlatL typed-list rules must retain Boolean validity.
-- Comparison expressions produce Boolean results.
-- Logical operators and unary logical negation operate on Boolean values and produce Boolean results.
+- Comparisons continue to produce S32 `0`/`1` results, preserving the established `math_gpu` contract; do not change comparison results to `b`.
+- FlatL does not currently define `&&`, `||`, or `!`; do not add logical operators as part of this work.
 - Do not add implicit conversions between Boolean and numeric types. Any future explicit conversion must be separately specified.
 
 ### 14.5 GPU capability and error behavior
@@ -248,8 +248,17 @@ Do not add `s2`, `s4`, `u2`, or `u4`; these are not part of the current FlatL sl
 2. Extend the IR with concrete per-node type information and explicit Boolean node semantics.
 3. Extend the GPU representation/serialization and RPN evaluator for the integer types, including correct signed and unsigned behavior and width limits.
 4. Extend floating-point nested expressions, with `f64` guarded by `shaderFloat64`.
-5. Add Boolean inputs, comparisons, logical operators, and nested Boolean expressions.
+5. Add Boolean inputs and equality/inequality comparisons; keep Boolean distinct from numeric types and do not add logical operators.
 6. Add tests for every supported declared list type, nested operations, type mismatches, overflow/range behavior, Boolean semantics, unsupported device capabilities, and existing panic mapping.
 7. Run the `math_gpu` suite on available hardware; capability-dependent tests must be reported as skipped when the device lacks the required feature. Keep the existing F64 capability-gated test behavior.
+
+### 14.7 Existing and nested 64-bit integer execution
+
+- Keep the existing direct `s64`/`u64` arithmetic path and its 32-bit-limb overflow checks; do not reimplement or weaken those checks.
+- Nested `s64`/`u64` RPN expressions use a separate shader that requires Vulkan `shaderInt64`. Check the selected device capability before creating/dispatching that pipeline.
+- This integer path is independent of `shaderFloat64`; a device may execute nested `s64`/`u64` while `f64` remains unavailable.
+- Preserve exact 64-bit values through constants, list serialization, intermediate RPN values, and result decoding. Never route them through `double`.
+- If `shaderInt64` is unavailable, report the existing unsupported-GPU error. Do not fall back to CPU or silently use the direct path for a nested expression.
+- Preserve per-node signedness and detect signed overflow, unsigned overflow/underflow, and division by zero in the shader. Comparisons across signed and unsigned 64-bit operands must use mathematically correct signed/unsigned ordering.
 
 The implementation must be delivered in strictly incremental patches against the latest agreed source state. Each patch must be checked against that exact base before delivery. Do not modify unrelated modules or add build-time/runtime dependencies as part of this work.

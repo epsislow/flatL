@@ -1,0 +1,12 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  values:s64[] = [9007199254740993:s64, 9007199254740995:s64, -9007199254740995:s64]
+  result = mg.calc_list('values * 2:s64 + 1:s64')
+  L.get(result, 0) == 18014398509481987:s64
+  L.get(result, 1) == 18014398509481991:s64
+  L.get(result, 2) == -18014398509481989:s64
+  out.outln('math_gpu-rpn-s64-nested-ok')
+  OK

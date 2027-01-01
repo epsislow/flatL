@@ -1,0 +1,12 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  values:u64[] = [9007199254740993:u64, 9007199254740995:u64, 12345678901234567:u64]
+  result = mg.calc_list('values * 2:u64 + 1:u64')
+  L.get(result, 0) == 18014398509481987:u64
+  L.get(result, 1) == 18014398509481991:u64
+  L.get(result, 2) == 24691357802469135:u64
+  out.outln('math_gpu-rpn-u64-nested-ok')
+  OK

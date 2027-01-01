@@ -1,0 +1,11 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  values:u64[] = [0:u64, 0:u64]
+  result = mg.calc_list('-values')
+  L.get(result, 0) == 0:s64
+  L.get(result, 1) == 0:s64
+  out.outln('math_gpu-rpn-u64-neg-zero-ok')
+  OK

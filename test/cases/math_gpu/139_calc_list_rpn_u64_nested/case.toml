@@ -1,0 +1,10 @@
+suite = "math_gpu"
+id = 139
+desc = "math_gpu.calc_list executes nested U64 arithmetic through the 64-bit RPN shader"
+kind = "pipeline"
+mods = "gpu:u64"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "math_gpu-rpn-u64-nested-ok"
