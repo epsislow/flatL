@@ -277,13 +277,13 @@ static FlatValue eval_node(const FlatMathGpuIr *ir, int index, EvalContext *ctx,
             if (result.tag == VAL_LIST && ctx->list_mode) {
                 FlatValue item;
                 if (flat_list_get(ctx->coll, result.u.coll_id, ctx->list_index, &item) != 0 ||
-                    item.tag != VAL_NUMBER) {
+                    (item.tag != VAL_NUMBER && item.tag != VAL_BOOL)) {
                     set_err(ctx, FLAT_MATH_GPU_CALC_TYPE);
                     return number_zero();
                 }
                 return item;
             }
-            if (result.tag != VAL_NUMBER) {
+            if (result.tag != VAL_NUMBER && result.tag != VAL_BOOL) {
                 set_err(ctx, FLAT_MATH_GPU_CALC_TYPE);
                 return number_zero();
             }
@@ -292,13 +292,13 @@ static FlatValue eval_node(const FlatMathGpuIr *ir, int index, EvalContext *ctx,
         if (ctx->vars[vi].tag == VAL_LIST && ctx->list_mode) {
             FlatValue item;
             if (flat_list_get(ctx->coll, ctx->vars[vi].u.coll_id, ctx->list_index, &item) != 0 ||
-                item.tag != VAL_NUMBER) {
+                (item.tag != VAL_NUMBER && item.tag != VAL_BOOL)) {
                 set_err(ctx, FLAT_MATH_GPU_CALC_TYPE);
                 return number_zero();
             }
             return item;
         }
-        if (ctx->vars[vi].tag != VAL_NUMBER) {
+        if (ctx->vars[vi].tag != VAL_NUMBER && ctx->vars[vi].tag != VAL_BOOL) {
             set_err(ctx, FLAT_MATH_GPU_CALC_TYPE);
             return number_zero();
         }
@@ -340,11 +340,21 @@ static FlatValue eval_node(const FlatMathGpuIr *ir, int index, EvalContext *ctx,
         node->op == FLAT_MATH_GPU_IR_GT || node->op == FLAT_MATH_GPU_IR_GE ||
         node->op == FLAT_MATH_GPU_IR_EQ || node->op == FLAT_MATH_GPU_IR_NE) {
         int cmp;
-        da = number_as_double(&a);
-        db = number_as_double(&b);
-        if (da < db) cmp = -1;
-        else if (da > db) cmp = 1;
-        else cmp = 0;
+        if (a.tag == VAL_BOOL || b.tag == VAL_BOOL) {
+            if (a.tag != VAL_BOOL || b.tag != VAL_BOOL ||
+                (node->op != FLAT_MATH_GPU_IR_EQ && node->op != FLAT_MATH_GPU_IR_NE)) {
+                set_err(ctx, FLAT_MATH_GPU_CALC_TYPE);
+                return number_zero();
+            }
+            cmp = a.u.boolean < b.u.boolean ? -1 :
+                  (a.u.boolean > b.u.boolean ? 1 : 0);
+        } else {
+            da = number_as_double(&a);
+            db = number_as_double(&b);
+            if (da < db) cmp = -1;
+            else if (da > db) cmp = 1;
+            else cmp = 0;
+        }
         switch (node->op) {
         case FLAT_MATH_GPU_IR_LT: dr = cmp < 0; break;
         case FLAT_MATH_GPU_IR_LE: dr = cmp <= 0; break;
@@ -492,6 +502,13 @@ static FlatSlotTypeKind calc_ir_binary_result_kind(
     int arithmetic = op == FLAT_MATH_GPU_IR_ADD || op == FLAT_MATH_GPU_IR_SUB ||
                      op == FLAT_MATH_GPU_IR_MUL;
     int modulo = op == FLAT_MATH_GPU_IR_MOD || op == FLAT_MATH_GPU_IR_FLOOR_MOD;
+
+    if (left == FLAT_SLOT_TYPE_B || right == FLAT_SLOT_TYPE_B) {
+        if (left == FLAT_SLOT_TYPE_B && right == FLAT_SLOT_TYPE_B &&
+            (op == FLAT_MATH_GPU_IR_EQ || op == FLAT_MATH_GPU_IR_NE))
+            return FLAT_SLOT_TYPE_S32;
+        return FLAT_SLOT_TYPE_NONE;
+    }
 
     if ((!calc_ir_kind_is_float(left) && !lb) ||
         (!calc_ir_kind_is_float(right) && !rb))
@@ -672,13 +689,14 @@ static FlatMathGpuCalcErr calc_list_length(const FlatMathGpuIr *ir,
                     (FlatValue *)vars, var_count, var_names, &pe) != 0)
                 return FLAT_MATH_GPU_CALC_TYPE;
         }
-        if (resolved.tag == VAL_NUMBER) continue;
+        if (resolved.tag == VAL_NUMBER || resolved.tag == VAL_BOOL) continue;
         if (resolved.tag != VAL_LIST) return FLAT_MATH_GPU_CALC_TYPE;
         /* The VM enforces explicit list contracts on assignment and mutation.
          * Trust that metadata rather than scanning the list elements here. */
         if (!var_has_slot_type || !var_slot_types || !var_has_slot_type[vi] ||
             !var_slot_types[vi].list_slot || var_slot_types[vi].list_rank != 1 ||
-            !flat_slot_type_is_numeric(&var_slot_types[vi])) {
+            (!flat_slot_type_is_numeric(&var_slot_types[vi]) &&
+             var_slot_types[vi].kind != FLAT_SLOT_TYPE_B)) {
             if (type_panic && type_panic_sz > 0)
                 snprintf(type_panic, type_panic_sz, "%s", "type.calc.type");
             return FLAT_MATH_GPU_CALC_TYPE_STRICT;
@@ -1028,12 +1046,18 @@ static int calc_ir_rpn_kind_supported(FlatSlotTypeKind kind) {
     return kind == FLAT_SLOT_TYPE_S8 || kind == FLAT_SLOT_TYPE_S16 ||
            kind == FLAT_SLOT_TYPE_S32 || kind == FLAT_SLOT_TYPE_U8 ||
            kind == FLAT_SLOT_TYPE_U16 || kind == FLAT_SLOT_TYPE_U32 ||
-           kind == FLAT_SLOT_TYPE_F32;
+           kind == FLAT_SLOT_TYPE_F32 || kind == FLAT_SLOT_TYPE_B;
 }
 
 static int calc_ir_value_to_u32(const FlatValue *value, FlatSlotTypeKind kind,
                                 uint32_t *raw) {
-    if (!value || !raw || value->tag != VAL_NUMBER ||
+    if (!value || !raw) return -1;
+    if (kind == FLAT_SLOT_TYPE_B) {
+        if (value->tag != VAL_BOOL) return -1;
+        *raw = value->u.boolean ? 1u : 0u;
+        return 0;
+    }
+    if (value->tag != VAL_NUMBER ||
         flat_number_stor_to_slot_kind(flat_number_stor(value)) != kind)
         return -1;
     if (kind == FLAT_SLOT_TYPE_F32) {
@@ -1120,7 +1144,7 @@ static int calc_try_gpu_rpn(
                 else if (length != n) return 0;
                 if ((size_t)n > SIZE_MAX - input_words) return -1;
                 input_words += (size_t)n;
-            } else if (vars[vi].tag != VAL_NUMBER) return 0;
+            } else if (vars[vi].tag != VAL_NUMBER && vars[vi].tag != VAL_BOOL) return 0;
             break;
         }
         default:
@@ -1158,6 +1182,7 @@ static int calc_try_gpu_rpn(
         input_words > UINT32_MAX || input_words > SIZE_MAX / sizeof(uint32_t))
         return 0;
     result_kind = flat_math_gpu_ir_node(ir, (size_t)root_index)->type_kind;
+    if (result_kind == FLAT_SLOT_TYPE_B) return 0;
 
     /* Keep direct leaf arithmetic on its existing type-specialized pipeline. */
     {

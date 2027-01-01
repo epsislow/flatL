@@ -1,0 +1,7 @@
+use native math_gpu with mg
+
+#main
+  flags:b[] = [true, false]
+  values:s32[] = [1, 0]
+  mg.calc_list('flags == values')
+  OK

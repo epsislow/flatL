@@ -1,0 +1,25 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  left:b[] = [true, false, true, false]
+  right:b[] = [true, true, false, false]
+  same:b = true
+  equal = mg.calc_list('left == right')
+  not_equal = mg.calc_list('left != right')
+  broadcast = mg.calc_list('left == same')
+  L.get(equal, 0) == 1:s32
+  L.get(equal, 1) == 0:s32
+  L.get(equal, 2) == 0:s32
+  L.get(equal, 3) == 1:s32
+  L.get(not_equal, 0) == 0:s32
+  L.get(not_equal, 1) == 1:s32
+  L.get(not_equal, 2) == 1:s32
+  L.get(not_equal, 3) == 0:s32
+  L.get(broadcast, 0) == 1:s32
+  L.get(broadcast, 1) == 0:s32
+  L.get(broadcast, 2) == 1:s32
+  L.get(broadcast, 3) == 0:s32
+  out.outln('math_gpu-boolean-list-equality-ok')
+  OK

@@ -1,0 +1,7 @@
+use native math_gpu with mg
+
+#main
+  left:b[] = [true, false]
+  right:b[] = [false, true]
+  mg.calc_list('left < right')
+  OK
