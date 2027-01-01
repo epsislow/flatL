@@ -149,6 +149,36 @@ static int exact_integer_as_double(const FlatValue *v, double *out) {
     *out = d;
     return 0;
 }
+/* Compare integer payloads without converting through binary64. Mixed
+ * signed/unsigned comparisons follow the mathematical ordering: every
+ * negative signed value is below every unsigned value. */
+static int typed_integer_compare(const FlatValue *a, const FlatValue *b, int *cmp) {
+    FlatNumStor sa, sb;
+    int ua, ub;
+    if (!a || !b || !cmp || a->tag != VAL_NUMBER || b->tag != VAL_NUMBER) return 0;
+    sa = flat_number_stor(a);
+    sb = flat_number_stor(b);
+    ua = stor_is_unsigned(sa);
+    ub = stor_is_unsigned(sb);
+    if ((!ua && !stor_is_signed(sa)) || (!ub && !stor_is_signed(sb))) return 0;
+    if (!ua && !ub) {
+        int64_t x = a->u.number.payload.i64, y = b->u.number.payload.i64;
+        *cmp = x < y ? -1 : (x > y ? 1 : 0);
+    } else if (ua && ub) {
+        uint64_t x = a->u.number.payload.u64, y = b->u.number.payload.u64;
+        *cmp = x < y ? -1 : (x > y ? 1 : 0);
+    } else if (!ua) {
+        int64_t x = a->u.number.payload.i64;
+        uint64_t y = b->u.number.payload.u64;
+        *cmp = x < 0 ? -1 : ((uint64_t)x < y ? -1 : ((uint64_t)x > y ? 1 : 0));
+    } else {
+        uint64_t x = a->u.number.payload.u64;
+        int64_t y = b->u.number.payload.i64;
+        *cmp = y < 0 ? 1 : (x < (uint64_t)y ? -1 : (x > (uint64_t)y ? 1 : 0));
+    }
+    return 1;
+}
+
 static int typed_integer_binary(FlatMathGpuIrOp op, const FlatValue *a, const FlatValue *b,
                                 FlatValue *out) {
     FlatNumStor sa = flat_number_stor(a), sb = flat_number_stor(b), sr;
@@ -349,7 +379,7 @@ static FlatValue eval_node(const FlatMathGpuIr *ir, int index, EvalContext *ctx,
             }
             cmp = a.u.boolean < b.u.boolean ? -1 :
                   (a.u.boolean > b.u.boolean ? 1 : 0);
-        } else {
+        } else if (!typed_integer_compare(&a, &b, &cmp)) {
             da = number_as_double(&a);
             db = number_as_double(&b);
             if (da < db) cmp = -1;
