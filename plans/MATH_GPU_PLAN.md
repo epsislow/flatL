@@ -194,3 +194,62 @@ The host-side parser and semantic validation must be independent of the selected
 - GPU execution is never claimed unless a GPU backend actually ran the work.
 - Every device resource has a clear owner and all failure paths release resources.
 - Performance claims are based on end-to-end measurements on identified hardware and software versions.
+
+## 14. Decisions recorded for typed `calc_list()` and nested expressions
+
+The following decisions extend the original v1 plan. They are implementation requirements, not a change to the public API.
+
+### 14.1 Supported FlatL element types
+
+`math_gpu.calc_list()` is to support only concrete types that already exist in FlatL:
+
+- Signed integers: `s8`, `s16`, `s32`, `s64`.
+- Unsigned integers: `u8`, `u16`, `u32`, `u64`.
+- Floating point: `f32`, `f64`.
+- Boolean: `b`.
+
+Do not add `s2`, `s4`, `u2`, or `u4`; these are not part of the current FlatL slot-type set. Do not introduce any new FlatL language types as part of this work.
+
+### 14.2 Explicit typed-list contract
+
+- A list variable referenced by `calc_list()` must have an explicit FlatL list type declaration, for example `a:s32[] = [1, 2, 3]` or `flags:b[] = [true, false]`.
+- The declared element type is authoritative. `calc_list()` must not infer the contract by scanning list elements.
+- Reject untyped list variables rather than accepting them based on their current contents.
+- Type-contract validation must use existing runtime slot metadata and remain O(1) with respect to list length. Do not add a per-element O(n) validation pass.
+- Existing equal-length list requirements and scalar broadcasting rules remain unchanged.
+
+### 14.3 Typed nested-expression pipeline
+
+- Nested expressions must be supported for all listed types, subject to the operator's defined type and device-capability requirements.
+- Every IR node must retain its concrete semantic type. Do not normalize all integer nodes to S32 or all comparison nodes to an integer type.
+- Extend the RPN/IR-to-shader path so nested operations preserve signedness, bit width, floating-point precision, and Boolean semantics from leaves through intermediate results.
+- The direct/simple-expression path and nested-expression path must follow the same documented type rules. A type must not be accepted by validation if the selected execution path cannot preserve its semantics.
+- Do not silently narrow, reinterpret, or lose precision. Unsupported type/operator combinations must fail through the existing `math_gpu` panic/error mapping.
+
+### 14.4 Boolean semantics
+
+- `b` is a distinct semantic type; it is not an alias for `u8`, `u32`, or another numeric type.
+- Boolean values may use a wider physical GPU transport representation when required by the shader/storage layout, but that representation must not change their FlatL type.
+- Boolean list inputs must be validated from their declared `b[]` type metadata without scanning the list. Values produced or stored through the normal FlatL typed-list rules must retain Boolean validity.
+- Comparison expressions produce Boolean results.
+- Logical operators and unary logical negation operate on Boolean values and produce Boolean results.
+- Do not add implicit conversions between Boolean and numeric types. Any future explicit conversion must be separately specified.
+
+### 14.5 GPU capability and error behavior
+
+- `f64` execution requires the device's `shaderFloat64` capability. Enable the feature only when supported; otherwise report the established unsupported-GPU error. Do not fall back to CPU.
+- Other type/operation capability requirements must be checked before dispatch. Do not claim GPU execution when the device did not execute the expression.
+- Preserve the existing FlatL panic mechanism and established `math_gpu` panic reasons; do not introduce a separate user-facing error channel.
+- Preserve the existing `math.calc()` implementation and behavior. This work is confined to `math_gpu` and its tests/plan.
+
+### 14.6 Implementation and validation order
+
+1. Audit and document the existing FlatL slot representations and the current `math_gpu` IR, RPN, serialization, and shader paths for all eleven types.
+2. Extend the IR with concrete per-node type information and explicit Boolean node semantics.
+3. Extend the GPU representation/serialization and RPN evaluator for the integer types, including correct signed and unsigned behavior and width limits.
+4. Extend floating-point nested expressions, with `f64` guarded by `shaderFloat64`.
+5. Add Boolean inputs, comparisons, logical operators, and nested Boolean expressions.
+6. Add tests for every supported declared list type, nested operations, type mismatches, overflow/range behavior, Boolean semantics, unsupported device capabilities, and existing panic mapping.
+7. Run the `math_gpu` suite on available hardware; capability-dependent tests must be reported as skipped when the device lacks the required feature. Keep the existing F64 capability-gated test behavior.
+
+The implementation must be delivered in strictly incremental patches against the latest agreed source state. Each patch must be checked against that exact base before delivery. Do not modify unrelated modules or add build-time/runtime dependencies as part of this work.
