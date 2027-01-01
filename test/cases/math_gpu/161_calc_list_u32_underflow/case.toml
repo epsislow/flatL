@@ -1,0 +1,10 @@
+suite = "math_gpu"
+id = 161
+desc = "math_gpu.calc_list rejects U32 underflow"
+kind = "pipeline"
+mods = "gpu:u32"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 1
+stderr_contains = "math_gpu.calc.range"
