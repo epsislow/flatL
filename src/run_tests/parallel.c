@@ -77,6 +77,13 @@ typedef struct {
     char desc[FLAT_CASE_MAX_DESC];
 } ParFailEntry;
 
+typedef struct {
+    char suite[FLAT_CASE_SUITE_LEN];
+    int id;
+    char desc[FLAT_CASE_MAX_DESC];
+    char reason[512];
+} ParSkipEntry;
+
 static const FlatCase *parallel_find_case(const FlatCase *cases, int ncases, const char *suite,
                                           int id) {
     int i;
@@ -141,6 +148,115 @@ static void par_fail_list_print(ParFailEntry *items, int count) {
 
 static void par_fail_list_free(ParFailEntry *items) {
     free(items);
+}
+
+static int par_skip_list_push(ParSkipEntry **items, int *count, int *cap, const FlatCase *c,
+                              const char *suite, int id, const char *reason) {
+    ParSkipEntry *p;
+
+    if (*count >= *cap) {
+        int n = *cap ? *cap * 2 : 8;
+        p = realloc(*items, (size_t)n * sizeof(ParSkipEntry));
+        if (!p) {
+            return -1;
+        }
+        *items = p;
+        *cap = n;
+    }
+    if (c) {
+        snprintf((*items)[*count].suite, sizeof (*items)[*count].suite, "%s", c->suite);
+        (*items)[*count].id = c->id;
+        snprintf((*items)[*count].desc, sizeof (*items)[*count].desc, "%s", c->desc);
+    } else {
+        snprintf((*items)[*count].suite, sizeof (*items)[*count].suite, "%s", suite ? suite : "");
+        (*items)[*count].id = id;
+        (*items)[*count].desc[0] = '\0';
+    }
+    snprintf((*items)[*count].reason, sizeof (*items)[*count].reason, "%s", reason ? reason : "");
+    (*count)++;
+    return 0;
+}
+
+static int cmp_par_skip_entry(const void *a, const void *b) {
+    const ParSkipEntry *ca = a;
+    const ParSkipEntry *cb = b;
+    int s = strcmp(ca->suite, cb->suite);
+    if (s != 0) {
+        return s;
+    }
+    if (ca->id < cb->id) {
+        return -1;
+    }
+    if (ca->id > cb->id) {
+        return 1;
+    }
+    return 0;
+}
+
+static void par_skip_list_print(ParSkipEntry *items, int count) {
+    int i;
+
+    if (count <= 0) {
+        return;
+    }
+    qsort(items, (size_t)count, sizeof items[0], cmp_par_skip_entry);
+    printf("Skips list:\n");
+    for (i = 0; i < count; i++) {
+        if (items[i].desc[0]) {
+            if (items[i].reason[0]) {
+                printf("%s#%d — %s (%s)\n", items[i].suite, items[i].id, items[i].desc,
+                       items[i].reason);
+            } else {
+                printf("%s#%d — %s\n", items[i].suite, items[i].id, items[i].desc);
+            }
+        } else if (items[i].reason[0]) {
+            printf("%s#%d — %s\n", items[i].suite, items[i].id, items[i].reason);
+        } else {
+            printf("%s#%d\n", items[i].suite, items[i].id);
+        }
+    }
+}
+
+static void par_skip_list_free(ParSkipEntry *items) {
+    free(items);
+}
+
+static void evt_skip_reason_from_line(const char *line, char *reason, size_t cap) {
+    const char *p = line + 5;
+    int tabs = 0;
+    size_t len;
+
+    reason[0] = '\0';
+    for (; *p; p++) {
+        if (*p == '\t' && ++tabs == 3) {
+            p++;
+            break;
+        }
+    }
+    if (tabs < 3 || !*p) {
+        return;
+    }
+    len = strcspn(p, "\n\r");
+    if (len >= cap) {
+        len = cap - 1;
+    }
+    memcpy(reason, p, len);
+    reason[len] = '\0';
+}
+
+static void par_note_done_skip(int show_skips, ParSkipEntry **items, int *count, int *cap,
+                               const FlatCase *cases, int ncases, const char *suite, int id,
+                               const char *line) {
+    char reason[512];
+
+    if (!show_skips) {
+        return;
+    }
+    evt_skip_reason_from_line(line, reason, sizeof reason);
+    {
+        const FlatCase *fc = parallel_find_case(cases, ncases, suite, id);
+        (void)par_skip_list_push(items, count, cap, fc, suite, id, reason);
+    }
 }
 
 static int g_color;
@@ -328,6 +444,15 @@ static void evt_encode_field(char *dst, size_t cap, const char *src) {
     dst[o] = '\0';
 }
 
+static void evt_emit_skip(int evt_fd, const char *suite, int id, const char *reason) {
+    char enc[FLAT_CASE_MAX_DESC * 2];
+    char line[RUN_TESTS_EVT_LINE];
+
+    evt_encode_field(enc, sizeof enc, reason ? reason : "");
+    snprintf(line, sizeof line, "done\t%s\tskip\t%d\t%s", suite, id, enc);
+    evt_write_line(evt_fd, line);
+}
+
 static int set_cloexec(int fd) {
     int flags = fcntl(fd, F_GETFD);
     if (flags < 0) {
@@ -458,8 +583,7 @@ static int run_one_case_fill(const char *repo, FlatCase *cases, int ncases, cons
     int ok;
 
     if (!c) {
-        snprintf(line, sizeof line, "done\t%s\tskip\t%d", suite, id);
-        evt_write_line(evt_fd, line);
+        evt_emit_skip(evt_fd, suite, id, "case not in catalog");
         return 0;
     }
     run_opts.measure = 1;
@@ -473,13 +597,13 @@ static int run_one_case_fill(const char *repo, FlatCase *cases, int ncases, cons
     {
         char missing[BUILT_MOD_LEN];
         if (case_missing_mod(c, built_mods, missing, sizeof missing)) {
-            snprintf(line, sizeof line, "done\t%s\tskip\t%d", suite, id);
-            evt_write_line(evt_fd, line);
+            snprintf(err, sizeof err, "missing requirement %s", missing);
+            evt_emit_skip(evt_fd, suite, id, err);
             return 0;
         }
         if (case_unwanted_mod(c, built_mods, missing, sizeof missing)) {
-            snprintf(line, sizeof line, "done\t%s\tskip\t%d", suite, id);
-            evt_write_line(evt_fd, line);
+            snprintf(err, sizeof err, "unwanted capability %s", missing);
+            evt_emit_skip(evt_fd, suite, id, err);
             return 0;
         }
     }
@@ -487,8 +611,7 @@ static int run_one_case_fill(const char *repo, FlatCase *cases, int ncases, cons
     captured_output[0] = '\0';
     run_rc = flat_case_run_ex(c, repo, use_flatl, &run_opts, NULL, err, sizeof err);
     if (run_rc == -2) {
-        snprintf(line, sizeof line, "done\t%s\tskip\t%d", suite, id);
-        evt_write_line(evt_fd, line);
+        evt_emit_skip(evt_fd, suite, id, err);
         return 0;
     }
     ok = run_rc == 0;
@@ -594,13 +717,13 @@ static int run_one_suite_worker(const char *repo, FlatCase *cases, int ncases,
         {
             char missing[BUILT_MOD_LEN];
             if (case_missing_mod(c, built_mods, missing, sizeof missing)) {
-                snprintf(line, sizeof line, "done\t%s\tskip\t%d", c->suite, c->id);
-                evt_write_line(evt_fd, line);
+                snprintf(err, sizeof err, "missing requirement %s", missing);
+                evt_emit_skip(evt_fd, c->suite, c->id, err);
                 continue;
             }
             if (case_unwanted_mod(c, built_mods, missing, sizeof missing)) {
-                snprintf(line, sizeof line, "done\t%s\tskip\t%d", c->suite, c->id);
-                evt_write_line(evt_fd, line);
+                snprintf(err, sizeof err, "unwanted capability %s", missing);
+                evt_emit_skip(evt_fd, c->suite, c->id, err);
                 continue;
             }
         }
@@ -608,8 +731,7 @@ static int run_one_suite_worker(const char *repo, FlatCase *cases, int ncases,
         captured_output[0] = '\0';
         run_rc = flat_case_run_ex(c, repo, use_flatl, &run_opts, &timing, err, sizeof err);
         if (run_rc == -2) {
-            snprintf(line, sizeof line, "done\t%s\tskip\t%d", c->suite, c->id);
-            evt_write_line(evt_fd, line);
+            evt_emit_skip(evt_fd, c->suite, c->id, err);
             continue;
         }
         ok = run_rc == 0;
@@ -1171,7 +1293,7 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
                            const RunTestsCategFilter *categ, int parallel_jobs, int verbose,
                            int each, int show_suites, int parallel_pstyle, int progress_width,
                            int use_flatl, int show_time, int no_fb_cache, int no_cc_cache,
-                           int color_enabled) {
+                           int show_skips, int color_enabled) {
     char suites[RUN_TESTS_MAX_SUITES][FLAT_CASE_SUITE_LEN];
     int nsuites;
     int W;
@@ -1188,6 +1310,9 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
     ParFailEntry *fail_list = NULL;
     int fail_list_count = 0;
     int fail_list_cap = 0;
+    ParSkipEntry *skip_list = NULL;
+    int skip_list_count = 0;
+    int skip_list_cap = 0;
     int i;
 
     g_color = color_enabled;
@@ -1407,6 +1532,8 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
                             }
                         } else if (strcmp(status, "skip") == 0) {
                             skipped++;
+                            par_note_done_skip(show_skips, &skip_list, &skip_list_count, &skip_list_cap,
+                                               cases, ncases, suite, id, line);
                         }
                     }
                 } else if (strncmp(line, "suite_done\t", 11) == 0) {
@@ -1436,8 +1563,10 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
     flat_time_print_tests_footer(flat_time_monotonic_ms() - session_t0);
     if (!each) {
         par_fail_list_print(fail_list, fail_list_count);
+        par_skip_list_print(skip_list, skip_list_count);
     }
     par_fail_list_free(fail_list);
+    par_skip_list_free(skip_list);
 
     if (any_child_fail || failed > 0) {
         return 1;
@@ -1449,7 +1578,8 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
                                 const RunTestsFilterList *filters, const RunTestsFilterList *exclude,
                                 const RunTestsCategFilter *categ, int parallel_jobs, int verbose,
                                 int show_suites, int parallel_pstyle, int progress_width, int use_flatl,
-                                int show_time, int no_fb_cache, int no_cc_cache, int color_enabled) {
+                                int show_time, int no_fb_cache, int no_cc_cache, int show_skips,
+                                int color_enabled) {
     char suite_names[RUN_TESTS_MAX_SUITES][FLAT_CASE_SUITE_LEN];
     int nsuites;
     int ncases_sel;
@@ -1468,6 +1598,9 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
     ParFailEntry *fail_list = NULL;
     int fail_list_count = 0;
     int fail_list_cap = 0;
+    ParSkipEntry *skip_list = NULL;
+    int skip_list_count = 0;
+    int skip_list_cap = 0;
     int i;
     struct sigaction ignore_sigpipe;
     struct sigaction old_sigpipe;
@@ -1731,6 +1864,8 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
                             }
                         } else if (strcmp(status, "skip") == 0) {
                             skipped++;
+                            par_note_done_skip(show_skips, &skip_list, &skip_list_count, &skip_list_cap,
+                                               cases, ncases, suite, id, line);
                         }
 
                         /* A completed case may make an unclaimed suite case stealable.
@@ -1772,7 +1907,9 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
     printf(" Total: %s%d%s\n", ANSI_YELLOW, passed + failed + skipped, ANSI_RESET);
     flat_time_print_tests_footer(flat_time_monotonic_ms() - session_t0);
     par_fail_list_print(fail_list, fail_list_count);
+    par_skip_list_print(skip_list, skip_list_count);
     par_fail_list_free(fail_list);
+    par_skip_list_free(skip_list);
 
     if (any_child_fail || failed > 0) {
         return 1;
@@ -1791,9 +1928,10 @@ int run_tests_parallel_run(const char *repo, FlatCase *cases, int ncases,
                            const RunTestsCategFilter *categ, int parallel_jobs, int verbose,
                            int each, int show_suites, int parallel_pstyle, int progress_width,
                            int use_flatl, int show_time, int no_fb_cache, int no_cc_cache,
-                           int color_enabled) {
+                           int show_skips, int color_enabled) {
     (void)show_suites;
     (void)parallel_pstyle;
+    (void)show_skips;
     (void)repo;
     (void)cases;
     (void)ncases;
@@ -1840,7 +1978,8 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
                                 const RunTestsFilterList *filters, const RunTestsFilterList *exclude,
                                 const RunTestsCategFilter *categ, int parallel_jobs, int verbose,
                                 int show_suites, int parallel_pstyle, int progress_width, int use_flatl,
-                                int show_time, int no_fb_cache, int no_cc_cache, int color_enabled) {
+                                int show_time, int no_fb_cache, int no_cc_cache, int show_skips,
+                                int color_enabled) {
     (void)repo;
     (void)cases;
     (void)ncases;
@@ -1851,6 +1990,7 @@ int run_tests_parallel_fill_run(const char *repo, FlatCase *cases, int ncases,
     (void)verbose;
     (void)show_suites;
     (void)parallel_pstyle;
+    (void)show_skips;
     (void)progress_width;
     (void)use_flatl;
     (void)show_time;

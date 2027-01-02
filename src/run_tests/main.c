@@ -50,6 +50,13 @@ typedef struct {
     char desc[FLAT_CASE_MAX_DESC];
 } FailEntry;
 
+typedef struct {
+    char suite[FLAT_CASE_SUITE_LEN];
+    int id;
+    char desc[FLAT_CASE_MAX_DESC];
+    char reason[512];
+} SkipEntry;
+
 static int catalog_case_ok(const FilterList *include, const FilterList *exclude,
                            const CategFilter *categ, const char *categ_tag, const FlatCase *c) {
     if (categ_tag != NULL) {
@@ -83,6 +90,7 @@ static void print_help(const char *prog) {
     printf("Options:\n");
     printf("  -h, --help                 show help\n");
     printf("  -v, --verbose              print failure details\n");
+    printf("  -k, --show-skips           after summary, list skipped cases (Skips list:)\n");
     printf("  -e, --each                 per suite: #id (k/N) desc + . / F (N = selected in suite)\n");
     printf("  -s, --suites               serial: suite line on each suite start (compact progress);\n");
     printf("                             with -p: also print (done) => (start) on worker handoff\n");
@@ -412,6 +420,77 @@ static void fail_list_free(FailEntry *items) {
     free(items);
 }
 
+static int skip_list_push(SkipEntry **items, int *count, int *cap, const FlatCase *c,
+                          const char *reason) {
+    SkipEntry *p;
+
+    if (*count >= *cap) {
+        int n = *cap ? *cap * 2 : 8;
+        p = realloc(*items, (size_t)n * sizeof(SkipEntry));
+        if (!p) {
+            return -1;
+        }
+        *items = p;
+        *cap = n;
+    }
+    if (c) {
+        snprintf((*items)[*count].suite, sizeof (*items)[*count].suite, "%s", c->suite);
+        (*items)[*count].id = c->id;
+        snprintf((*items)[*count].desc, sizeof (*items)[*count].desc, "%s", c->desc);
+    } else {
+        (*items)[*count].suite[0] = '\0';
+        (*items)[*count].id = 0;
+        (*items)[*count].desc[0] = '\0';
+    }
+    snprintf((*items)[*count].reason, sizeof (*items)[*count].reason, "%s", reason ? reason : "");
+    (*count)++;
+    return 0;
+}
+
+static int cmp_skip_entry(const void *a, const void *b) {
+    const SkipEntry *ca = a;
+    const SkipEntry *cb = b;
+    int s = strcmp(ca->suite, cb->suite);
+    if (s != 0) {
+        return s;
+    }
+    if (ca->id < cb->id) {
+        return -1;
+    }
+    if (ca->id > cb->id) {
+        return 1;
+    }
+    return 0;
+}
+
+static void skip_list_print(SkipEntry *items, int count) {
+    int i;
+
+    if (count <= 0) {
+        return;
+    }
+    qsort(items, (size_t)count, sizeof items[0], cmp_skip_entry);
+    printf("Skips list:\n");
+    for (i = 0; i < count; i++) {
+        if (items[i].desc[0]) {
+            if (items[i].reason[0]) {
+                printf("%s#%d — %s (%s)\n", items[i].suite, items[i].id, items[i].desc,
+                       items[i].reason);
+            } else {
+                printf("%s#%d — %s\n", items[i].suite, items[i].id, items[i].desc);
+            }
+        } else if (items[i].reason[0]) {
+            printf("%s#%d — %s\n", items[i].suite, items[i].id, items[i].reason);
+        } else {
+            printf("%s#%d\n", items[i].suite, items[i].id);
+        }
+    }
+}
+
+static void skip_list_free(SkipEntry *items) {
+    free(items);
+}
+
 static void print_catalog_footer(int case_total, int group_count, const char *group_label,
                                int ncases, const CategFilter *categ) {
     if (case_total == 0) {
@@ -692,6 +771,7 @@ int main(int argc, char **argv) {
     int verbose = 0;
     int each = 0;
     int show_suites = 0;
+    int show_skips = 0;
     int show_time = 0;
     int help = 0;
     int progress_width = DEFAULT_PROGRESS_WIDTH;
@@ -723,6 +803,9 @@ int main(int argc, char **argv) {
     FailEntry *fail_list = NULL;
     int fail_list_count = 0;
     int fail_list_cap = 0;
+    SkipEntry *skip_list = NULL;
+    int skip_list_count = 0;
+    int skip_list_cap = 0;
     BuiltMods built_mods = {0};
 
     run_tests_categ_filter_init_default(&categ);
@@ -730,9 +813,9 @@ int main(int argc, char **argv) {
     if (run_tests_parse_args(argc, argv, &filters, &excludes, &categ, &verbose, &each, &show_suites,
                              &help, &progress_width, &use_flatl, &show_time, &list_only,
                              &listcat_only, &list_cases, &no_fb_cache, &no_cc_cache, &live_output,
-                             &parallel_jobs, &parallel_fill, &parallel_pstyle, &worker_mode,
-                             &worker_fill_mode,
-                             &worker_slot, &worker_wtotal, &worker_assign_fd, &worker_evt_fd) != 0) {
+                             &parallel_jobs, &parallel_fill, &parallel_pstyle, &show_skips,
+                             &worker_mode, &worker_fill_mode, &worker_slot, &worker_wtotal,
+                             &worker_assign_fd, &worker_evt_fd) != 0) {
         return 2;
     }
     if (parallel_fill && parallel_jobs <= 0) {
@@ -845,12 +928,12 @@ int main(int argc, char **argv) {
             prc = run_tests_parallel_fill_run(repo, cases, ncases, &filters, &excludes, &categ,
                                               parallel_jobs, verbose, show_suites, parallel_pstyle,
                                               progress_width, use_flatl, show_time, no_fb_cache,
-                                              no_cc_cache, g_color_enabled);
+                                              no_cc_cache, show_skips, g_color_enabled);
         } else {
             prc = run_tests_parallel_run(repo, cases, ncases, &filters, &excludes, &categ,
                                        parallel_jobs, verbose, each, show_suites, parallel_pstyle,
                                        progress_width, use_flatl, show_time, no_fb_cache, no_cc_cache,
-                                       g_color_enabled);
+                                       show_skips, g_color_enabled);
         }
         flat_discover_free(cases);
         run_tests_filters_free(&filters);
@@ -938,6 +1021,12 @@ int main(int argc, char **argv) {
             {
                 char missing[BUILT_MOD_LEN];
                 if (case_missing_mod(c, &built_mods, missing, sizeof missing)) {
+                    if (show_skips) {
+                        char reason[512];
+                        snprintf(reason, sizeof reason, "missing requirement %s", missing);
+                        (void)skip_list_push(&skip_list, &skip_list_count, &skip_list_cap, c,
+                                             reason);
+                    }
                     skipped++;
                     progress.run++;
                     if (each) {
@@ -955,6 +1044,12 @@ int main(int argc, char **argv) {
                     continue;
                 }
                 if (case_unwanted_mod(c, &built_mods, missing, sizeof missing)) {
+                    if (show_skips) {
+                        char reason[512];
+                        snprintf(reason, sizeof reason, "unwanted capability %s", missing);
+                        (void)skip_list_push(&skip_list, &skip_list_count, &skip_list_cap, c,
+                                             reason);
+                    }
                     skipped++;
                     progress.run++;
                     if (each) {
@@ -979,6 +1074,9 @@ int main(int argc, char **argv) {
                 int run_rc =
                     flat_case_run_ex(c, repo, use_flatl, &run_opts, &timing, err, sizeof err);
                 if (run_rc == -2) {
+                    if (show_skips) {
+                        (void)skip_list_push(&skip_list, &skip_list_count, &skip_list_cap, c, err);
+                    }
                     skipped++;
                     progress.run++;
                     if (each) {
@@ -1034,9 +1132,11 @@ int main(int argc, char **argv) {
     flat_time_print_tests_footer(flat_time_monotonic_ms() - session_t0);
     if (!each) {
         fail_list_print(fail_list, fail_list_count);
+        skip_list_print(skip_list, skip_list_count);
     }
 
     fail_list_free(fail_list);
+    skip_list_free(skip_list);
     flat_discover_free(cases);
     run_tests_filters_free(&filters);
     run_tests_filters_free(&excludes);

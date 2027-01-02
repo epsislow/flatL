@@ -364,8 +364,8 @@ int run_tests_parse_args(int argc, char **argv, RunTestsFilterList *fl, RunTests
                          int *help, int *progress_width, int *use_flatl, int *show_time,
                          int *list_only, int *listcat_only, int *list_cases, int *no_fb_cache,
                          int *no_cc_cache, int *live_output, int *parallel_jobs, int *parallel_fill,
-                         int *parallel_pstyle, int *worker_mode, int *worker_fill_mode, int *worker_slot,
-                         int *worker_wtotal, int *worker_assign_fd, int *worker_evt_fd) {
+                         int *parallel_pstyle, int *show_skips, int *worker_mode, int *worker_fill_mode,
+                         int *worker_slot, int *worker_wtotal, int *worker_assign_fd, int *worker_evt_fd) {
     int i;
     int exclude_mode = 0;
     int pstyle_seen = 0;
@@ -373,6 +373,7 @@ int run_tests_parse_args(int argc, char **argv, RunTestsFilterList *fl, RunTests
     *parallel_jobs = 0;
     *parallel_fill = 0;
     *parallel_pstyle = 0;
+    *show_skips = 0;
     *worker_mode = 0;
     *worker_fill_mode = 0;
     for (i = 1; i < argc; i++) {
@@ -420,6 +421,9 @@ int run_tests_parse_args(int argc, char **argv, RunTestsFilterList *fl, RunTests
         } else if (strcmp(arg, "-v") == 0 || strcmp(arg, "--verbose") == 0) {
             exclude_mode = 0;
             *verbose = 1;
+        } else if (strcmp(arg, "-k") == 0 || strcmp(arg, "--show-skips") == 0) {
+            exclude_mode = 0;
+            *show_skips = 1;
         } else if (strcmp(arg, "-e") == 0 || strcmp(arg, "--each") == 0) {
             exclude_mode = 0;
             *each = 1;
