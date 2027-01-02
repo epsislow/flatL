@@ -205,6 +205,11 @@ static FlatSlotTypeKind calc_ir_binary_result_kind(
     if (calc_ir_kind_is_float(left) || calc_ir_kind_is_float(right)) {
         if (left == FLAT_SLOT_TYPE_F32 && right == FLAT_SLOT_TYPE_F32)
             return FLAT_SLOT_TYPE_F32;
+        /* Scalar aggregate glue: count() is S64; combine with F32 reductions on host. */
+        if (arithmetic && left == FLAT_SLOT_TYPE_F32 && right == FLAT_SLOT_TYPE_S64)
+            return FLAT_SLOT_TYPE_F32;
+        if (arithmetic && right == FLAT_SLOT_TYPE_F32 && left == FLAT_SLOT_TYPE_S64)
+            return FLAT_SLOT_TYPE_F32;
         /* Preserve the established RPN behavior for exact comparison results:
          * an S32 0/1 can be combined with F32 without losing information. */
         if (left == FLAT_SLOT_TYPE_F32 && right == FLAT_SLOT_TYPE_S32 &&
@@ -1827,16 +1832,37 @@ static FlatMathGpuCalcErr calc_f32_agg_ctx_ensure(CalcF32AggCtx *ctx) {
     return FLAT_MATH_GPU_CALC_OK;
 }
 
-static int calc_ir_has_both_sum_and_count(const FlatMathGpuIr *ir) {
-    size_t i;
-    int sum = 0, count = 0;
-    for (i = 0; i < flat_math_gpu_ir_node_count(ir); ++i) {
+/* count() is S64; reductions are F32/F64. Typed resolve may still widen glue to
+ * F64 — coerce those scalar-glue nodes back to F32 for the calc() aggregate step. */
+static void calc_ir_fixup_aggregate_scalar_glue(FlatMathGpuIr *ir) {
+    size_t i, n = flat_math_gpu_ir_node_count(ir);
+    for (i = 0; i < n; ++i) {
         const FlatMathGpuIrNode *node = flat_math_gpu_ir_node(ir, i);
-        if (!node) continue;
-        if (node->op == FLAT_MATH_GPU_IR_CALL_SUM) sum = 1;
-        else if (node->op == FLAT_MATH_GPU_IR_CALL_COUNT) count = 1;
+        const FlatMathGpuIrNode *left, *right;
+        if (!node || !node->type_known) continue;
+        if (node->op != FLAT_MATH_GPU_IR_ADD && node->op != FLAT_MATH_GPU_IR_SUB &&
+            node->op != FLAT_MATH_GPU_IR_MUL && node->op != FLAT_MATH_GPU_IR_DIV)
+            continue;
+        if (node->left < 0 || node->right < 0) continue;
+        left = flat_math_gpu_ir_node(ir, (size_t)node->left);
+        right = flat_math_gpu_ir_node(ir, (size_t)node->right);
+        if (!left || !right || !left->type_known || !right->type_known) continue;
+        {
+            int left_agg = left->op == FLAT_MATH_GPU_IR_CALL_SUM ||
+                           left->op == FLAT_MATH_GPU_IR_CALL_COUNT;
+            int right_agg = right->op == FLAT_MATH_GPU_IR_CALL_SUM ||
+                            right->op == FLAT_MATH_GPU_IR_CALL_COUNT;
+            if (left_agg && right_agg) {
+                flat_math_gpu_ir_set_node_type(ir, i, FLAT_SLOT_TYPE_F32);
+                continue;
+            }
+        }
+        if (left->type_kind == FLAT_SLOT_TYPE_S64 && calc_ir_kind_is_float(right->type_kind))
+            flat_math_gpu_ir_set_node_type(ir, i, FLAT_SLOT_TYPE_F32);
+        else if (right->type_kind == FLAT_SLOT_TYPE_S64 &&
+                 calc_ir_kind_is_float(left->type_kind))
+            flat_math_gpu_ir_set_node_type(ir, i, FLAT_SLOT_TYPE_F32);
     }
-    return sum && count;
 }
 
 static FlatMathGpuCalcErr calc_ir_validate_calc_f32_step(
@@ -2179,10 +2205,7 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval(
     err = calc_ir_resolve_types(ir, vars, var_count, var_names, pool, coll,
         var_slot_types, var_has_slot_type, 0, type_panic, type_panic_sz);
     if (err != FLAT_MATH_GPU_CALC_OK) goto done;
-    if (calc_ir_has_both_sum_and_count(ir)) {
-        err = FLAT_MATH_GPU_CALC_UNSUPPORTED;
-        goto done;
-    }
+    calc_ir_fixup_aggregate_scalar_glue(ir);
     root_index = flat_math_gpu_ir_root(ir);
     err = calc_ir_validate_calc_f32_step(ir, root_index, 0, vars, var_count, var_names,
         pool, coll, var_slot_types, var_has_slot_type);

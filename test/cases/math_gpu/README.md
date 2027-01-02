@@ -91,6 +91,24 @@ Strict `calc_list` (without the `lossy` tag) rejects some F64 promotions with
 `math_gpu.calc.type` on every device; companion cases `#216`/`#217` cover the
 lossy path when only the GPU F64 shader is missing.
 
+### Scalar `math_gpu.calc()` aggregates (F32 slice)
+
+`mg.calc('…')` with `sum(...)` / `count(...)` is a separate path from
+`calc_list`: aggregate expressions are typed and validated on the host, each
+`sum` argument is lowered through the existing typed RPN machinery, and
+reductions run on the GPU. Current milestone coverage:
+
+- F32 element-wise arguments and `sum` / `count` only (`min`/`max`/`avg` not yet).
+- Scalar broadcast inside one reduction argument (e.g. `sum(values - offset)`).
+- Multiple independent reductions may use lists of different lengths; arithmetic
+  between reduction results is evaluated on the host in F32 (`count` is coerced).
+- Within one reduction argument, all lists must have the same length (`#224`).
+- Scalar-only reduction arguments are rejected (`#223`).
+- `sum` + `count` may appear in the same expression (`#221`).
+- Empty lists: `sum` → `0`, `count` → `0` (`#220`).
+- Floating-point `sum` uses parallel GPU reduction; association order may differ
+  from sequential CPU summation within normal `f32` tolerance.
+
 ### 126 — concurrent runtime-worker dispatch
 
 Starts four FlatL child tasks before waiting for any of them, then runs the

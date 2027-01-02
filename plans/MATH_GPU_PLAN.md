@@ -354,3 +354,5 @@ Reuse the existing `calc_list()` foundations rather than creating a second indep
 7. **Add focused tests incrementally.** Cover one reduction, scalar broadcast, two reductions over different-sized lists, multiple reductions composed with arithmetic, equal-length enforcement inside one reduction, rejection of scalar-only reduction arguments, empty-list rules, type/overflow/division errors, and capability-gated types.
 
 The first implementation milestone should be a minimal vertical slice: `sum(list)` and `count(list)` using the existing typed input/dispatch/status infrastructure, followed by scalar broadcast (`sum(list - scalar)`). Do not start with the full nested-reduction grammar or all aggregate operators at once.
+
+**Status (F32 slice):** `sum`/`count`, scalar broadcast, multiple independent reductions, `sum` composed with `count`, empty-list rules, and rejection of scalar-only reduction arguments are covered by `test/cases/math_gpu` cases `#214`–`#224`. Arithmetic between reduction results is host-side F32 glue for now; `min`/`max`/`avg` and F64 aggregates are not yet implemented on `calc()`.

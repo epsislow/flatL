@@ -1,0 +1,6 @@
+use native math_gpu with mg
+
+#main
+  scale:f32 = 10.0:f32
+  mg.calc('sum(scale + 1.0:f32)')
+  OK

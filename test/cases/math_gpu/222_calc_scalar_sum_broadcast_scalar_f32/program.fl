@@ -1,0 +1,10 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  values:f32[] = [1.5:f32, 2.0:f32, 3.25:f32]
+  offset:f32 = 0.25:f32
+  result = mg.calc('sum(values - offset)')
+  result == 6.0:f32
+  out.outln('math_gpu-scalar-sum-broadcast-scalar-f32-ok')
+  OK
