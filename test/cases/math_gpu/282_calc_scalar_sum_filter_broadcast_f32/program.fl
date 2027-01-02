@@ -1,0 +1,10 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  a:f32[] = [1:f32, 2:f32, 3:f32, 4:f32]
+  b:f32[] = [0:f32, 2:f32, 1:f32, 3:f32]
+  result = mg.calc('sum(filter(b > 1, a + b) - 2)')
+  result == 7:f32
+  out.outln('math_gpu-scalar-sum-filter-broadcast-f32-ok')
+  OK

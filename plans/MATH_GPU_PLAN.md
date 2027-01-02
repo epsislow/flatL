@@ -321,11 +321,11 @@ Whitespace in the examples is illustrative; normal FlatL expression whitespace r
 - `count(expr)` over an empty list returns integer zero.
 - `min(expr)`, `max(expr)`, and `avg(expr)` over an empty list report the established `math_gpu` range/error panic; they must not invent a value.
 
-### 15.4 Explicitly out of scope for the first version
+### 15.4 Explicitly out of scope for the first aggregate version (superseded for `filter` by §15.9)
 
-- Conditional aggregates such as `sumif`, `countif`, and `minif`.
-- Filtering expressions such as `filter(condition, expr)`.
-- Conditions/predicates inside aggregate arguments.
+- Conditional aggregates such as `sumif`, `countif`, and `minif` (use `filter` + aggregate instead where applicable).
+- ~~Filtering expressions such as `filter(condition, expr)`.~~ — see §15.9.
+- ~~Conditions/predicates inside aggregate arguments.~~ — allowed when wrapped in `filter(cond, expr)`.
 - Grouping by keys, `GROUP BY`, or keyed aggregation.
 - Additional aggregates beyond `sum`, `min`, `max`, `avg`, and `count`.
 - CPU fallback or CPU per-element numeric evaluation.
@@ -379,4 +379,18 @@ Integer `calc()` aggregates reuse the same grammar (`sum` / `min` / `max` / `avg
 
 **Known performance characteristics (not semantic gaps):** each `math_gpu.calc()` call currently creates and destroys a Vulkan runtime and pipelines for the aggregate path; broadcast arguments may additionally create a separate runtime for RPN inside `calc_try_gpu_rpn`. Multiple reductions over the same list repeat upload/lowering work. Kernel/IR caching, buffer pooling, shared runtime across calls, and fusion of identical reduction arguments are future optimizations (plan §9 / Phase 5) and are not required for correctness.
 
-**Out of scope (unchanged):** conditional aggregates, `filter`, grouping, `b[]` aggregates, GPU-resident lists without a separate residency design.
+**Out of scope (unchanged):** `sumif`/`countif` aliases, grouping, `b[]` aggregates, GPU-resident lists without a separate residency design.
+
+### 15.9 `filter(condition, expr)` in `calc()` and `calc_list()`
+
+`filter(cond, expr)` evaluates `cond` and `expr` element-wise over a common domain length **N** (from list variables referenced in `cond`, with the same equal-length rules as a single reduction argument). For each index `i` where `cond(i)` is true (non-zero numeric comparison result), the result list includes `expr(i)`. The returned list has length **K** with **0 ≤ K ≤ N** (compaction/gather; rejected indices are omitted, not zero-filled).
+
+- **`cond` must depend on at least one list** (same structural rule as reduction arguments without lists).
+- **List references in `cond` and `expr`** must have equal length **N** within the `filter` call.
+- **Result element type** is the resolved type of `expr`.
+- **`math_gpu.calc_list('filter(cond, expr)')`** returns that compacted list (intended for debugging and parity checks). Domain **N = 0** yields an empty list.
+- **`math_gpu.calc()`** uses `filter` only inside aggregate arguments (not as the calc root). Examples: `sum(filter(b > 1, a + b))`, `count(filter(b > 1, a + b))`, `sum(filter(b > 1, a + b) - 2)` (element-wise ops apply after compaction). **`sum` / `count` on an empty filtered list** follow §15.3 (0). **`min` / `max` / `avg`** on **K = 0** follow §15.3 (range error).
+
+**GPU note:** `cond` and `expr` are evaluated with the existing typed RPN paths; compaction to length **K** is performed on the host from GPU-produced per-index buffers (no per-element CPU arithmetic on the original domain). A future GPU compact pass may remove this host gather without changing semantics.
+
+**Status:** initial implementation — `f32[]` / `calc_list` + `sum`/`count`/`sum`+broadcast on `calc()`; regression cases `#279`+.

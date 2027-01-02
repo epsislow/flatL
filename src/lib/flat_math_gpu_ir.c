@@ -77,6 +77,25 @@ static int atom(Parser *p) {
             else if (name_len == 5 && memcmp(start, "count", 5) == 0)
                 agg_op = FLAT_MATH_GPU_IR_CALL_COUNT;
             else {
+                if (name_len == 6 && memcmp(start, "filter", 6) == 0) {
+                    int cond, value;
+                    p->p++;
+                    cond = expr(p);
+                    if (cond < 0) return -1;
+                    ws(p);
+                    if (*p->p != ',') { p->err = FLAT_MATH_GPU_IR_SYNTAX; return -1; }
+                    p->p++;
+                    value = expr(p);
+                    if (value < 0) return -1;
+                    ws(p);
+                    if (*p->p != ')') { p->err = FLAT_MATH_GPU_IR_SYNTAX; return -1; }
+                    p->p++;
+                    memset(&call, 0, sizeof call);
+                    call.op = FLAT_MATH_GPU_IR_CALL_FILTER;
+                    call.left = cond;
+                    call.right = value;
+                    return add_node(p, call);
+                }
                 p->err = FLAT_MATH_GPU_IR_SYNTAX;
                 return -1;
             }

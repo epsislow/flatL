@@ -1,0 +1,13 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  a:f32[] = [1:f32, 2:f32, 3:f32, 4:f32]
+  b:f32[] = [0:f32, 2:f32, 1:f32, 3:f32]
+  c = mg.calc_list('filter(b > 1, a + b)')
+  L.len(c) == 2
+  L.get(c, 0) == 4:f32
+  L.get(c, 1) == 7:f32
+  out.outln('math_gpu-calc-list-filter-f32-ok')
+  OK
