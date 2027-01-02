@@ -233,13 +233,22 @@ int flat_math_gpu_ir_coerce_unsuffixed_integer(FlatMathGpuIr *ir, size_t index,
     if (!ir || index >= ir->count || kind == FLAT_SLOT_TYPE_NONE) return -1;
     node = &ir->nodes[index];
     if (node->op != FLAT_MATH_GPU_IR_NUMBER || node->type_explicit ||
-        node->type_kind != FLAT_SLOT_TYPE_F64 ||
-        (kind != FLAT_SLOT_TYPE_S8 && kind != FLAT_SLOT_TYPE_S16 &&
-         kind != FLAT_SLOT_TYPE_S32 && kind != FLAT_SLOT_TYPE_U8 &&
-         kind != FLAT_SLOT_TYPE_U16 && kind != FLAT_SLOT_TYPE_U32))
+        node->type_kind != FLAT_SLOT_TYPE_F64)
         return -1;
-    if (flat_number_coerce_for_slot(&node->number_value, kind, &converted,
-                                    panic, sizeof panic) != 0) return -1;
+    if (kind == FLAT_SLOT_TYPE_F32) {
+        double value = flat_number_as_f64(&node->number_value);
+        float narrowed = (float)value;
+        if (!isfinite(value) || !isfinite(narrowed) || (double)narrowed != value)
+            return -1;
+        flat_number_set_decimal_f32(&converted, narrowed);
+    } else {
+        if (kind != FLAT_SLOT_TYPE_S8 && kind != FLAT_SLOT_TYPE_S16 &&
+            kind != FLAT_SLOT_TYPE_S32 && kind != FLAT_SLOT_TYPE_U8 &&
+            kind != FLAT_SLOT_TYPE_U16 && kind != FLAT_SLOT_TYPE_U32)
+            return -1;
+        if (flat_number_coerce_for_slot(&node->number_value, kind, &converted,
+                                        panic, sizeof panic) != 0) return -1;
+    }
     node->number_value = converted;
     node->number = flat_number_as_f64(&converted);
     node->type_kind = kind;
