@@ -192,6 +192,68 @@ static int calc_ir_subtree_has_list(const FlatMathGpuIr *ir, int index,
     return 0;
 }
 
+/* Validate list lengths within one aggregate argument only. Scalars broadcast;
+ * independent aggregate calls intentionally get independent length domains. */
+static FlatMathGpuCalcErr calc_ir_aggregate_lengths(const FlatMathGpuIr *ir, int index,
+        const FlatValue *vars, int var_count, const char (*var_names)[64],
+        FlatStringPool *pool, FlatCollectionPool *coll,
+        const FlatSlotType *var_slot_types, const uint8_t *var_has_slot_type,
+        int *length) {
+    const FlatMathGpuIrNode *node = flat_math_gpu_ir_node(ir, (size_t)index);
+    if (!node) return FLAT_MATH_GPU_CALC_SYNTAX;
+    if (node->op == FLAT_MATH_GPU_IR_CALL_SUM ||
+        node->op == FLAT_MATH_GPU_IR_CALL_COUNT)
+        return FLAT_MATH_GPU_CALC_TYPE; /* nested reductions are not in v1 */
+    if (node->op == FLAT_MATH_GPU_IR_VARIABLE || node->op == FLAT_MATH_GPU_IR_PATH) {
+        char root[64];
+        const char *tail = "";
+        int vi, n;
+        FlatValue value;
+        if (node->op == FLAT_MATH_GPU_IR_PATH) {
+            const char *cursor;
+            FlatPathErr pe = FLAT_PATH_OK;
+            if (find_root(node->text, root, &tail) != 0)
+                return FLAT_MATH_GPU_CALC_SYNTAX;
+            vi = flat_native_find_var(root, var_count, var_names);
+            if (vi < 0) return FLAT_MATH_GPU_CALC_UNKNOWN_VAR;
+            value = vars[vi];
+            cursor = tail;
+            if (flat_path_read_suffixes(&cursor, &value, pool, coll,
+                    (FlatValue *)vars, var_count, var_names, &pe) != 0)
+                return FLAT_MATH_GPU_CALC_TYPE;
+        } else {
+            vi = flat_native_find_var(node->text, var_count, var_names);
+            if (vi < 0) return FLAT_MATH_GPU_CALC_UNKNOWN_VAR;
+            value = vars[vi];
+        }
+        if (value.tag == VAL_LIST) {
+            if (!var_has_slot_type || !var_slot_types || !var_has_slot_type[vi] ||
+                !var_slot_types[vi].list_slot || var_slot_types[vi].list_rank != 1 ||
+                (!flat_slot_type_is_numeric(&var_slot_types[vi]) &&
+                 var_slot_types[vi].kind != FLAT_SLOT_TYPE_B))
+                return FLAT_MATH_GPU_CALC_TYPE_STRICT;
+            if (flat_list_len(coll, value.u.coll_id, &n) != 0)
+                return FLAT_MATH_GPU_CALC_TYPE;
+            if (*length < 0) *length = n;
+            else if (*length != n) return FLAT_MATH_GPU_CALC_TYPE;
+        } else if (value.tag != VAL_NUMBER && value.tag != VAL_BOOL) {
+            return FLAT_MATH_GPU_CALC_TYPE;
+        }
+        return FLAT_MATH_GPU_CALC_OK;
+    }
+    if (node->left >= 0) {
+        FlatMathGpuCalcErr e = calc_ir_aggregate_lengths(ir, node->left, vars, var_count,
+            var_names, pool, coll, var_slot_types, var_has_slot_type, length);
+        if (e != FLAT_MATH_GPU_CALC_OK) return e;
+    }
+    if (node->right >= 0) {
+        FlatMathGpuCalcErr e = calc_ir_aggregate_lengths(ir, node->right, vars, var_count,
+            var_names, pool, coll, var_slot_types, var_has_slot_type, length);
+        if (e != FLAT_MATH_GPU_CALC_OK) return e;
+    }
+    return FLAT_MATH_GPU_CALC_OK;
+}
+
 static int calc_ir_has_aggregate(const FlatMathGpuIr *ir) {
     size_t i;
     for (i = 0; i < flat_math_gpu_ir_node_count(ir); ++i) {
@@ -270,6 +332,13 @@ static FlatMathGpuCalcErr calc_ir_resolve_types(
             if (!calc_ir_subtree_has_list(ir, node->left, vars, var_count,
                     var_names, pool, coll))
                 return FLAT_MATH_GPU_CALC_TYPE;
+            {
+                int aggregate_length = -1;
+                FlatMathGpuCalcErr length_err = calc_ir_aggregate_lengths(ir, node->left,
+                    vars, var_count, var_names, pool, coll, var_slot_types,
+                    var_has_slot_type, &aggregate_length);
+                if (length_err != FLAT_MATH_GPU_CALC_OK) return length_err;
+            }
             if (node->op == FLAT_MATH_GPU_IR_CALL_COUNT)
                 kind = FLAT_SLOT_TYPE_S64;
             else {
