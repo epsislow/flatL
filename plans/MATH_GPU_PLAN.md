@@ -367,4 +367,6 @@ Integer `calc()` aggregates reuse the same grammar (`sum` / `min` / `max` / `avg
 
 **Status (U32 slice, step 3):** same aggregate set on `u32[]` via `flat_math_gpu_reduce_i32` with unsigned push-constant semantics, shared width-32 validation/eval, and host glue — cases `#254`–`#259`.
 
-**Status (S64/U64 slice, step 4):** `flat_math_gpu_reduce_i64` (shaderInt64), typed64 RPN for element-wise arguments (`calc_try_gpu_rpn64` with aggregate `root_override`), width-64 validation/eval, host glue — cases `#260`–`#265` (`mods = "gpu:s64"` / `gpu:u64`); `#266` documents `gpu_unsupported` without `shaderInt64` (`mods_absent = "gpu:s64"`). Next: narrow integer kinds. `avg` on integers is GPU `sum` plus exact integer division by length on the host unless widened later.
+**Status (S64/U64 slice, step 4):** `flat_math_gpu_reduce_i64` (shaderInt64), typed64 RPN for element-wise arguments (`calc_try_gpu_rpn64` with aggregate `root_override`), width-64 validation/eval, host glue — cases `#260`–`#265` (`mods = "gpu:s64"` / `gpu:u64`); `#266` documents `gpu_unsupported` without `shaderInt64` (`mods_absent = "gpu:s64"`).
+
+**Status (narrow slice, step 5):** `s8` / `u8` / `s16` / `u16[]` reuse `flat_math_gpu_reduce_i32` and typed32 RPN (`calc_try_gpu_rpn` with `root_override`), shared width-32 validation/eval with narrow range on host glue — cases `#267`–`#272` (`mods = "gpu:s16"` where element-wise `s16`/`u16` broadcast needs `shaderInt16`). `avg` on integers is GPU `sum` plus exact integer division by length on the host unless widened later.

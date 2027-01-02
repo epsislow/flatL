@@ -1,0 +1,9 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  values:u8[] = [5:u8, 2:u8, 8:u8]
+  result = mg.calc('max(values)')
+  result == 8:u8
+  out.outln('math_gpu-scalar-max-u8-ok')
+  OK

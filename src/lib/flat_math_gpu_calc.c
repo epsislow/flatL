@@ -101,6 +101,10 @@ static FlatSlotTypeKind calc_ir_calc_aggregate_scalar_kind(
     if (!root || !root->type_known) return FLAT_SLOT_TYPE_NONE;
     if (root->type_kind == FLAT_SLOT_TYPE_F64) return FLAT_SLOT_TYPE_F64;
     if (root->type_kind == FLAT_SLOT_TYPE_F32) return FLAT_SLOT_TYPE_F32;
+    if (root->type_kind == FLAT_SLOT_TYPE_S8) return FLAT_SLOT_TYPE_S8;
+    if (root->type_kind == FLAT_SLOT_TYPE_U8) return FLAT_SLOT_TYPE_U8;
+    if (root->type_kind == FLAT_SLOT_TYPE_S16) return FLAT_SLOT_TYPE_S16;
+    if (root->type_kind == FLAT_SLOT_TYPE_U16) return FLAT_SLOT_TYPE_U16;
     if (root->type_kind == FLAT_SLOT_TYPE_S32) return FLAT_SLOT_TYPE_S32;
     if (root->type_kind == FLAT_SLOT_TYPE_U32) return FLAT_SLOT_TYPE_U32;
     if (root->type_kind == FLAT_SLOT_TYPE_S64 &&
@@ -114,15 +118,22 @@ static FlatSlotTypeKind calc_ir_calc_aggregate_scalar_kind(
 }
 
 static int calc_ir_kind_is_width32_reduce_domain(FlatSlotTypeKind kind) {
-    return kind == FLAT_SLOT_TYPE_S32 || kind == FLAT_SLOT_TYPE_U32;
+    return kind == FLAT_SLOT_TYPE_S8 || kind == FLAT_SLOT_TYPE_U8 ||
+           kind == FLAT_SLOT_TYPE_S16 || kind == FLAT_SLOT_TYPE_U16 ||
+           kind == FLAT_SLOT_TYPE_S32 || kind == FLAT_SLOT_TYPE_U32;
 }
 
 static int calc_ir_width32_reduce_is_unsigned(FlatSlotTypeKind kind) {
-    return kind == FLAT_SLOT_TYPE_U32;
+    return kind == FLAT_SLOT_TYPE_U8 || kind == FLAT_SLOT_TYPE_U16 ||
+           kind == FLAT_SLOT_TYPE_U32;
 }
 
-static FlatNumStor calc_ir_width32_num_stor(FlatSlotTypeKind kind) {
-    return kind == FLAT_SLOT_TYPE_U32 ? FLAT_NUM_STOR_U32 : FLAT_NUM_STOR_S32;
+static uint64_t calc_ir_width32_unsigned_max(FlatSlotTypeKind kind) {
+    if (kind == FLAT_SLOT_TYPE_U8 || kind == FLAT_SLOT_TYPE_S8)
+        return 0xffu;
+    if (kind == FLAT_SLOT_TYPE_U16 || kind == FLAT_SLOT_TYPE_S16)
+        return 0xffffu;
+    return 0xffffffffu;
 }
 
 static int calc_ir_kind_is_width64_reduce_domain(FlatSlotTypeKind kind) {
@@ -1961,6 +1972,14 @@ static void calc_ir_fixup_aggregate_scalar_glue(FlatMathGpuIr *ir) {
                         glue = FLAT_SLOT_TYPE_F64;
                     else if (peer->type_kind == FLAT_SLOT_TYPE_F32)
                         glue = FLAT_SLOT_TYPE_F32;
+                    else if (peer->type_kind == FLAT_SLOT_TYPE_U8)
+                        glue = FLAT_SLOT_TYPE_U8;
+                    else if (peer->type_kind == FLAT_SLOT_TYPE_S8)
+                        glue = FLAT_SLOT_TYPE_S8;
+                    else if (peer->type_kind == FLAT_SLOT_TYPE_U16)
+                        glue = FLAT_SLOT_TYPE_U16;
+                    else if (peer->type_kind == FLAT_SLOT_TYPE_S16)
+                        glue = FLAT_SLOT_TYPE_S16;
                     else if (peer->type_kind == FLAT_SLOT_TYPE_U32)
                         glue = FLAT_SLOT_TYPE_U32;
                     else if (peer->type_kind == FLAT_SLOT_TYPE_S32)
@@ -1975,6 +1994,18 @@ static void calc_ir_fixup_aggregate_scalar_glue(FlatMathGpuIr *ir) {
                 else if (left->type_kind == FLAT_SLOT_TYPE_F32 ||
                          right->type_kind == FLAT_SLOT_TYPE_F32)
                     glue = FLAT_SLOT_TYPE_F32;
+                else if (left->type_kind == FLAT_SLOT_TYPE_U8 ||
+                         right->type_kind == FLAT_SLOT_TYPE_U8)
+                    glue = FLAT_SLOT_TYPE_U8;
+                else if (left->type_kind == FLAT_SLOT_TYPE_S8 ||
+                         right->type_kind == FLAT_SLOT_TYPE_S8)
+                    glue = FLAT_SLOT_TYPE_S8;
+                else if (left->type_kind == FLAT_SLOT_TYPE_U16 ||
+                         right->type_kind == FLAT_SLOT_TYPE_U16)
+                    glue = FLAT_SLOT_TYPE_U16;
+                else if (left->type_kind == FLAT_SLOT_TYPE_S16 ||
+                         right->type_kind == FLAT_SLOT_TYPE_S16)
+                    glue = FLAT_SLOT_TYPE_S16;
                 else if (left->type_kind == FLAT_SLOT_TYPE_U32 ||
                          right->type_kind == FLAT_SLOT_TYPE_U32)
                     glue = FLAT_SLOT_TYPE_U32;
@@ -2967,7 +2998,45 @@ static FlatMathGpuCalcErr calc_ir_validate_calc_u32_step(
         var_slot_types, var_has_slot_type);
 }
 
+static FlatMathGpuCalcErr calc_ir_validate_calc_s8_step(
+        const FlatMathGpuIr *ir, int index, int in_aggregate_arg,
+        const FlatValue *vars, int var_count, const char (*var_names)[64],
+        FlatStringPool *pool, FlatCollectionPool *coll,
+        const FlatSlotType *var_slot_types, const uint8_t *var_has_slot_type) {
+    return calc_ir_validate_calc_width32_step(ir, index, in_aggregate_arg,
+        FLAT_SLOT_TYPE_S8, vars, var_count, var_names, pool, coll,
+        var_slot_types, var_has_slot_type);
+}
 
+static FlatMathGpuCalcErr calc_ir_validate_calc_u8_step(
+        const FlatMathGpuIr *ir, int index, int in_aggregate_arg,
+        const FlatValue *vars, int var_count, const char (*var_names)[64],
+        FlatStringPool *pool, FlatCollectionPool *coll,
+        const FlatSlotType *var_slot_types, const uint8_t *var_has_slot_type) {
+    return calc_ir_validate_calc_width32_step(ir, index, in_aggregate_arg,
+        FLAT_SLOT_TYPE_U8, vars, var_count, var_names, pool, coll,
+        var_slot_types, var_has_slot_type);
+}
+
+static FlatMathGpuCalcErr calc_ir_validate_calc_s16_step(
+        const FlatMathGpuIr *ir, int index, int in_aggregate_arg,
+        const FlatValue *vars, int var_count, const char (*var_names)[64],
+        FlatStringPool *pool, FlatCollectionPool *coll,
+        const FlatSlotType *var_slot_types, const uint8_t *var_has_slot_type) {
+    return calc_ir_validate_calc_width32_step(ir, index, in_aggregate_arg,
+        FLAT_SLOT_TYPE_S16, vars, var_count, var_names, pool, coll,
+        var_slot_types, var_has_slot_type);
+}
+
+static FlatMathGpuCalcErr calc_ir_validate_calc_u16_step(
+        const FlatMathGpuIr *ir, int index, int in_aggregate_arg,
+        const FlatValue *vars, int var_count, const char (*var_names)[64],
+        FlatStringPool *pool, FlatCollectionPool *coll,
+        const FlatSlotType *var_slot_types, const uint8_t *var_has_slot_type) {
+    return calc_ir_validate_calc_width32_step(ir, index, in_aggregate_arg,
+        FLAT_SLOT_TYPE_U16, vars, var_count, var_names, pool, coll,
+        var_slot_types, var_has_slot_type);
+}
 
 static FlatMathGpuCalcErr calc_i32_reduction_argument(
     CalcI32AggCtx *ctx, const FlatMathGpuIr *ir, int arg_index,
@@ -3035,19 +3104,15 @@ static FlatMathGpuCalcErr calc_i32_reduction_argument(
     input[0] = (uint32_t)length;
     for (i = 0; i < length; ++i) {
         FlatValue value;
-        int32_t word;
+        uint32_t word_u;
         if (flat_list_get(coll, values_id, i, &value) != 0 ||
             value.tag != VAL_NUMBER ||
-            flat_number_stor(&value) != calc_ir_width32_num_stor(ctx->int_kind)) {
+            calc_ir_value_to_u32(&value, ctx->int_kind, &word_u) != 0) {
             free(input);
             flat_math_gpu_buffer_destroy(input_buffer);
             return FLAT_MATH_GPU_CALC_TYPE;
         }
-        if (ctx->int_kind == FLAT_SLOT_TYPE_U32)
-            word = (int32_t)(uint32_t)value.u.number.payload.u64;
-        else
-            word = (int32_t)value.u.number.payload.i64;
-        memcpy(&input[(size_t)i + 1u], &word, sizeof(word));
+        input[(size_t)i + 1u] = word_u;
     }
     gpu_status = 0u;
     if (flat_math_gpu_buffer_write(input_buffer, 0u, input, input_bytes,
@@ -3095,7 +3160,7 @@ static FlatMathGpuCalcErr calc_i32_avg_argument(
         1, vars, var_count, var_names, pool, coll, var_slot_types, var_has_slot_type,
         type_panic, type_panic_sz, &sum);
     if (err != FLAT_MATH_GPU_CALC_OK) return err;
-    if (ctx->int_kind == FLAT_SLOT_TYPE_U32) {
+    if (calc_ir_width32_reduce_is_unsigned(ctx->int_kind)) {
         *out_avg = (int32_t)(uint32_t)((uint64_t)(uint32_t)sum / (uint64_t)length);
         return FLAT_MATH_GPU_CALC_OK;
     }
@@ -3108,41 +3173,25 @@ static FlatMathGpuCalcErr calc_i32_avg_argument(
 static FlatMathGpuCalcErr calc_width32_set_out_i32(
         FlatValue *out, FlatSlotTypeKind int_kind, int32_t raw) {
     memset(out, 0, sizeof *out);
-    if (int_kind == FLAT_SLOT_TYPE_U32) {
-        if (flat_number_set_for_slot_kind(out, FLAT_SLOT_TYPE_U32,
+    if (calc_ir_width32_reduce_is_unsigned(int_kind)) {
+        if (flat_number_set_for_slot_kind(out, int_kind,
                 (uint64_t)(uint32_t)raw, 0, 0.0) != 0)
             return FLAT_MATH_GPU_CALC_RANGE;
         return FLAT_MATH_GPU_CALC_OK;
     }
-    if (flat_number_set_for_slot_kind(out, FLAT_SLOT_TYPE_S32, 0, (int64_t)raw, 0.0) != 0)
+    if (flat_number_set_for_slot_kind(out, int_kind, 0, (int64_t)raw, 0.0) != 0)
         return FLAT_MATH_GPU_CALC_RANGE;
     return FLAT_MATH_GPU_CALC_OK;
 }
 
 static FlatMathGpuCalcErr calc_width32_scalar_as_i32(
         FlatSlotTypeKind int_kind, const FlatValue *value, int32_t *out) {
-    FlatValue coerced;
-    char panic[64];
-    const FlatValue *use = value;
-    uint64_t uraw;
-    int64_t sraw;
+    uint32_t raw;
     if (!value || !out) return FLAT_MATH_GPU_CALC_SYNTAX;
     if (value->tag != VAL_NUMBER) return FLAT_MATH_GPU_CALC_TYPE;
-    if (flat_number_stor(value) != calc_ir_width32_num_stor(int_kind)) {
-        if (flat_number_coerce_for_slot(value, int_kind, &coerced,
-                panic, sizeof panic) != 0)
-            return FLAT_MATH_GPU_CALC_TYPE;
-        use = &coerced;
-    }
-    if (int_kind == FLAT_SLOT_TYPE_U32) {
-        uraw = use->u.number.payload.u64;
-        if (uraw > 0xffffffffu) return FLAT_MATH_GPU_CALC_RANGE;
-        *out = (int32_t)(uint32_t)uraw;
-        return FLAT_MATH_GPU_CALC_OK;
-    }
-    sraw = use->u.number.payload.i64;
-    if (sraw < -2147483648LL || sraw > 2147483647LL) return FLAT_MATH_GPU_CALC_RANGE;
-    *out = (int32_t)sraw;
+    if (calc_ir_value_to_u32(value, int_kind, &raw) != 0)
+        return FLAT_MATH_GPU_CALC_TYPE;
+    *out = (int32_t)raw;
     return FLAT_MATH_GPU_CALC_OK;
 }
 
@@ -3235,19 +3284,20 @@ static FlatMathGpuCalcErr calc_eval_calc_i32_node(
             calc_width32_scalar_as_i32(ctx->int_kind, &right_value, &right) !=
                 FLAT_MATH_GPU_CALC_OK)
             return FLAT_MATH_GPU_CALC_TYPE;
-        if (ctx->int_kind == FLAT_SLOT_TYPE_U32) {
+        if (calc_ir_width32_reduce_is_unsigned(ctx->int_kind)) {
             uint32_t ul = (uint32_t)left, ur = (uint32_t)right, res_u;
+            uint64_t umax = calc_ir_width32_unsigned_max(ctx->int_kind);
             wide_u = ul;
             if (node->op == FLAT_MATH_GPU_IR_ADD) {
                 wide_u += (uint64_t)ur;
-                if (wide_u > 0xffffffffu) return FLAT_MATH_GPU_CALC_RANGE;
+                if (wide_u > umax) return FLAT_MATH_GPU_CALC_RANGE;
                 res_u = (uint32_t)wide_u;
             } else if (node->op == FLAT_MATH_GPU_IR_SUB) {
                 if (ur > ul) return FLAT_MATH_GPU_CALC_RANGE;
                 res_u = ul - ur;
             } else if (node->op == FLAT_MATH_GPU_IR_MUL) {
                 wide_u *= (uint64_t)ur;
-                if (wide_u > 0xffffffffu) return FLAT_MATH_GPU_CALC_RANGE;
+                if (wide_u > umax) return FLAT_MATH_GPU_CALC_RANGE;
                 res_u = (uint32_t)wide_u;
             } else {
                 if (ur == 0u) return FLAT_MATH_GPU_CALC_DIVZERO;
@@ -3797,12 +3847,32 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval(
     } else if (calc_ir_kind_is_width32_reduce_domain(scalar_kind)) {
         use_i32 = 1;
         agg_i32.int_kind = scalar_kind;
-        if (scalar_kind == FLAT_SLOT_TYPE_U32)
+        switch (scalar_kind) {
+        case FLAT_SLOT_TYPE_U8:
+            err = calc_ir_validate_calc_u8_step(ir, root_index, 0, vars, var_count, var_names,
+                pool, coll, var_slot_types, var_has_slot_type);
+            break;
+        case FLAT_SLOT_TYPE_S8:
+            err = calc_ir_validate_calc_s8_step(ir, root_index, 0, vars, var_count, var_names,
+                pool, coll, var_slot_types, var_has_slot_type);
+            break;
+        case FLAT_SLOT_TYPE_U16:
+            err = calc_ir_validate_calc_u16_step(ir, root_index, 0, vars, var_count, var_names,
+                pool, coll, var_slot_types, var_has_slot_type);
+            break;
+        case FLAT_SLOT_TYPE_S16:
+            err = calc_ir_validate_calc_s16_step(ir, root_index, 0, vars, var_count, var_names,
+                pool, coll, var_slot_types, var_has_slot_type);
+            break;
+        case FLAT_SLOT_TYPE_U32:
             err = calc_ir_validate_calc_u32_step(ir, root_index, 0, vars, var_count, var_names,
                 pool, coll, var_slot_types, var_has_slot_type);
-        else
+            break;
+        default:
             err = calc_ir_validate_calc_i32_step(ir, root_index, 0, vars, var_count, var_names,
                 pool, coll, var_slot_types, var_has_slot_type);
+            break;
+        }
     } else if (calc_ir_kind_is_width64_reduce_domain(scalar_kind)) {
         use_i64 = 1;
         agg_i64.int_kind = scalar_kind;
@@ -3830,7 +3900,11 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval(
             goto done;
         }
     } else if (use_i32) {
-        if (root->type_kind != FLAT_SLOT_TYPE_S32 &&
+        if (root->type_kind != FLAT_SLOT_TYPE_S8 &&
+            root->type_kind != FLAT_SLOT_TYPE_U8 &&
+            root->type_kind != FLAT_SLOT_TYPE_S16 &&
+            root->type_kind != FLAT_SLOT_TYPE_U16 &&
+            root->type_kind != FLAT_SLOT_TYPE_S32 &&
             root->type_kind != FLAT_SLOT_TYPE_U32 &&
             root->type_kind != FLAT_SLOT_TYPE_S64) {
             err = FLAT_MATH_GPU_CALC_UNSUPPORTED;

@@ -1,0 +1,9 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  values:s8[] = [10:s8, 20:s8, 30:s8]
+  result = mg.calc('avg(values)')
+  result == 20:s8
+  out.outln('math_gpu-scalar-avg-s8-ok')
+  OK
