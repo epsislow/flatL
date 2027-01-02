@@ -1,0 +1,53 @@
+#version 450
+
+/* One hierarchical reduction pass for F32 SUM.
+ * Input and output buffers use a uint count header followed by float bit patterns.
+ * Each workgroup emits one partial sum; the host repeats this shader until one
+ * value remains. No element data is read back between passes. */
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer InputValues {
+    uint words[];
+} input_data;
+layout(std430, set = 0, binding = 1) buffer PartialSums {
+    uint words[];
+} output_data;
+layout(std430, set = 0, binding = 2) buffer Status {
+    uint value;
+} status_data;
+
+shared float lane_sum[256];
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint index = gl_WorkGroupID.x * 256u + lane;
+    uint count = input_data.words[0];
+    float value = 0.0;
+
+    if (index < count) {
+        value = uintBitsToFloat(input_data.words[index + 1u]);
+        if (isnan(value) || isinf(value)) {
+            atomicOr(status_data.value, 1u);
+            value = 0.0;
+        }
+    }
+    lane_sum[lane] = value;
+    barrier();
+
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (lane < stride) {
+            float next_sum = lane_sum[lane] + lane_sum[lane + stride];
+            if (isnan(next_sum) || isinf(next_sum)) {
+                atomicOr(status_data.value, 1u);
+            }
+            lane_sum[lane] = next_sum;
+        }
+        barrier();
+    }
+
+    if (lane == 0u) {
+        if (gl_WorkGroupID.x == 0u)
+            output_data.words[0] = gl_NumWorkGroups.x;
+        output_data.words[gl_WorkGroupID.x + 1u] = floatBitsToUint(lane_sum[0]);
+    }
+}

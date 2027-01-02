@@ -658,6 +658,24 @@ FlatMathGpuStatus flat_math_gpu_dispatch(
     vkCmdBindDescriptorSets(p->command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
                             p->pipeline_layout, 0, 1, &p->descriptor_set, 0, NULL);
     vkCmdDispatch(p->command_buffer, gx, gy, gz);
+    /*
+     * Make storage-buffer writes from this dispatch visible to subsequent
+     * compute dispatches on the same queue. Reduction pipelines use separate
+     * submissions for each hierarchy level and consume the previous level's
+     * output without a CPU readback.
+     */
+    {
+        VkMemoryBarrier compute_barrier;
+        memset(&compute_barrier, 0, sizeof(compute_barrier));
+        compute_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        compute_barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        compute_barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT |
+                                        VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(p->command_buffer,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            0, 1, &compute_barrier, 0, NULL, 0, NULL);
+    }
     vr = vkEndCommandBuffer(p->command_buffer);
     if (vr != VK_SUCCESS) goto fail;
     memset(&submit_info, 0, sizeof(submit_info));

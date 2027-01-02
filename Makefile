@@ -2308,6 +2308,8 @@ MATH_GPU_IR_TYPED64_SHADER = src/math_gpu/flat_math_gpu_ir_typed64.comp
 MATH_GPU_IR_TYPED64_SPV_HEADER = src/lib/flat_math_gpu_ir_typed64_spv.h
 MATH_GPU_F64_SHADER = src/math_gpu/flat_math_gpu_f64.comp
 MATH_GPU_F64_SPV_HEADER = src/lib/flat_math_gpu_f64_spv.h
+MATH_GPU_REDUCE_F32_SHADER = src/math_gpu/flat_math_gpu_reduce_f32.comp
+MATH_GPU_REDUCE_F32_SPV_HEADER = src/lib/flat_math_gpu_reduce_f32_spv.h
 MATH_GPU_012_BIN = $(MATH_GPU_TEST_DIR)/012_runtime_dispatch/runtime_dispatch
 MATH_GPU_063_BIN = $(MATH_GPU_TEST_DIR)/063_embedded_add_s32/embedded_add_s32
 
@@ -2408,7 +2410,7 @@ run-math-gpu-011: test-math-gpu-011
 # Runtime-owned compute pipeline and fence-backed dispatch through FlatL buffers.
 # Developer-only target: regenerate the checked-in embedded SPIR-V header.
 # Normal builds consume the header and do not require glslangValidator.
-.PHONY: math_gpu_shader math_gpu_ir_s32_shader math_gpu_ir_typed32_shader math_gpu_ir_typed64_shader
+.PHONY: math_gpu_shader math_gpu_ir_s32_shader math_gpu_ir_typed32_shader math_gpu_ir_typed64_shader math_gpu_reduce_f32_shader
 math_gpu_ir_s32_shader: $(MATH_GPU_IR_S32_SHADER) tools/embed_spirv.js
 	node tools/embed_spirv.js --compiler "$(MATH_GPU_GLSLANG)" \
 		--input "$(MATH_GPU_IR_S32_SHADER)" \
@@ -2427,7 +2429,13 @@ math_gpu_ir_typed64_shader: $(MATH_GPU_IR_TYPED64_SHADER) tools/embed_spirv.js
 		--output "$(MATH_GPU_IR_TYPED64_SPV_HEADER)" \
 		--symbol flat_math_gpu_ir_typed64_spv --guard FLAT_MATH_GPU_IR_TYPED64_SPV_H
 
-math_gpu_shader: $(MATH_GPU_ADD_S32_SHADER) $(MATH_GPU_IR_S32_SHADER) $(MATH_GPU_IR_TYPED32_SHADER) $(MATH_GPU_IR_TYPED64_SHADER) $(MATH_GPU_F64_SHADER) tools/embed_spirv.js
+math_gpu_reduce_f32_shader: $(MATH_GPU_REDUCE_F32_SHADER) tools/embed_spirv.js
+	node tools/embed_spirv.js --compiler "$(MATH_GPU_GLSLANG)" \
+		--input "$(MATH_GPU_REDUCE_F32_SHADER)" \
+		--output "$(MATH_GPU_REDUCE_F32_SPV_HEADER)" \
+		--symbol flat_math_gpu_reduce_f32_spv --guard FLAT_MATH_GPU_REDUCE_F32_SPV_H
+
+math_gpu_shader: $(MATH_GPU_ADD_S32_SHADER) $(MATH_GPU_IR_S32_SHADER) $(MATH_GPU_IR_TYPED32_SHADER) $(MATH_GPU_IR_TYPED64_SHADER) $(MATH_GPU_F64_SHADER) $(MATH_GPU_REDUCE_F32_SHADER) tools/embed_spirv.js
 	node tools/embed_spirv.js --compiler "$(MATH_GPU_GLSLANG)" \
 		--input "$(MATH_GPU_ADD_S32_SHADER)" \
 		--output "$(MATH_GPU_ADD_S32_SPV_HEADER)" \
@@ -2448,6 +2456,10 @@ math_gpu_shader: $(MATH_GPU_ADD_S32_SHADER) $(MATH_GPU_IR_S32_SHADER) $(MATH_GPU
 		--input "$(MATH_GPU_F64_SHADER)" \
 		--output "$(MATH_GPU_F64_SPV_HEADER)" \
 		--symbol flat_math_gpu_f64_spv --guard FLAT_MATH_GPU_F64_SPV_H
+	node tools/embed_spirv.js --compiler "$(MATH_GPU_GLSLANG)" \
+		--input "$(MATH_GPU_REDUCE_F32_SHADER)" \
+		--output "$(MATH_GPU_REDUCE_F32_SPV_HEADER)" \
+		--symbol flat_math_gpu_reduce_f32_spv --guard FLAT_MATH_GPU_REDUCE_F32_SPV_H
 
 $(MATH_GPU_012_SPV): test/cases/math_gpu/012_runtime_dispatch/dispatch.comp Makefile
 	@mkdir -p "$(@D)"
