@@ -146,6 +146,8 @@ reductions run on the GPU. Current milestone coverage:
 
 Implementation status and performance notes for aggregates: plan §15.8.
 
+User-facing API reference (with examples): [doc_src/natives/math_gpu.md](../../doc_src/natives/math_gpu.md) (also in offline docs site under **Math natives**).
+
 ### 126 — concurrent runtime-worker dispatch
 
 Starts four FlatL child tasks before waiting for any of them, then runs the

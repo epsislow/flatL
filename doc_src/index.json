@@ -276,6 +276,14 @@
       "searchExtra": "Native math.mdim math mdim natives math_mdim Math natives"
     },
     {
+      "id": "math-gpu",
+      "label": "Native math_gpu",
+      "file": "natives/math_gpu.md",
+      "group": "Math natives",
+      "searchPrimary": "math_gpu",
+      "searchExtra": "Native math_gpu Vulkan GPU calc calc_list filter sum min max avg count typed lists promotion reduction Math natives"
+    },
+    {
       "id": "list-native",
       "label": "Native list",
       "file": "natives/list.md",

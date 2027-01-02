@@ -14,6 +14,8 @@
 
 - [Native FFI](natives/ffi.md) — native shared-library loading, explicit C ABI signatures/calls, asynchronous `void` callbacks, handle lifecycle, pointer ownership, and ELF symbol discovery.
 
+- [Native math_gpu](natives/math_gpu.md) — optional Vulkan GPU `calc` / `calc_list` (aggregates, `filter`); build with `math_gpu=1`.
+
 - [Runtime WebSocket registry](RUNTIME_WEBSOCKET_REGISTRY.md)
 
 - [Tunnel Gateway Protocol](TUNNEL_GATEWAY_PROTOCOL.md)

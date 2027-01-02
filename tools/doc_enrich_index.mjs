@@ -43,7 +43,8 @@ function inferGroup(sec) {
   if (['dbsl-native', 'dblm-native'].includes(id) || /\/(dbsl|dblm|dbmar)\.md$/i.test(f)) {
     return 'Databases';
   }
-  if (['math', 'math-trig', 'math-stats', 'math-mdim'].includes(id) || f.startsWith('natives/math')) {
+  if (['math', 'math-trig', 'math-stats', 'math-mdim', 'math-gpu'].includes(id) ||
+      f.startsWith('natives/math')) {
     return 'Math natives';
   }
   if (
@@ -74,6 +75,7 @@ function inferSearchPrimary(sec) {
   const stem = f.replace(/^natives\//, '').replace(/\.md$/i, '');
   if (stem === 'README') return 'natives';
   if (stem === 'math_mdim') return 'math.mdim';
+  if (stem === 'math_gpu') return 'math_gpu';
   return stem.replace(/_/g, '.');
 }
 

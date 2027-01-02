@@ -30,7 +30,7 @@ By default Make is **quiet**: it prints a `recipe:` line and one `OK`/`SKIP` lin
 | Mark | Meaning | Examples |
 |------|---------|----------|
 | **`name+`** | Bundled / in-tree sources compiled into the binary | `dom+` (`dom_compile=1`), `re+` (`re_compile=1`), `enc+`, `hash+`, `dbsl+` (`dbsl_compile=1`) |
-| **`name*`** | Linked against a **system** library | `dom*` (`dom=1 dom_compile=0`), `re*` (`re=1 re_compile=0`), `http*` (libcurl), `dbsl*` (`dbsl_compile=0`, system SQLite) |
+| **`name*`** | Linked against a **system** library | `dom*` (`dom=1 dom_compile=0`), `re*` (`re=1 re_compile=0`), `http*` (libcurl), `dbsl*` (`dbsl_compile=0`, system SQLite), `math_gpu*` (`math_gpu=1`, Vulkan loader) |
 | bare name | Optional module with no third-party link mode | `env`, `path`, `fs` |
 | `(none)` | All listed optionals are off | `make rebuild http=0 dom_compile=0 …` |
 
@@ -79,6 +79,15 @@ make rebuild dom=1 dom_compile=0   # native system Lexbor (pkg-config / -llexbor
 
 `dom_compile=1` defaults `dom` to `1`. Explicit `dom=0` still disables DOM. The bundled build is also the supported way to include DOM in WASM; `dom=1` without `dom_compile=1` expects a native system Lexbor installation (native builds only). When DOM is disabled, `use native dom` is rejected at compile time and the `test/cases/dom/*` cases are skipped through `mods = "dom"`.
 
+Vulkan GPU expressions default **off** (`math_gpu=0`). Enable for native builds only (not Emscripten):
+
+```bash
+make rebuild math_gpu=1    # links Vulkan; registers use native math_gpu
+make rebuild math_gpu=0    # omit module (default)
+```
+
+`math_gpu=1` requires Vulkan development headers (`vulkan/vulkan.h`); the loader is linked with `-lvulkan` unless you override `VULKAN_CFLAGS` / `VULKAN_LIBS`. When disabled, `use native math_gpu` is rejected at compile time. API reference: [natives/math_gpu.md](./natives/math_gpu.md). Regression suite: `make math_gpu=1 flvm flc bin/libflat_math_gpu.so run_tests -j4` then `bin/run_tests -e math_gpu -y4` (cases declare `mods = "math_gpu"` where needed; device capability gates use `gpu:f64`, `gpu:s64`, … from `bin/flvm --gpuflags`).
+
 List modules built into the current binaries:
 
 ```bash
@@ -96,6 +105,7 @@ In `case.toml`, declare required modules:
 ```toml
 mods = "http"
 # or: mods = "http,csv"
+# or: mods = "math_gpu"
 ```
 
 `bin/run_tests` reads `bin/flvm --mods` (fallback `flc` / `flatl`) once per session. Cases whose `mods=` list a module **not** present are **skipped** (counted separately), not failed. All `test/cases/http/*` cases set `mods = "http"`.

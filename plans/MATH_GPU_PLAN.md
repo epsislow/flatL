@@ -1,6 +1,6 @@
 # `math_gpu` — design and implementation plan
 
-**Status:** implemented in-tree (Vulkan compute backend; `calc_list` + scalar aggregates in `calc()` per §15)
+**Status:** implemented in-tree (Vulkan compute backend; `calc_list` + scalar aggregates and `filter()` in `calc()` per §15–§15.9; user docs: `doc_src/natives/math_gpu.md`)
 **Scope:** optional GPU-accelerated numeric expression evaluation
 **Public module name:** `math_gpu`
 
@@ -48,8 +48,8 @@ Canonical names are `math_gpu.calc()` and `math_gpu.calc_list()`.
 - Identifiers are resolved from the current FlatL execution context, as for `calc()`.
 - Evaluates an element-wise expression and returns a FlatL `LIST` of `NUMBER` values.
 - At least one referenced variable must be a one-dimensional list and supplies the iteration domain.
-- Referenced list variables must have equal lengths. No implicit broadcasting between lists is performed.
-- Referenced scalar numeric variables are constant across all elements.
+- Referenced list variables must have equal lengths. No implicit broadcasting **between lists** is performed (two lists of different lengths in one expression are rejected).
+- Referenced **scalar** numeric variables are constant across all elements (scalar broadcast is allowed, as in `a + 2` or `values - offset`).
 - The result is a list even when the input contains one element. An empty iteration domain produces an empty list.
 - The expression is parsed once into backend-neutral IR and that IR is evaluated for each element; identifiers remain references in the IR and are not resolved during parsing.
 
@@ -330,7 +330,7 @@ Whitespace in the examples is illustrative; normal FlatL expression whitespace r
 - Additional aggregates beyond `sum`, `min`, `max`, `avg`, and `count`.
 - CPU fallback or CPU per-element numeric evaluation.
 
-Keep the parser/IR design extensible enough that conditional aggregates and `filter(...)` can be added later, but do not implement or reserve semantics for them now.
+Keep the parser/IR design extensible enough for conditional aggregate aliases (`sumif`, …) and further `filter` typing without breaking §15.9 semantics.
 
 ### 15.5 GPU execution and numeric semantics
 
@@ -380,6 +380,8 @@ Integer `calc()` aggregates reuse the same grammar (`sum` / `min` / `max` / `avg
 **Known performance characteristics (not semantic gaps):** each `math_gpu.calc()` call currently creates and destroys a Vulkan runtime and pipelines for the aggregate path; broadcast arguments may additionally create a separate runtime for RPN inside `calc_try_gpu_rpn`. Multiple reductions over the same list repeat upload/lowering work. Kernel/IR caching, buffer pooling, shared runtime across calls, and fusion of identical reduction arguments are future optimizations (plan §9 / Phase 5) and are not required for correctness.
 
 **Out of scope (unchanged):** `sumif`/`countif` aliases, grouping, `b[]` aggregates, GPU-resident lists without a separate residency design.
+
+**`filter` compaction (§15.9):** predicate and value expressions run on the GPU over domain length **N**; the compacted length-**K** list is assembled on the host from GPU buffers (not per-element CPU arithmetic on the original domain). This host gather is correct but adds O(N) readback work; a future GPU compact pass could remove it without changing API semantics.
 
 ### 15.9 `filter(condition, expr)` in `calc()` and `calc_list()`
 
