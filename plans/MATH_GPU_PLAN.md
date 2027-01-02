@@ -279,3 +279,78 @@ The implementation must be delivered in strictly incremental patches against the
 - Do not reserve an extra result element for status, and do not let status writes alias result storage.
 - A failed element must not cause CPU reevaluation or a CPU fallback. If an operation cannot yet be validated correctly on the GPU, keep that operation unsupported until its shader-side validation is implemented.
 - Preserve one dispatch per `calc_list()` evaluation. Do not add a second validation dispatch.
+
+## 15. Scalar aggregate expressions in `math_gpu.calc()`
+
+`math_gpu.calc()` is intended for GPU-heavy work over lists that produces one scalar result. It is not intended to offload ordinary scalar-only arithmetic, where dispatch and transfer overhead would dominate. `math_gpu.calc_list()` remains the element-wise API and returns a list.
+
+### 15.1 Initial public API
+
+The first aggregate-expression version supports these functions:
+
+- `sum(expr)` — sum all values produced by the element-wise expression.
+- `min(expr)` — minimum value produced by the expression.
+- `max(expr)` — maximum value produced by the expression.
+- `avg(expr)` — arithmetic mean of the values produced by the expression.
+- `count(expr)` — number of values produced by the expression (not a count of nonzero values).
+
+Examples:
+
+```flat
+ total = math_gpu.calc('sum(values)')
+ total = math_gpu.calc('sum(values - pi)')
+ total = math_gpu.calc('sum(a+1-b) - min(c)')
+ total = math_gpu.calc('sum(a) + max(b) * avg(c) - count(d)')
+```
+
+Whitespace in the examples is illustrative; normal FlatL expression whitespace rules apply.
+
+### 15.2 Reduction argument and scalar rules
+
+- Every reduction call must contain at least one list-valued variable/path in its argument expression. A scalar-only argument such as `sum(pi + 10)` or `min(scale)` is invalid.
+- Scalar variables and numeric literals are allowed alongside list variables. They are broadcast over the list elements, e.g. `sum(values - pi)`.
+- Each reduction argument is evaluated element-wise first, then reduced to one scalar.
+- Arithmetic outside reduction calls operates on scalar results. Multiple independent reductions may use lists of different lengths, e.g. `sum(a) + min(b)`.
+- Within one reduction argument, all referenced lists must have the same length. Scalar values broadcast; lists of different lengths in the same element-wise expression are a structural/type error.
+- The same list-length rule applies to nested element-wise subexpressions within one reduction argument.
+- `calc()` returns one scalar `NUMBER`; `calc_list()` continues to return a `LIST` and does not gain aggregate-call semantics as part of this work.
+
+### 15.3 Empty-list behavior
+
+- `sum(expr)` over an empty list returns numeric zero.
+- `count(expr)` over an empty list returns integer zero.
+- `min(expr)`, `max(expr)`, and `avg(expr)` over an empty list report the established `math_gpu` range/error panic; they must not invent a value.
+
+### 15.4 Explicitly out of scope for the first version
+
+- Conditional aggregates such as `sumif`, `countif`, and `minif`.
+- Filtering expressions such as `filter(condition, expr)`.
+- Conditions/predicates inside aggregate arguments.
+- Grouping by keys, `GROUP BY`, or keyed aggregation.
+- Additional aggregates beyond `sum`, `min`, `max`, `avg`, and `count`.
+- CPU fallback or CPU per-element numeric evaluation.
+
+Keep the parser/IR design extensible enough that conditional aggregates and `filter(...)` can be added later, but do not implement or reserve semantics for them now.
+
+### 15.5 GPU execution and numeric semantics
+
+- The CPU parses the full expression, resolves identifiers and declared types, builds/types the expression plan, checks structural constraints (including per-reduction list lengths), checks device capabilities, and prepares GPU inputs. It must not evaluate list elements or perform CPU numeric preflight.
+- List element-wise operations and aggregate reductions execute on the GPU. Input lists and intermediate element-wise/reduction values remain GPU-resident where practical; only the final scalar and status are read back to the CPU.
+- A reduction over a large list may require hierarchical/multi-stage GPU dispatches. Do not promise a single dispatch when the reduction size or device workgroup limits require multiple stages. Do not copy intermediate arrays back to the CPU between stages.
+- Every value-dependent numeric validation (overflow, invalid conversion, division by zero, non-finite result, and range checks) remains on the GPU and is reported through the existing `math_gpu` panic mechanism. No CPU fallback is permitted.
+- Preserve exact integer semantics and per-node types. `f64` requires `shaderFloat64`; `s64`/`u64` require `shaderInt64` for the relevant shader path. Unsupported capabilities must be reported explicitly, not emulated on the CPU.
+- Floating-point `sum`/`avg` reductions are parallel and may use a different association/order than sequential CPU arithmetic. Tests and documented semantics must account for normal floating-point reduction-order differences without weakening overflow/range validation.
+
+### 15.6 Implementation approach based on `calc_list()`
+
+Reuse the existing `calc_list()` foundations rather than creating a second independent GPU expression engine:
+
+1. **Audit and isolate reusable pieces.** Identify the parser/IR, identifier and object-path resolution, declared-slot-type resolution, GPU input serialization, typed RPN lowering, runtime/pipeline setup, status handling, and result decoding already used by `calc_list()`. Keep the existing `calc_list()` behavior unchanged.
+2. **Extend the expression grammar and IR.** Add function-call/reduction nodes for the five aggregate names and parse nested calls plus ordinary arithmetic around reduction results. Represent reduction boundaries explicitly in the IR; do not flatten away the distinction between element-wise and scalar subexpressions.
+3. **Build a typed execution plan.** Classify nodes as element-wise or scalar. For each reduction argument, collect its list dependencies and determine its own length. Permit different lengths across independent reductions, but require equal lengths among lists within a single reduction argument. Require at least one list dependency per reduction.
+4. **Lower each reduction argument to the existing typed GPU expression machinery.** Reuse the current `calc_list()` type rules, typed RPN/shader paths, scalar broadcast, and GPU-side validation wherever possible. Avoid copying or forking arithmetic semantics.
+5. **Add GPU reduction primitives.** Start with `sum` and `count`, then `min` and `max`, then `avg` (or implement `avg` from a validated sum plus element count if that preserves the required type/range semantics). Use hierarchical reduction buffers/dispatches as needed, keeping intermediate data on the GPU.
+6. **Compose scalar results.** Evaluate arithmetic between aggregate results on the GPU when possible, preserving typed semantics and avoiding a CPU-only expression evaluator becoming a hidden computation path. Read back only the final scalar and status.
+7. **Add focused tests incrementally.** Cover one reduction, scalar broadcast, two reductions over different-sized lists, multiple reductions composed with arithmetic, equal-length enforcement inside one reduction, rejection of scalar-only reduction arguments, empty-list rules, type/overflow/division errors, and capability-gated types.
+
+The first implementation milestone should be a minimal vertical slice: `sum(list)` and `count(list)` using the existing typed input/dispatch/status infrastructure, followed by scalar broadcast (`sum(list - scalar)`). Do not start with the full nested-reduction grammar or all aggregate operators at once.
