@@ -703,7 +703,7 @@ done:
 FlatMathGpuStatus flat_math_gpu_reduce_f32_sum_dispatch(
     FlatMathGpuPipeline *pipeline, FlatMathGpuBuffer *input_buffer,
     FlatMathGpuBuffer *status_buffer, uint32_t element_count, float *result,
-    char *error_text, uint32_t error_text_size) {
+    uint32_t *gpu_status, char *error_text, uint32_t error_text_size) {
     FlatMathGpuBuffer *scratch_a = NULL;
     FlatMathGpuBuffer *scratch_b = NULL;
     FlatMathGpuBuffer *current;
@@ -716,14 +716,19 @@ FlatMathGpuStatus flat_math_gpu_reduce_f32_sum_dispatch(
     FlatMathGpuStatus status;
 
     if (error_text && error_text_size) error_text[0] = '\0';
-    if (!pipeline || !input_buffer || !status_buffer || !result ||
+    if (!pipeline || !input_buffer || !status_buffer || !result || !gpu_status ||
         pipeline->binding_count != 3u ||
         input_buffer->runtime != pipeline->runtime ||
-        status_buffer->runtime != pipeline->runtime)
+        status_buffer->runtime != pipeline->runtime ||
+        status_buffer->size < sizeof(uint32_t) ||
+        input_buffer->size < ((uint64_t)element_count + 1u) * sizeof(uint32_t))
         return FLAT_MATH_GPU_ERROR_ARGUMENT;
+    *gpu_status = 0u;
     if (element_count == 0u) {
         *result = 0.0f;
-        return FLAT_MATH_GPU_OK;
+        return flat_math_gpu_buffer_read(status_buffer, 0u, gpu_status,
+                                         sizeof(*gpu_status), error_text,
+                                         error_text_size);
     }
     runtime = pipeline->runtime;
     scratch_words = ((uint64_t)element_count + 255u) / 256u + 1u;
@@ -757,6 +762,9 @@ FlatMathGpuStatus flat_math_gpu_reduce_f32_sum_dispatch(
 
     status = flat_math_gpu_buffer_read(current, sizeof(uint32_t), result,
                                        sizeof(*result), error_text, error_text_size);
+    if (status != FLAT_MATH_GPU_OK) goto done;
+    status = flat_math_gpu_buffer_read(status_buffer, 0u, gpu_status,
+                                       sizeof(*gpu_status), error_text, error_text_size);
 done:
     flat_math_gpu_buffer_destroy(scratch_b);
     flat_math_gpu_buffer_destroy(scratch_a);
