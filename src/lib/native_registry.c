@@ -716,6 +716,7 @@ static const NativeMeta NATIVES[FLAT_NATIVE_COUNT] = {
     META_SIG("list", "sort_rows", "list.sort_rows(rows, field ; asc|desc?)"),
     META_SIG("obj", "from_kvs", "obj.from_kvs(keys, values)"),
     META_SIG("math_gpu", "calc_list", "math_gpu.calc_list(expr ; lossy?)"),
+    META_SIG("math_gpu", "calc", "math_gpu.calc(expr) -> scalar"),
 };
 
 int flat_native_is_core_module(const char *mod) {

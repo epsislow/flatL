@@ -578,6 +578,7 @@ static int load_module_plugin_static(const char *mod, char *err, size_t err_size
     if (strcmp(mod, FLAT_NATIVE_MODULE_MATH_GPU) == 0) {
         if (g_loaded_math_gpu) return 0;
         flat_native_plugin_register(FLAT_NATIVE_MATH_GPU_CALC_LIST, flat_native_math_gpu_calc_list);
+        flat_native_plugin_register(FLAT_NATIVE_MATH_GPU_CALC, flat_native_math_gpu_calc);
         g_loaded_math_gpu = 1;
         return 0;
     }

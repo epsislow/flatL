@@ -185,6 +185,7 @@ int flat_native_math_mdim_reshape(FlatNativeCtx *ctx);
 int flat_native_math_mdim_determinant(FlatNativeCtx *ctx);
 int flat_native_math_mdim_inverse(FlatNativeCtx *ctx);
 int flat_native_math_gpu_calc_list(FlatNativeCtx *ctx);
+int flat_native_math_gpu_calc(FlatNativeCtx *ctx);
 
 int flat_native_math_pow(FlatNativeCtx *ctx);
 int flat_native_math_sqrt(FlatNativeCtx *ctx);

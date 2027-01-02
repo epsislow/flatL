@@ -5,6 +5,7 @@
 int flat_native_plugin_init(FlatNativePluginRegisterFn reg) {
     if (!reg) return -1;
     reg(FLAT_NATIVE_MATH_GPU_CALC_LIST, flat_native_math_gpu_calc_list);
+    reg(FLAT_NATIVE_MATH_GPU_CALC, flat_native_math_gpu_calc);
     return 0;
 }
 

@@ -7,6 +7,7 @@
 #include "flat_math_gpu_ir_typed32_spv.h"
 #include "flat_math_gpu_ir_typed64_spv.h"
 #include "flat_math_gpu_f64_spv.h"
+#include "flat_math_gpu_reduce_f32_spv.h"
 #include "flat_native_util.h"
 #include "flat_obj_path.h"
 #include "flat_slot_type.h"
@@ -1383,6 +1384,108 @@ cleanup:
     if (runtime) flat_math_gpu_runtime_destroy(runtime);
     free(input); free(program); free(result); free(items);
     return handled;
+}
+
+
+/* First scalar aggregate path: sum(one F32 list variable). The reduction itself
+ * is performed entirely by the existing hierarchical Vulkan shader. */
+FlatMathGpuCalcErr flat_math_gpu_calc_eval(
+    const char *expr, const FlatValue *vars, int var_count, const char (*var_names)[64],
+    FlatStringPool *pool, FlatCollectionPool *coll, const FlatSlotType *var_slot_types,
+    const uint8_t *var_has_slot_type, FlatValue *out, char *type_panic,
+    size_t type_panic_sz) {
+    FlatMathGpuIr *ir = NULL;
+    const FlatMathGpuIrNode *root, *arg;
+    int vi, length = 0, i;
+    uint32_t *input = NULL, gpu_status = 0;
+    float result = 0.0f;
+    FlatMathGpuRuntime *runtime = NULL;
+    FlatMathGpuPipeline *pipeline = NULL;
+    FlatMathGpuBuffer *input_buffer = NULL, *status_buffer = NULL;
+    FlatMathGpuDeviceInfo device_info;
+    FlatMathGpuStatus status;
+    FlatMathGpuCalcErr err;
+    char error_text[256];
+
+    if (!expr || !vars || !var_names || !pool || !coll || !out)
+        return FLAT_MATH_GPU_CALC_SYNTAX;
+    err = calc_parse(expr, &ir);
+    if (err != FLAT_MATH_GPU_CALC_OK) return err;
+    err = calc_ir_resolve_types(ir, vars, var_count, var_names, pool, coll,
+        var_slot_types, var_has_slot_type, type_panic, type_panic_sz);
+    if (err != FLAT_MATH_GPU_CALC_OK) goto done;
+    root = flat_math_gpu_ir_node(ir, (size_t)flat_math_gpu_ir_root(ir));
+    if (!root || root->op != FLAT_MATH_GPU_IR_CALL_SUM || root->left < 0 || root->right >= 0) {
+        err = FLAT_MATH_GPU_CALC_UNSUPPORTED;
+        goto done;
+    }
+    arg = flat_math_gpu_ir_node(ir, (size_t)root->left);
+    if (!arg || arg->op != FLAT_MATH_GPU_IR_VARIABLE || arg->type_kind != FLAT_SLOT_TYPE_F32) {
+        err = FLAT_MATH_GPU_CALC_UNSUPPORTED;
+        goto done;
+    }
+    vi = flat_native_find_var(arg->text, var_count, var_names);
+    if (vi < 0) { err = FLAT_MATH_GPU_CALC_UNKNOWN_VAR; goto done; }
+    if (vars[vi].tag != VAL_LIST || !var_has_slot_type || !var_slot_types ||
+        !var_has_slot_type[vi] || !var_slot_types[vi].list_slot ||
+        var_slot_types[vi].list_rank != 1 || var_slot_types[vi].kind != FLAT_SLOT_TYPE_F32) {
+        err = FLAT_MATH_GPU_CALC_TYPE_STRICT;
+        if (type_panic && type_panic_sz) snprintf(type_panic, type_panic_sz, "%s", "type.calc.type");
+        goto done;
+    }
+    if (flat_list_len(coll, vars[vi].u.coll_id, &length) != 0 || length < 0 ||
+        (uint64_t)length > UINT32_MAX || (size_t)length > (SIZE_MAX / sizeof(uint32_t)) - 1u) {
+        err = FLAT_MATH_GPU_CALC_RANGE;
+        goto done;
+    }
+    input = (uint32_t *)calloc((size_t)length + 1u, sizeof(uint32_t));
+    if (!input) { err = FLAT_MATH_GPU_CALC_RANGE; goto done; }
+    input[0] = (uint32_t)length;
+    for (i = 0; i < length; ++i) {
+        FlatValue value;
+        if (flat_list_get(coll, vars[vi].u.coll_id, i, &value) != 0 ||
+            value.tag != VAL_NUMBER || flat_number_stor(&value) != FLAT_NUM_STOR_F32) {
+            err = FLAT_MATH_GPU_CALC_TYPE;
+            goto done;
+        }
+        memcpy(&input[(size_t)i + 1u], &value.u.number.payload.f32, sizeof(uint32_t));
+    }
+    status = flat_math_gpu_runtime_create(&runtime, &device_info, error_text, sizeof error_text);
+    if (status != FLAT_MATH_GPU_OK) { err = FLAT_MATH_GPU_CALC_UNSUPPORTED; goto done; }
+    status = flat_math_gpu_pipeline_create(runtime, flat_math_gpu_reduce_f32_spv,
+        flat_math_gpu_reduce_f32_spv_size, 3u, &pipeline, error_text, sizeof error_text);
+    if (status != FLAT_MATH_GPU_OK) { err = FLAT_MATH_GPU_CALC_UNSUPPORTED; goto done; }
+    status = flat_math_gpu_buffer_create(runtime, ((uint64_t)length + 1u) * sizeof(uint32_t),
+        FLAT_MATH_GPU_BUFFER_STORAGE | FLAT_MATH_GPU_BUFFER_TRANSFER_SRC |
+        FLAT_MATH_GPU_BUFFER_TRANSFER_DST, &input_buffer, error_text, sizeof error_text);
+    if (status != FLAT_MATH_GPU_OK) { err = FLAT_MATH_GPU_CALC_UNSUPPORTED; goto done; }
+    status = flat_math_gpu_buffer_create(runtime, sizeof(uint32_t),
+        FLAT_MATH_GPU_BUFFER_STORAGE | FLAT_MATH_GPU_BUFFER_TRANSFER_SRC |
+        FLAT_MATH_GPU_BUFFER_TRANSFER_DST, &status_buffer, error_text, sizeof error_text);
+    if (status != FLAT_MATH_GPU_OK) { err = FLAT_MATH_GPU_CALC_UNSUPPORTED; goto done; }
+    if (flat_math_gpu_buffer_write(input_buffer, 0u, input,
+            ((uint64_t)length + 1u) * sizeof(uint32_t), error_text, sizeof error_text) != FLAT_MATH_GPU_OK ||
+        flat_math_gpu_buffer_write(status_buffer, 0u, &gpu_status, sizeof gpu_status,
+            error_text, sizeof error_text) != FLAT_MATH_GPU_OK) {
+        err = FLAT_MATH_GPU_CALC_UNSUPPORTED;
+        goto done;
+    }
+    status = flat_math_gpu_reduce_f32_sum_dispatch(pipeline, input_buffer, status_buffer,
+        (uint32_t)length, &result, &gpu_status, error_text, sizeof error_text);
+    if (status != FLAT_MATH_GPU_OK) { err = FLAT_MATH_GPU_CALC_UNSUPPORTED; goto done; }
+    if (gpu_status != 0u || !isfinite(result)) { err = FLAT_MATH_GPU_CALC_RANGE; goto done; }
+    memset(out, 0, sizeof(*out));
+    flat_number_set_decimal_f32(out, result);
+    err = FLAT_MATH_GPU_CALC_OK;
+
+done:
+    if (status_buffer) flat_math_gpu_buffer_destroy(status_buffer);
+    if (input_buffer) flat_math_gpu_buffer_destroy(input_buffer);
+    if (pipeline) flat_math_gpu_pipeline_destroy(pipeline);
+    if (runtime) flat_math_gpu_runtime_destroy(runtime);
+    free(input);
+    flat_math_gpu_ir_destroy(ir);
+    return err;
 }
 
 FlatMathGpuCalcErr flat_math_gpu_calc_eval_list_lossy(

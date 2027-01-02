@@ -20,6 +20,12 @@ typedef enum {
 /* Writes a stable math_gpu.calc.* panic sub-reason into buf when sized. */
 const char *flat_math_gpu_calc_reason(FlatMathGpuCalcErr err, char *buf, size_t buf_sz);
 
+/* Evaluate a scalar aggregate expression on the GPU. Initial implementation supports sum(F32-list). */
+FlatMathGpuCalcErr flat_math_gpu_calc_eval(
+    const char *expr, const FlatValue *vars, int var_count, const char (*var_names)[64],
+    FlatStringPool *pool, FlatCollectionPool *coll, const FlatSlotType *var_slot_types,
+    const uint8_t *var_has_slot_type, FlatValue *out, char *type_panic, size_t type_panic_sz);
+
 /* Evaluate a list expression with one parsed IR and equal-length numeric list inputs.
  * Scalar variables are constants; at least one referenced list variable is required. */
 FlatMathGpuCalcErr flat_math_gpu_calc_eval_list(
