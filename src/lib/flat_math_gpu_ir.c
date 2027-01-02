@@ -61,6 +61,29 @@ static int atom(Parser *p) {
         const char *start = p->p++;
         while (ident(*p->p)) p->p++;
         FlatMathGpuIrOp op = FLAT_MATH_GPU_IR_VARIABLE;
+        if (*p->p == '(') {
+            size_t name_len = (size_t)(p->p - start);
+            int argument, id;
+            FlatMathGpuIrNode call;
+            if (!((name_len == 3 && memcmp(start, "sum", 3) == 0) ||
+                  (name_len == 5 && memcmp(start, "count", 5) == 0))) {
+                p->err = FLAT_MATH_GPU_IR_SYNTAX;
+                return -1;
+            }
+            p->p++;
+            argument = expr(p);
+            if (argument < 0) return -1;
+            ws(p);
+            if (*p->p != ')') { p->err = FLAT_MATH_GPU_IR_SYNTAX; return -1; }
+            p->p++;
+            memset(&call, 0, sizeof call);
+            call.op = name_len == 3 ? FLAT_MATH_GPU_IR_CALL_SUM : FLAT_MATH_GPU_IR_CALL_COUNT;
+            call.left = argument;
+            call.right = -1;
+            call.text = NULL;
+            id = add_node(p, call);
+            return id;
+        }
         if (*p->p == '.' || *p->p == '[') {
             int depth = 0; char quote = 0;
             while (*p->p) {

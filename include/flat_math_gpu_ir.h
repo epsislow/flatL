@@ -25,7 +25,9 @@ typedef enum {
     FLAT_MATH_GPU_IR_GT,
     FLAT_MATH_GPU_IR_GE,
     FLAT_MATH_GPU_IR_EQ,
-    FLAT_MATH_GPU_IR_NE
+    FLAT_MATH_GPU_IR_NE,
+    FLAT_MATH_GPU_IR_CALL_SUM,
+    FLAT_MATH_GPU_IR_CALL_COUNT
 } FlatMathGpuIrOp;
 
 typedef struct {
