@@ -459,9 +459,10 @@ static int calc_ir_has_aggregate(const FlatMathGpuIr *ir) {
 
 /* Resolve every IR node from declarations and scalar values. This is O(nodes),
  * independent of list length; typed-list declarations are authoritative. */
-static int calc_ir_try_narrow_scalar_node_to_f32(
+static int calc_ir_try_narrow_scalar_node_to_kind(
         FlatMathGpuIr *ir, size_t index, const FlatValue *vars, int var_count,
-        const char (*var_names)[64]) {
+        const char (*var_names)[64], const uint8_t *var_has_slot_type,
+        FlatSlotTypeKind target_kind) {
     const FlatMathGpuIrNode *node = flat_math_gpu_ir_node(ir, index);
     FlatValue coerced;
     char panic[64];
@@ -473,16 +474,19 @@ static int calc_ir_try_narrow_scalar_node_to_f32(
         src = &node->number_value;
     } else if (node->op == FLAT_MATH_GPU_IR_VARIABLE) {
         int vi = flat_native_find_var(node->text, var_count, var_names);
-        if (vi < 0) return -1;
+        if (vi < 0 || (var_has_slot_type && var_has_slot_type[vi])) return -1;
         if (vars[vi].tag != VAL_NUMBER) return -1;
         src = &vars[vi];
     } else {
         return -1;
     }
-    if (flat_number_coerce_for_slot(src, FLAT_SLOT_TYPE_F32, &coerced,
+    /* Narrow only through the language's exact slot conversion rules. This
+     * preserves implicit scalar/list arithmetic without changing explicit
+     * F64 declarations or accepting truncation/precision loss. */
+    if (flat_number_coerce_for_slot(src, target_kind, &coerced,
             panic, sizeof panic) != 0)
         return -1;
-    return flat_math_gpu_ir_set_node_type(ir, index, FLAT_SLOT_TYPE_F32);
+    return flat_math_gpu_ir_set_node_type(ir, index, target_kind);
 }
 
 static FlatMathGpuCalcErr calc_ir_resolve_types(
@@ -639,16 +643,38 @@ static FlatMathGpuCalcErr calc_ir_resolve_types(
                 right->type_kind == FLAT_SLOT_TYPE_F64 &&
                 !calc_ir_subtree_has_list(ir, node->right, vars, var_count,
                     var_names, pool, coll) &&
-                calc_ir_try_narrow_scalar_node_to_f32(ir, (size_t)node->right, vars,
-                    var_count, var_names) == 0)
+                calc_ir_try_narrow_scalar_node_to_kind(ir, (size_t)node->right, vars,
+                    var_count, var_names, var_has_slot_type, FLAT_SLOT_TYPE_F32) == 0)
                 right = flat_math_gpu_ir_node(ir, (size_t)node->right);
             if (right->type_kind == FLAT_SLOT_TYPE_F32 &&
                 left->type_kind == FLAT_SLOT_TYPE_F64 &&
                 !calc_ir_subtree_has_list(ir, node->left, vars, var_count,
                     var_names, pool, coll) &&
-                calc_ir_try_narrow_scalar_node_to_f32(ir, (size_t)node->left, vars,
-                    var_count, var_names) == 0)
+                calc_ir_try_narrow_scalar_node_to_kind(ir, (size_t)node->left, vars,
+                    var_count, var_names, var_has_slot_type, FLAT_SLOT_TYPE_F32) == 0)
                 left = flat_math_gpu_ir_node(ir, (size_t)node->left);
+            /* An implicit scalar may retain F64 storage at runtime even when
+             * it is an exact integer. Match the historical typed-list rule:
+             * narrow it to the other operand's <=32-bit integer kind only
+             * when the ordinary slot coercion proves the conversion exact. */
+            if (left->type_kind == FLAT_SLOT_TYPE_F64 &&
+                calc_ir_kind_bits(right->type_kind) > 0 &&
+                calc_ir_kind_bits(right->type_kind) <= 32 &&
+                !calc_ir_kind_is_float(right->type_kind) &&
+                !calc_ir_subtree_has_list(ir, node->left, vars, var_count,
+                    var_names, pool, coll) &&
+                calc_ir_try_narrow_scalar_node_to_kind(ir, (size_t)node->left, vars,
+                    var_count, var_names, var_has_slot_type, right->type_kind) == 0)
+                left = flat_math_gpu_ir_node(ir, (size_t)node->left);
+            if (right->type_kind == FLAT_SLOT_TYPE_F64 &&
+                calc_ir_kind_bits(left->type_kind) > 0 &&
+                calc_ir_kind_bits(left->type_kind) <= 32 &&
+                !calc_ir_kind_is_float(left->type_kind) &&
+                !calc_ir_subtree_has_list(ir, node->right, vars, var_count,
+                    var_names, pool, coll) &&
+                calc_ir_try_narrow_scalar_node_to_kind(ir, (size_t)node->right, vars,
+                    var_count, var_names, var_has_slot_type, left->type_kind) == 0)
+                right = flat_math_gpu_ir_node(ir, (size_t)node->right);
             kind = calc_ir_binary_result_kind(node->op, left, right);
             if (kind == FLAT_SLOT_TYPE_NONE) return FLAT_MATH_GPU_CALC_TYPE;
         }
@@ -765,6 +791,8 @@ static int calc_try_gpu_s32_ir(
     if (!ir || !vars || !var_names || !pool || !coll || !out) return 0;
     root = flat_math_gpu_ir_node(ir, (size_t)flat_math_gpu_ir_root(ir));
     if (!root) return 0;
+    if (!root->type_known || root->type_kind == FLAT_SLOT_TYPE_F64)
+        return 0;
     if (root->op == FLAT_MATH_GPU_IR_ADD) operation = 0;
     else if (root->op == FLAT_MATH_GPU_IR_SUB) operation = 1;
     else if (root->op == FLAT_MATH_GPU_IR_MUL) operation = 2;

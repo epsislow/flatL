@@ -1,0 +1,18 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  s32a:s32[] = [1000:s32, 2000:s32]
+  s32b:s32[] = [5:s32, 6:s32]
+  s32r = mg.calc_list('s32a + s32b')
+  L.get(s32r, 0) == 1005:s32
+  L.get(s32r, 1) == 2006:s32
+
+  u32a:u32[] = [1000:u32, 2000:u32]
+  u32b:u32[] = [5:u32, 6:u32]
+  u32r = mg.calc_list('u32a + u32b')
+  L.get(u32r, 0) == 1005:u32
+  L.get(u32r, 1) == 2006:u32
+  out.outln('math_gpu-numeric-s32-u32-ok')
+  OK

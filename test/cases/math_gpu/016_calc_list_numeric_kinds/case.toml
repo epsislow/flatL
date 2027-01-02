@@ -1,10 +1,10 @@
 suite = "math_gpu"
 id = 16
-desc = "math_gpu.calc_list preserves typed integer and float arithmetic"
+desc = "math_gpu.calc_list preserves s8_u8 typed arithmetic"
 mods = "gpu:s8 gpu:u8"
 kind = "pipeline"
 source = "program.fl"
 compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
 run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
 expect_exit = 0
-stdout_contains = "math_gpu-numeric-kinds-ok"
+stdout_contains = "math_gpu-numeric-s8-u8-ok"

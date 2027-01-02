@@ -9,59 +9,10 @@ use native io with out
   L.get(s8r, 0) == 11:s8
   L.get(s8r, 1) == 22:s8
 
-  s16a:s16[] = [100:s16, 200:s16]
-  s16b:s16[] = [3:s16, 4:s16]
-  s16r = mg.calc_list('s16a + s16b')
-  L.get(s16r, 0) == 103:s16
-  L.get(s16r, 1) == 204:s16
-
-  s32a:s32[] = [1000:s32, 2000:s32]
-  s32b:s32[] = [5:s32, 6:s32]
-  s32r = mg.calc_list('s32a + s32b')
-  L.get(s32r, 0) == 1005:s32
-  L.get(s32r, 1) == 2006:s32
-
-  s64a:s64[] = [9007199254740993:s64, 9007199254740995:s64]
-  s64b:s64[] = [2:s64, 4:s64]
-  s64r = mg.calc_list('s64a + s64b')
-  L.get(s64r, 0) == 9007199254740995:s64
-  L.get(s64r, 1) == 9007199254740999:s64
-
   u8a:u8[] = [10:u8, 20:u8]
   u8b:u8[] = [1:u8, 2:u8]
   u8r = mg.calc_list('u8a + u8b')
   L.get(u8r, 0) == 11:u8
   L.get(u8r, 1) == 22:u8
-
-  u16a:u16[] = [100:u16, 200:u16]
-  u16b:u16[] = [3:u16, 4:u16]
-  u16r = mg.calc_list('u16a + u16b')
-  L.get(u16r, 0) == 103:u16
-  L.get(u16r, 1) == 204:u16
-
-  u32a:u32[] = [1000:u32, 2000:u32]
-  u32b:u32[] = [5:u32, 6:u32]
-  u32r = mg.calc_list('u32a + u32b')
-  L.get(u32r, 0) == 1005:u32
-  L.get(u32r, 1) == 2006:u32
-
-  u64a:u64[] = [9007199254740993:u64, 9007199254740995:u64]
-  u64b:u64[] = [2:u64, 4:u64]
-  u64r = mg.calc_list('u64a + u64b')
-  L.get(u64r, 0) == 9007199254740995:u64
-  L.get(u64r, 1) == 9007199254740999:u64
-
-  f32a:f32[] = [1.25:f32, 2.5:f32]
-  f32b:f32[] = [0.5:f32, 1.5:f32]
-  f32r = mg.calc_list('f32a + f32b')
-  L.get(f32r, 0) == 1.75:f32
-  L.get(f32r, 1) == 4.0:f32
-
-  f64a:f64[] = [1.25:f64, 2.5:f64]
-  f64b:f64[] = [0.5:f64, 1.5:f64]
-  f64r = mg.calc_list('f64a + f64b')
-  L.get(f64r, 0) == 1.75:f64
-  L.get(f64r, 1) == 4.0:f64
-
-  out.outln('math_gpu-numeric-kinds-ok')
+  out.outln('math_gpu-numeric-s8-u8-ok')
   OK

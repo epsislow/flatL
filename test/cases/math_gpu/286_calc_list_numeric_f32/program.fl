@@ -1,0 +1,12 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  f32a:f32[] = [1.25:f32, 2.5:f32]
+  f32b:f32[] = [0.5:f32, 1.5:f32]
+  f32r = mg.calc_list('f32a + f32b')
+  L.get(f32r, 0) == 1.75:f32
+  L.get(f32r, 1) == 4.0:f32
+  out.outln('math_gpu-numeric-f32-ok')
+  OK

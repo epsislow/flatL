@@ -1,0 +1,12 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  f64a:f64[] = [1.25:f64, 2.5:f64]
+  f64b:f64[] = [0.5:f64, 1.5:f64]
+  f64r = mg.calc_list('f64a + f64b')
+  L.get(f64r, 0) == 1.75:f64
+  L.get(f64r, 1) == 4.0:f64
+  out.outln('math_gpu-numeric-f64-ok')
+  OK

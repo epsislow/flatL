@@ -1,0 +1,18 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  s16a:s16[] = [100:s16, 200:s16]
+  s16b:s16[] = [3:s16, 4:s16]
+  s16r = mg.calc_list('s16a + s16b')
+  L.get(s16r, 0) == 103:s16
+  L.get(s16r, 1) == 204:s16
+
+  u16a:u16[] = [100:u16, 200:u16]
+  u16b:u16[] = [3:u16, 4:u16]
+  u16r = mg.calc_list('u16a + u16b')
+  L.get(u16r, 0) == 103:u16
+  L.get(u16r, 1) == 204:u16
+  out.outln('math_gpu-numeric-s16-u16-ok')
+  OK

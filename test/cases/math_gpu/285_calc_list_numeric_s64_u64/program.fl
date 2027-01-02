@@ -1,0 +1,18 @@
+use native math_gpu with mg
+use native list with L
+use native io with out
+
+#main
+  s64a:s64[] = [9007199254740993:s64, 9007199254740995:s64]
+  s64b:s64[] = [2:s64, 4:s64]
+  s64r = mg.calc_list('s64a + s64b')
+  L.get(s64r, 0) == 9007199254740995:s64
+  L.get(s64r, 1) == 9007199254740999:s64
+
+  u64a:u64[] = [9007199254740993:u64, 9007199254740995:u64]
+  u64b:u64[] = [2:u64, 4:u64]
+  u64r = mg.calc_list('u64a + u64b')
+  L.get(u64r, 0) == 9007199254740995:u64
+  L.get(u64r, 1) == 9007199254740999:u64
+  out.outln('math_gpu-numeric-s64-u64-ok')
+  OK
