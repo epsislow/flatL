@@ -1,0 +1,102 @@
+#version 450
+
+/* Hierarchical 32-bit integer reduction. Push constants: mode (SUM/MIN/MAX), is_unsigned. */
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(push_constant) uniform ReduceMode {
+    uint mode;
+    uint is_unsigned;
+} reduce_mode;
+
+layout(std430, set = 0, binding = 0) readonly buffer InputValues {
+    uint words[];
+} input_data;
+layout(std430, set = 0, binding = 1) buffer PartialSums {
+    uint words[];
+} output_data;
+layout(std430, set = 0, binding = 2) buffer Status {
+    uint value;
+} status_data;
+
+shared uint lane_u[256];
+shared int lane_s[256];
+
+uint identity_u(void) {
+    if (reduce_mode.mode == 0u)
+        return 0u;
+    if (reduce_mode.mode == 1u)
+        return 0xffffffffu;
+    return 0u;
+}
+
+int identity_s(void) {
+    if (reduce_mode.mode == 0u)
+        return 0;
+    if (reduce_mode.mode == 1u)
+        return 2147483647;
+    return -2147483648;
+}
+
+uint combine_u(uint a, uint b) {
+    if (reduce_mode.mode == 0u) {
+        uint r = a + b;
+        if (r < a)
+            atomicOr(status_data.value, 1u);
+        return r;
+    }
+    if (reduce_mode.mode == 1u)
+        return min(a, b);
+    return max(a, b);
+}
+
+int combine_s(int a, int b) {
+    if (reduce_mode.mode == 0u) {
+        int r = a + b;
+        if (((a > 0) && (b > 0) && (r < 0)) || ((a < 0) && (b < 0) && (r > 0)))
+            atomicOr(status_data.value, 1u);
+        return r;
+    }
+    if (reduce_mode.mode == 1u)
+        return min(a, b);
+    return max(a, b);
+}
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint index = gl_WorkGroupID.x * 256u + lane;
+    uint count = input_data.words[0];
+
+    if (reduce_mode.is_unsigned != 0u) {
+        uint value = identity_u();
+        if (index < count)
+            value = input_data.words[index + 1u];
+        lane_u[lane] = value;
+        barrier();
+        for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+            if (lane < stride)
+                lane_u[lane] = combine_u(lane_u[lane], lane_u[lane + stride]);
+            barrier();
+        }
+        if (lane == 0u) {
+            if (gl_WorkGroupID.x == 0u)
+                output_data.words[0] = gl_NumWorkGroups.x;
+            output_data.words[gl_WorkGroupID.x + 1u] = lane_u[0];
+        }
+    } else {
+        int value = identity_s();
+        if (index < count)
+            value = int(input_data.words[index + 1u]);
+        lane_s[lane] = value;
+        barrier();
+        for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+            if (lane < stride)
+                lane_s[lane] = combine_s(lane_s[lane], lane_s[lane + stride]);
+            barrier();
+        }
+        if (lane == 0u) {
+            if (gl_WorkGroupID.x == 0u)
+                output_data.words[0] = gl_NumWorkGroups.x;
+            output_data.words[gl_WorkGroupID.x + 1u] = uint(lane_s[0]);
+        }
+    }
+}

@@ -87,6 +87,17 @@ typedef enum {
     FLAT_MATH_GPU_REDUCE_F64_MIN = 1,
     FLAT_MATH_GPU_REDUCE_F64_MAX = 2
 } FlatMathGpuReduceF64Op;
+
+typedef enum {
+    FLAT_MATH_GPU_REDUCE_I32_SUM = 0,
+    FLAT_MATH_GPU_REDUCE_I32_MIN = 1,
+    FLAT_MATH_GPU_REDUCE_I32_MAX = 2
+} FlatMathGpuReduceI32Op;
+
+typedef struct {
+    uint32_t mode;
+    uint32_t is_unsigned;
+} FlatMathGpuReduceI32Params;
 void flat_math_gpu_pipeline_destroy(FlatMathGpuPipeline *pipeline);
 
 /* Binds one buffer per descriptor and submits a compute dispatch. This call
@@ -118,6 +129,12 @@ FlatMathGpuStatus flat_math_gpu_reduce_f64_dispatch(
     FlatMathGpuBuffer *status_buffer, uint32_t element_count,
     FlatMathGpuReduceF64Op reduce_op, double *result, uint32_t *gpu_status,
     char *error_text, uint32_t error_text_size);
+
+FlatMathGpuStatus flat_math_gpu_reduce_i32_dispatch(
+    FlatMathGpuPipeline *pipeline, FlatMathGpuBuffer *input_buffer,
+    FlatMathGpuBuffer *status_buffer, uint32_t element_count,
+    FlatMathGpuReduceI32Op reduce_op, int is_unsigned, int32_t *result,
+    uint32_t *gpu_status, char *error_text, uint32_t error_text_size);
 
 /* Waits for outstanding queue work, then destroys all owned Vulkan objects. */
 void flat_math_gpu_runtime_destroy(FlatMathGpuRuntime *runtime);

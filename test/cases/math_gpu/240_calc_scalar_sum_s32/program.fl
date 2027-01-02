@@ -1,0 +1,9 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  values:s32[] = [10:s32, 20:s32, 30:s32]
+  result = mg.calc('sum(values)')
+  result == 60:s32
+  out.outln('math_gpu-scalar-sum-s32-ok')
+  OK
