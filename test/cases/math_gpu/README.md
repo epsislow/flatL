@@ -98,7 +98,8 @@ lossy path when only the GPU F64 shader is missing.
 `sum` argument is lowered through the existing typed RPN machinery, and
 reductions run on the GPU. Current milestone coverage:
 
-- F32 element-wise arguments and `sum` / `count` only (`min`/`max`/`avg` not yet).
+- F32 element-wise arguments and `sum` / `min` / `max` / `count` (`avg` not yet).
+- Empty list: `sum` and `count` → `0`; `min` and `max` → range error (`#228`).
 - Scalar broadcast inside one reduction argument (e.g. `sum(values - offset)`).
 - Multiple independent reductions may use lists of different lengths; arithmetic
   between reduction results is evaluated on the host in F32 (`count` is coerced).

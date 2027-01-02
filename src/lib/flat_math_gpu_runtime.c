@@ -42,6 +42,7 @@ struct FlatMathGpuPipeline {
     VkCommandBuffer command_buffer;
     VkFence fence;
     uint32_t binding_count;
+    uint32_t push_constant_size;
     struct FlatMathGpuPipeline *next;
 };
 
@@ -480,13 +481,14 @@ void flat_math_gpu_buffer_destroy(FlatMathGpuBuffer *buffer) {
 
 FlatMathGpuStatus flat_math_gpu_pipeline_create(
     FlatMathGpuRuntime *runtime, const uint32_t *spirv, uint64_t spirv_size,
-    uint32_t binding_count, FlatMathGpuPipeline **out,
+    uint32_t binding_count, uint32_t push_constant_size, FlatMathGpuPipeline **out,
     char *error_text, uint32_t error_text_size) {
     FlatMathGpuPipeline *p = NULL;
     VkShaderModuleCreateInfo shader_info;
     VkDescriptorSetLayoutBinding *bindings = NULL;
     VkDescriptorSetLayoutCreateInfo descriptor_info;
     VkPipelineLayoutCreateInfo layout_info;
+    VkPushConstantRange push_range;
     VkPipelineShaderStageCreateInfo stage_info;
     VkComputePipelineCreateInfo pipeline_info;
     VkResult vr;
@@ -502,10 +504,14 @@ FlatMathGpuStatus flat_math_gpu_pipeline_create(
         flat_math_gpu_set_error(error_text, error_text_size, "invalid SPIR-V magic", VK_ERROR_INVALID_SHADER_NV);
         return FLAT_MATH_GPU_ERROR_ARGUMENT;
     }
+    if (push_constant_size > 128u)
+        return FLAT_MATH_GPU_ERROR_ARGUMENT;
     p = (FlatMathGpuPipeline *)calloc(1, sizeof(*p));
     bindings = (VkDescriptorSetLayoutBinding *)calloc(binding_count, sizeof(*bindings));
     if (!p || !bindings) { free(p); free(bindings); return FLAT_MATH_GPU_ERROR_OUT_OF_MEMORY; }
-    p->runtime = runtime; p->binding_count = binding_count;
+    p->runtime = runtime;
+    p->binding_count = binding_count;
+    p->push_constant_size = push_constant_size;
     memset(&shader_info, 0, sizeof(shader_info));
     shader_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
     shader_info.codeSize = (size_t)spirv_size; shader_info.pCode = spirv;
@@ -522,7 +528,16 @@ FlatMathGpuStatus flat_math_gpu_pipeline_create(
     if (vr != VK_SUCCESS) goto fail;
     memset(&layout_info, 0, sizeof(layout_info));
     layout_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    layout_info.setLayoutCount = 1; layout_info.pSetLayouts = &p->descriptor_layout;
+    layout_info.setLayoutCount = 1;
+    layout_info.pSetLayouts = &p->descriptor_layout;
+    if (push_constant_size > 0u) {
+        memset(&push_range, 0, sizeof(push_range));
+        push_range.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        push_range.offset = 0u;
+        push_range.size = push_constant_size;
+        layout_info.pushConstantRangeCount = 1u;
+        layout_info.pPushConstantRanges = &push_range;
+    }
     vr = vkCreatePipelineLayout(runtime->device, &layout_info, NULL, &p->pipeline_layout);
     if (vr != VK_SUCCESS) goto fail;
     memset(&stage_info, 0, sizeof(stage_info));
@@ -605,7 +620,8 @@ void flat_math_gpu_pipeline_destroy(FlatMathGpuPipeline *p) {
 
 FlatMathGpuStatus flat_math_gpu_dispatch(
     FlatMathGpuPipeline *p, FlatMathGpuBuffer *const *buffers, uint32_t buffer_count,
-    uint32_t gx, uint32_t gy, uint32_t gz, char *error_text, uint32_t error_text_size) {
+    uint32_t gx, uint32_t gy, uint32_t gz, const void *push_constants,
+    uint32_t push_constant_size, char *error_text, uint32_t error_text_size) {
     FlatMathGpuRuntime *r;
     VkDescriptorBufferInfo *buffer_info = NULL;
     VkWriteDescriptorSet *writes = NULL;
@@ -617,6 +633,9 @@ FlatMathGpuStatus flat_math_gpu_dispatch(
 
     if (error_text && error_text_size) error_text[0] = '\0';
     if (!p || !buffers || buffer_count != p->binding_count || !gx || !gy || !gz)
+        return FLAT_MATH_GPU_ERROR_ARGUMENT;
+    if (push_constant_size != p->push_constant_size ||
+        (push_constant_size > 0u && !push_constants))
         return FLAT_MATH_GPU_ERROR_ARGUMENT;
     r = p->runtime;
     for (i = 0; i < buffer_count; ++i) {
@@ -657,6 +676,10 @@ FlatMathGpuStatus flat_math_gpu_dispatch(
     vkCmdBindPipeline(p->command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipeline);
     vkCmdBindDescriptorSets(p->command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
                             p->pipeline_layout, 0, 1, &p->descriptor_set, 0, NULL);
+    if (push_constant_size > 0u) {
+        vkCmdPushConstants(p->command_buffer, p->pipeline_layout,
+            VK_SHADER_STAGE_COMPUTE_BIT, 0, push_constant_size, push_constants);
+    }
     vkCmdDispatch(p->command_buffer, gx, gy, gz);
     /*
      * Make storage-buffer writes from this dispatch visible to subsequent
@@ -700,10 +723,12 @@ done:
 /* Executes all levels of the F32 reduction on the compute queue. Each
  * dispatch consumes the previous level's [count, values...] buffer and writes
  * a smaller buffer. Only the final scalar is copied to the host. */
-FlatMathGpuStatus flat_math_gpu_reduce_f32_sum_dispatch(
+FlatMathGpuStatus flat_math_gpu_reduce_f32_dispatch(
     FlatMathGpuPipeline *pipeline, FlatMathGpuBuffer *input_buffer,
-    FlatMathGpuBuffer *status_buffer, uint32_t element_count, float *result,
-    uint32_t *gpu_status, char *error_text, uint32_t error_text_size) {
+    FlatMathGpuBuffer *status_buffer, uint32_t element_count,
+    FlatMathGpuReduceF32Op reduce_op, float *result, uint32_t *gpu_status,
+    char *error_text, uint32_t error_text_size) {
+    uint32_t push_mode;
     FlatMathGpuBuffer *scratch_a = NULL;
     FlatMathGpuBuffer *scratch_b = NULL;
     FlatMathGpuBuffer *current;
@@ -717,18 +742,23 @@ FlatMathGpuStatus flat_math_gpu_reduce_f32_sum_dispatch(
 
     if (error_text && error_text_size) error_text[0] = '\0';
     if (!pipeline || !input_buffer || !status_buffer || !result || !gpu_status ||
-        pipeline->binding_count != 3u ||
+        pipeline->binding_count != 3u || pipeline->push_constant_size != sizeof(uint32_t) ||
+        reduce_op > FLAT_MATH_GPU_REDUCE_F32_MAX ||
         input_buffer->runtime != pipeline->runtime ||
         status_buffer->runtime != pipeline->runtime ||
         status_buffer->size < sizeof(uint32_t) ||
         input_buffer->size < ((uint64_t)element_count + 1u) * sizeof(uint32_t))
         return FLAT_MATH_GPU_ERROR_ARGUMENT;
+    push_mode = (uint32_t)reduce_op;
     *gpu_status = 0u;
     if (element_count == 0u) {
-        *result = 0.0f;
-        return flat_math_gpu_buffer_read(status_buffer, 0u, gpu_status,
-                                         sizeof(*gpu_status), error_text,
-                                         error_text_size);
+        if (reduce_op == FLAT_MATH_GPU_REDUCE_F32_SUM) {
+            *result = 0.0f;
+            return flat_math_gpu_buffer_read(status_buffer, 0u, gpu_status,
+                                             sizeof(*gpu_status), error_text,
+                                             error_text_size);
+        }
+        return FLAT_MATH_GPU_ERROR_RANGE;
     }
     runtime = pipeline->runtime;
     scratch_words = ((uint64_t)element_count + 255u) / 256u + 1u;
@@ -753,6 +783,7 @@ FlatMathGpuStatus flat_math_gpu_reduce_f32_sum_dispatch(
         bindings[1] = next;
         bindings[2] = status_buffer;
         status = flat_math_gpu_dispatch(pipeline, bindings, 3u, groups, 1u, 1u,
+                                        &push_mode, sizeof(push_mode),
                                         error_text, error_text_size);
         if (status != FLAT_MATH_GPU_OK) goto done;
         current_count = groups;
@@ -769,6 +800,15 @@ done:
     flat_math_gpu_buffer_destroy(scratch_b);
     flat_math_gpu_buffer_destroy(scratch_a);
     return status;
+}
+
+FlatMathGpuStatus flat_math_gpu_reduce_f32_sum_dispatch(
+    FlatMathGpuPipeline *pipeline, FlatMathGpuBuffer *input_buffer,
+    FlatMathGpuBuffer *status_buffer, uint32_t element_count, float *result,
+    uint32_t *gpu_status, char *error_text, uint32_t error_text_size) {
+    return flat_math_gpu_reduce_f32_dispatch(
+        pipeline, input_buffer, status_buffer, element_count,
+        FLAT_MATH_GPU_REDUCE_F32_SUM, result, gpu_status, error_text, error_text_size);
 }
 
 /* Reports whether the selected device supports shaderFloat64 and the runtime

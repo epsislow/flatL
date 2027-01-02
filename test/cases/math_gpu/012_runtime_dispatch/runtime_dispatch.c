@@ -29,14 +29,16 @@ int main(int argc, char **argv) {
     if (status != FLAT_MATH_GPU_OK) goto failed;
     status = flat_math_gpu_buffer_create(runtime, sizeof(out), FLAT_MATH_GPU_BUFFER_STORAGE, &output, error, sizeof(error));
     if (status != FLAT_MATH_GPU_OK) goto failed;
-    status = flat_math_gpu_pipeline_create(runtime, spirv, (uint64_t)length, 2, &pipeline, error, sizeof(error));
+    status = flat_math_gpu_pipeline_create(runtime, spirv, (uint64_t)length, 2u, 0u,
+        &pipeline, error, sizeof(error));
     if (status != FLAT_MATH_GPU_OK) goto failed;
     bindings[0] = input; bindings[1] = output;
     for (round = 0; round < 8; ++round) {
         for (i = 0; i < 257; ++i) in[i] = i * 3u + 7u + round * 11u;
         status = flat_math_gpu_buffer_write(input, 0, in, sizeof(in), error, sizeof(error));
         if (status != FLAT_MATH_GPU_OK) goto failed;
-        status = flat_math_gpu_dispatch(pipeline, bindings, 2, 5, 1, 1, error, sizeof(error));
+        status = flat_math_gpu_dispatch(pipeline, bindings, 2u, 5u, 1u, 1u, NULL, 0u,
+            error, sizeof(error));
         if (status != FLAT_MATH_GPU_OK) goto failed;
         status = flat_math_gpu_buffer_read(output, 0, out, sizeof(out), error, sizeof(error));
         if (status != FLAT_MATH_GPU_OK) goto failed;

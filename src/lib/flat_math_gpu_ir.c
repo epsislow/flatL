@@ -65,8 +65,16 @@ static int atom(Parser *p) {
             size_t name_len = (size_t)(p->p - start);
             int argument, id;
             FlatMathGpuIrNode call;
-            if (!((name_len == 3 && memcmp(start, "sum", 3) == 0) ||
-                  (name_len == 5 && memcmp(start, "count", 5) == 0))) {
+            FlatMathGpuIrOp agg_op;
+            if (name_len == 3 && memcmp(start, "sum", 3) == 0)
+                agg_op = FLAT_MATH_GPU_IR_CALL_SUM;
+            else if (name_len == 3 && memcmp(start, "min", 3) == 0)
+                agg_op = FLAT_MATH_GPU_IR_CALL_MIN;
+            else if (name_len == 3 && memcmp(start, "max", 3) == 0)
+                agg_op = FLAT_MATH_GPU_IR_CALL_MAX;
+            else if (name_len == 5 && memcmp(start, "count", 5) == 0)
+                agg_op = FLAT_MATH_GPU_IR_CALL_COUNT;
+            else {
                 p->err = FLAT_MATH_GPU_IR_SYNTAX;
                 return -1;
             }
@@ -77,7 +85,7 @@ static int atom(Parser *p) {
             if (*p->p != ')') { p->err = FLAT_MATH_GPU_IR_SYNTAX; return -1; }
             p->p++;
             memset(&call, 0, sizeof call);
-            call.op = name_len == 3 ? FLAT_MATH_GPU_IR_CALL_SUM : FLAT_MATH_GPU_IR_CALL_COUNT;
+            call.op = agg_op;
             call.left = argument;
             call.right = -1;
             call.text = NULL;

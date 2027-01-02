@@ -45,7 +45,7 @@ int main(void) {
                                          &params_buffer, error, sizeof(error));
     if (status != FLAT_MATH_GPU_OK) goto failed;
     status = flat_math_gpu_pipeline_create(runtime, flat_math_gpu_add_s32_spv,
-                                           flat_math_gpu_add_s32_spv_size, 4,
+                                           flat_math_gpu_add_s32_spv_size, 4u, 0u,
                                            &pipeline, error, sizeof(error));
     if (status != FLAT_MATH_GPU_OK) goto failed;
 
@@ -70,7 +70,8 @@ int main(void) {
     status = flat_math_gpu_buffer_write(params_buffer, 0, &params, sizeof(params), error, sizeof(error));
     if (status != FLAT_MATH_GPU_OK) goto failed;
 
-    status = flat_math_gpu_dispatch(pipeline, bindings, 4, 5, 1, 1, error, sizeof(error));
+    status = flat_math_gpu_dispatch(pipeline, bindings, 4u, 5u, 1u, 1u, NULL, 0u,
+        error, sizeof(error));
     if (status != FLAT_MATH_GPU_OK) goto failed;
     status = flat_math_gpu_buffer_read(output, 0, result, sizeof(result), error, sizeof(error));
     if (status != FLAT_MATH_GPU_OK) goto failed;

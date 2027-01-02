@@ -73,8 +73,14 @@ void flat_math_gpu_buffer_destroy(FlatMathGpuBuffer *buffer);
  * one storage-buffer descriptor at each binding 0..binding_count-1. */
 FlatMathGpuStatus flat_math_gpu_pipeline_create(
     FlatMathGpuRuntime *runtime, const uint32_t *spirv, uint64_t spirv_size,
-    uint32_t binding_count, FlatMathGpuPipeline **out,
-    char *error_text, uint32_t error_text_size);
+    uint32_t binding_count, uint32_t push_constant_size,
+    FlatMathGpuPipeline **out, char *error_text, uint32_t error_text_size);
+
+typedef enum {
+    FLAT_MATH_GPU_REDUCE_F32_SUM = 0,
+    FLAT_MATH_GPU_REDUCE_F32_MIN = 1,
+    FLAT_MATH_GPU_REDUCE_F32_MAX = 2
+} FlatMathGpuReduceF32Op;
 void flat_math_gpu_pipeline_destroy(FlatMathGpuPipeline *pipeline);
 
 /* Binds one buffer per descriptor and submits a compute dispatch. This call
@@ -82,6 +88,7 @@ void flat_math_gpu_pipeline_destroy(FlatMathGpuPipeline *pipeline);
 FlatMathGpuStatus flat_math_gpu_dispatch(
     FlatMathGpuPipeline *pipeline, FlatMathGpuBuffer *const *buffers,
     uint32_t buffer_count, uint32_t groups_x, uint32_t groups_y, uint32_t groups_z,
+    const void *push_constants, uint32_t push_constant_size,
     char *error_text, uint32_t error_text_size);
 
 /* Runs the hierarchical F32 SUM shader until one scalar remains. input_buffer
@@ -89,6 +96,12 @@ FlatMathGpuStatus flat_math_gpu_dispatch(
  * must be a zero-initialized uint32 storage buffer. The helper allocates two
  * GPU-visible scratch buffers and reads back only the final float.
  * The supplied pipeline must have the reduce_f32 shader's 3 bindings. */
+FlatMathGpuStatus flat_math_gpu_reduce_f32_dispatch(
+    FlatMathGpuPipeline *pipeline, FlatMathGpuBuffer *input_buffer,
+    FlatMathGpuBuffer *status_buffer, uint32_t element_count,
+    FlatMathGpuReduceF32Op reduce_op, float *result, uint32_t *gpu_status,
+    char *error_text, uint32_t error_text_size);
+
 FlatMathGpuStatus flat_math_gpu_reduce_f32_sum_dispatch(
     FlatMathGpuPipeline *pipeline, FlatMathGpuBuffer *input_buffer,
     FlatMathGpuBuffer *status_buffer, uint32_t element_count, float *result,

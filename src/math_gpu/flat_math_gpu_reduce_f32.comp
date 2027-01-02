@@ -1,10 +1,12 @@
 #version 450
 
-/* One hierarchical reduction pass for F32 SUM.
- * Input and output buffers use a uint count header followed by float bit patterns.
- * Each workgroup emits one partial sum; the host repeats this shader until one
- * value remains. No element data is read back between passes. */
+/* Hierarchical F32 reduction: SUM (0), MIN (1), or MAX (2) via push constant.
+ * Input/output: uint count header followed by float bit patterns. */
 layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(push_constant) uniform ReduceMode {
+    uint mode;
+} reduce_mode;
 
 layout(std430, set = 0, binding = 0) readonly buffer InputValues {
     uint words[];
@@ -16,38 +18,53 @@ layout(std430, set = 0, binding = 2) buffer Status {
     uint value;
 } status_data;
 
-shared float lane_sum[256];
+shared float lane_val[256];
+
+float identity_value(void) {
+    if (reduce_mode.mode == 0u)
+        return 0.0;
+    if (reduce_mode.mode == 1u)
+        return uintBitsToFloat(0x7f800000u); /* +inf */
+    return uintBitsToFloat(0xff800000u); /* -inf */
+}
+
+float combine(float a, float b) {
+    if (reduce_mode.mode == 0u) {
+        float next_sum = a + b;
+        if (isnan(next_sum) || isinf(next_sum))
+            atomicOr(status_data.value, 1u);
+        return next_sum;
+    }
+    if (reduce_mode.mode == 1u)
+        return min(a, b);
+    return max(a, b);
+}
 
 void main() {
     uint lane = gl_LocalInvocationID.x;
     uint index = gl_WorkGroupID.x * 256u + lane;
     uint count = input_data.words[0];
-    float value = 0.0;
+    float value = identity_value();
 
     if (index < count) {
         value = uintBitsToFloat(input_data.words[index + 1u]);
         if (isnan(value) || isinf(value)) {
             atomicOr(status_data.value, 1u);
-            value = 0.0;
+            value = identity_value();
         }
     }
-    lane_sum[lane] = value;
+    lane_val[lane] = value;
     barrier();
 
     for (uint stride = 128u; stride > 0u; stride >>= 1u) {
-        if (lane < stride) {
-            float next_sum = lane_sum[lane] + lane_sum[lane + stride];
-            if (isnan(next_sum) || isinf(next_sum)) {
-                atomicOr(status_data.value, 1u);
-            }
-            lane_sum[lane] = next_sum;
-        }
+        if (lane < stride)
+            lane_val[lane] = combine(lane_val[lane], lane_val[lane + stride]);
         barrier();
     }
 
     if (lane == 0u) {
         if (gl_WorkGroupID.x == 0u)
             output_data.words[0] = gl_NumWorkGroups.x;
-        output_data.words[gl_WorkGroupID.x + 1u] = floatBitsToUint(lane_sum[0]);
+        output_data.words[gl_WorkGroupID.x + 1u] = floatBitsToUint(lane_val[0]);
     }
 }
