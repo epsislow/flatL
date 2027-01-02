@@ -1,0 +1,11 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  a:u32[] = [1:u32, 2:u32]
+  b:u32[] = [10:u32, 4:u32]
+  c:u32[] = [7:u32, 9:u32, 2:u32]
+  result = mg.calc('sum(a) + max(b) - min(c)')
+  result == 11:u32
+  out.outln('math_gpu-scalar-sum-max-min-compose-u32-ok')
+  OK

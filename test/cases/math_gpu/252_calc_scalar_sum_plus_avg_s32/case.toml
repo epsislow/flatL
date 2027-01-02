@@ -1,0 +1,9 @@
+suite = "math_gpu"
+id = 252
+desc = "math_gpu.calc composes S32 sum and avg reductions"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "math_gpu-scalar-sum-plus-avg-s32-ok"

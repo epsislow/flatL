@@ -1,0 +1,10 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  values:s32[] = [5:s32, 2:s32, 8:s32]
+  offset:s32 = 3:s32
+  result = mg.calc('min(values - offset)')
+  result == -1:s32
+  out.outln('math_gpu-scalar-min-broadcast-s32-ok')
+  OK

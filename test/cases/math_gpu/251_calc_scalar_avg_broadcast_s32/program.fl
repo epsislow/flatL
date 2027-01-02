@@ -1,0 +1,10 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  values:s32[] = [10:s32, 20:s32, 30:s32]
+  offset:s32 = 5:s32
+  result = mg.calc('avg(values - offset)')
+  result == 15:s32
+  out.outln('math_gpu-scalar-avg-broadcast-s32-ok')
+  OK

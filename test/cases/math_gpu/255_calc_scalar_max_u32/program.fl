@@ -1,0 +1,9 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  values:u32[] = [5:u32, 2:u32, 8:u32]
+  result = mg.calc('max(values)')
+  result == 8:u32
+  out.outln('math_gpu-scalar-max-u32-ok')
+  OK

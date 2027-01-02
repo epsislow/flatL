@@ -101,8 +101,10 @@ reductions run on the GPU. Current milestone coverage:
 - F32 element-wise arguments and `sum` / `min` / `max` / `avg` / `count`.
 - F64 aggregates on `calc()` (`#236`–`#239`): same operators on `f64[]`, gated with
   `mods = "gpu:f64"`; without `shaderFloat64`, `#239` expects `math_gpu.calc.gpu_unsupported`.
-- S32 aggregates (step 1): `sum` / `count`, broadcast, and composed glue (`#240`–`#243`);
-  see plan §15.7 for `min` / `max` / `avg` and wider integer kinds.
+- S32 aggregates: step 1 `#240`–`#243` (`sum` / `count`, broadcast, glue); step 2
+  `#244`–`#253` (`min` / `max` / `avg`, empty-list rules, multi-reduction compose).
+- U32 aggregates (step 3): `#254`–`#259` — same operators on `u32[]` using the i32 reduce
+  shader with unsigned mode; next: narrow kinds — plan §15.7.
 - `avg` uses the GPU `sum` reduction, then divides by the list length on the host
   (parallel sum order may differ slightly from sequential mean within normal `f32` tolerance).
 - Empty list: `sum` and `count` → `0`; `min`, `max`, and `avg` → range error (`#228`, `#235`).

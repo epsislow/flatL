@@ -1,0 +1,9 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  values:u32[] = [10:u32, 20:u32, 30:u32]
+  result = mg.calc('avg(values)')
+  result == 20:u32
+  out.outln('math_gpu-scalar-avg-u32-ok')
+  OK

@@ -1,0 +1,6 @@
+use native math_gpu with mg
+
+#main
+  empty:s32[] = []
+  mg.calc('avg(empty)')
+  OK

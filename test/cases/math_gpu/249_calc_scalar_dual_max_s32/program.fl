@@ -1,0 +1,11 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  left:s32[] = [2:s32, 8:s32, 4:s32]
+  right:s32[] = [5:s32, 3:s32, 6:s32]
+  adjust:s32 = 1:s32
+  result = mg.calc('max(left) + max(right) + adjust')
+  result == 15:s32
+  out.outln('math_gpu-scalar-dual-max-s32-ok')
+  OK
