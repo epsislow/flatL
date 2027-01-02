@@ -103,6 +103,7 @@ reductions run on the GPU. Current milestone coverage:
 - Scalar broadcast inside one reduction argument (e.g. `sum(values - offset)`).
 - Multiple independent reductions may use lists of different lengths; arithmetic
   between reduction results is evaluated on the host in F32 (`count` is coerced).
+  Examples: two `max`/`min` calls, or `sum + max - min` in one expression (`#229`–`#231`).
 - Within one reduction argument, all lists must have the same length (`#224`).
 - Scalar-only reduction arguments are rejected (`#223`).
 - `sum` + `count` may appear in the same expression (`#221`).

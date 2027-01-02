@@ -1,0 +1,11 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  values:f32[] = [2.0:f32, 5.0:f32]
+  rate:f32 = 0.5:f32
+  cap:f32[] = [3.0:f32, 10.0:f32]
+  result = mg.calc('min(values * rate) + max(cap)')
+  result == 11.0:f32
+  out.outln('math_gpu-scalar-min-max-expr-glue-f32-ok')
+  OK
