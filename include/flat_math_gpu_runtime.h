@@ -84,6 +84,16 @@ FlatMathGpuStatus flat_math_gpu_dispatch(
     uint32_t buffer_count, uint32_t groups_x, uint32_t groups_y, uint32_t groups_z,
     char *error_text, uint32_t error_text_size);
 
+/* Runs the hierarchical F32 SUM shader until one scalar remains. input_buffer
+ * must contain [uint32 count][count float bit patterns], and status_buffer
+ * must be a zero-initialized uint32 storage buffer. The helper allocates two
+ * GPU-visible scratch buffers and reads back only the final float.
+ * The supplied pipeline must have the reduce_f32 shader's 3 bindings. */
+FlatMathGpuStatus flat_math_gpu_reduce_f32_sum_dispatch(
+    FlatMathGpuPipeline *pipeline, FlatMathGpuBuffer *input_buffer,
+    FlatMathGpuBuffer *status_buffer, uint32_t element_count, float *result,
+    char *error_text, uint32_t error_text_size);
+
 /* Waits for outstanding queue work, then destroys all owned Vulkan objects. */
 void flat_math_gpu_runtime_destroy(FlatMathGpuRuntime *runtime);
 
