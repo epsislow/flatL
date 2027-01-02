@@ -2277,7 +2277,8 @@ $(TEST_BIN): $(WSS_NATIVE_CLIENT_OBJ) $(WSS_NATIVE_CLIENT_TEST_OBJ)
 # host executable artifacts under bin/test-cc so repeated suite runs only
 # rebuild changed inputs. Include compiler identities and this Makefile in the
 # key; changing flags or build rules therefore selects a fresh cache directory.
-MATH_GPU_CXX ?= clang++
+# Prefer clang++ when present; Ubuntu/WSL often ship only g++ (override: MATH_GPU_CXX=…).
+MATH_GPU_CXX ?= $(shell command -v clang++ 2>/dev/null || command -v g++ 2>/dev/null || echo clang++)
 MATH_GPU_CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra
 MATH_GPU_GLSLANG ?= glslangValidator
 MATH_GPU_TEST_CONFIG_KEY := $(shell { printf '%s\n' '$(CC)|$(CPPFLAGS)|$(CFLAGS)|$(MATH_GPU_CXX)|$(MATH_GPU_CXXFLAGS)|$(LDFLAGS)|$(MATH_GPU_GLSLANG)|$$( $(MATH_GPU_CXX) --version 2>/dev/null | head -1 )|$$( $(MATH_GPU_GLSLANG) --version 2>/dev/null | head -1 )'; cksum Makefile; } | cksum | awk '{print $$1 "_" $$2}')
