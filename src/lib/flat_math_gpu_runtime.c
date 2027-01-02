@@ -811,6 +811,88 @@ FlatMathGpuStatus flat_math_gpu_reduce_f32_sum_dispatch(
         FLAT_MATH_GPU_REDUCE_F32_SUM, result, gpu_status, error_text, error_text_size);
 }
 
+FlatMathGpuStatus flat_math_gpu_reduce_f64_dispatch(
+    FlatMathGpuPipeline *pipeline, FlatMathGpuBuffer *input_buffer,
+    FlatMathGpuBuffer *status_buffer, uint32_t element_count,
+    FlatMathGpuReduceF64Op reduce_op, double *result, uint32_t *gpu_status,
+    char *error_text, uint32_t error_text_size) {
+    uint32_t push_mode;
+    FlatMathGpuBuffer *scratch_a = NULL;
+    FlatMathGpuBuffer *scratch_b = NULL;
+    FlatMathGpuBuffer *current;
+    FlatMathGpuBuffer *next;
+    FlatMathGpuBuffer *bindings[3];
+    FlatMathGpuRuntime *runtime;
+    uint64_t scratch_words;
+    uint64_t scratch_bytes;
+    uint32_t current_count;
+    uint32_t result_pair[2];
+    FlatMathGpuStatus status;
+
+    if (error_text && error_text_size) error_text[0] = '\0';
+    if (!pipeline || !input_buffer || !status_buffer || !result || !gpu_status ||
+        pipeline->binding_count != 3u || pipeline->push_constant_size != sizeof(uint32_t) ||
+        reduce_op > FLAT_MATH_GPU_REDUCE_F64_MAX ||
+        input_buffer->runtime != pipeline->runtime ||
+        status_buffer->runtime != pipeline->runtime ||
+        status_buffer->size < sizeof(uint32_t) ||
+        input_buffer->size < ((uint64_t)element_count * 2u + 1u) * sizeof(uint32_t))
+        return FLAT_MATH_GPU_ERROR_ARGUMENT;
+    push_mode = (uint32_t)reduce_op;
+    *gpu_status = 0u;
+    if (element_count == 0u) {
+        if (reduce_op == FLAT_MATH_GPU_REDUCE_F64_SUM) {
+            *result = 0.0;
+            return flat_math_gpu_buffer_read(status_buffer, 0u, gpu_status,
+                                             sizeof(*gpu_status), error_text,
+                                             error_text_size);
+        }
+        return FLAT_MATH_GPU_ERROR_RANGE;
+    }
+    runtime = pipeline->runtime;
+    scratch_words = ((uint64_t)element_count + 255u) / 256u;
+    scratch_words = scratch_words * 2u + 1u;
+    if (scratch_words > UINT64_MAX / sizeof(uint32_t))
+        return FLAT_MATH_GPU_ERROR_RANGE;
+    scratch_bytes = scratch_words * sizeof(uint32_t);
+    status = flat_math_gpu_buffer_create(runtime, scratch_bytes,
+        FLAT_MATH_GPU_BUFFER_STORAGE | FLAT_MATH_GPU_BUFFER_TRANSFER_SRC |
+        FLAT_MATH_GPU_BUFFER_TRANSFER_DST, &scratch_a, error_text, error_text_size);
+    if (status != FLAT_MATH_GPU_OK) goto done_f64;
+    status = flat_math_gpu_buffer_create(runtime, scratch_bytes,
+        FLAT_MATH_GPU_BUFFER_STORAGE | FLAT_MATH_GPU_BUFFER_TRANSFER_SRC |
+        FLAT_MATH_GPU_BUFFER_TRANSFER_DST, &scratch_b, error_text, error_text_size);
+    if (status != FLAT_MATH_GPU_OK) goto done_f64;
+
+    current = input_buffer;
+    next = scratch_a;
+    current_count = element_count;
+    do {
+        uint32_t groups = (uint32_t)(((uint64_t)current_count + 255u) / 256u);
+        bindings[0] = current;
+        bindings[1] = next;
+        bindings[2] = status_buffer;
+        status = flat_math_gpu_dispatch(pipeline, bindings, 3u, groups, 1u, 1u,
+                                        &push_mode, sizeof(push_mode),
+                                        error_text, error_text_size);
+        if (status != FLAT_MATH_GPU_OK) goto done_f64;
+        current_count = groups;
+        current = next;
+        next = (next == scratch_a) ? scratch_b : scratch_a;
+    } while (current_count > 1u);
+
+    status = flat_math_gpu_buffer_read(current, sizeof(uint32_t), result_pair,
+                                       sizeof(result_pair), error_text, error_text_size);
+    if (status != FLAT_MATH_GPU_OK) goto done_f64;
+    memcpy(result, result_pair, sizeof(double));
+    status = flat_math_gpu_buffer_read(status_buffer, 0u, gpu_status,
+                                       sizeof(*gpu_status), error_text, error_text_size);
+done_f64:
+    flat_math_gpu_buffer_destroy(scratch_b);
+    flat_math_gpu_buffer_destroy(scratch_a);
+    return status;
+}
+
 /* Reports whether the selected device supports shaderFloat64 and the runtime
  * enabled that feature when creating its logical device. */
 int flat_math_gpu_runtime_supports_float64(const FlatMathGpuRuntime *runtime) {

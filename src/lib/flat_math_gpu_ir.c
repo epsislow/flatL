@@ -72,6 +72,8 @@ static int atom(Parser *p) {
                 agg_op = FLAT_MATH_GPU_IR_CALL_MIN;
             else if (name_len == 3 && memcmp(start, "max", 3) == 0)
                 agg_op = FLAT_MATH_GPU_IR_CALL_MAX;
+            else if (name_len == 3 && memcmp(start, "avg", 3) == 0)
+                agg_op = FLAT_MATH_GPU_IR_CALL_AVG;
             else if (name_len == 5 && memcmp(start, "count", 5) == 0)
                 agg_op = FLAT_MATH_GPU_IR_CALL_COUNT;
             else {

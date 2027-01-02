@@ -1,0 +1,5 @@
+use native math_gpu with mg
+
+#main
+  values:f64[] = [1.0:f64, 2.0:f64]
+  mg.calc('sum(values)')

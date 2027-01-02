@@ -1,0 +1,10 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  a:f32[] = [1.0:f32, 3.0:f32]
+  b:f32[] = [2.0:f32, 4.0:f32, 6.0:f32]
+  result = mg.calc('sum(a) + avg(b)')
+  result == 8.0:f32
+  out.outln('math_gpu-scalar-sum-plus-avg-f32-ok')
+  OK

@@ -1,0 +1,78 @@
+#version 450
+#extension GL_ARB_gpu_shader_fp64 : require
+
+/* Hierarchical F64 reduction: SUM (0), MIN (1), or MAX (2) via push constant.
+ * Buffer layout: uint count, then count doubles as uvec2 bit patterns. */
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(push_constant) uniform ReduceMode {
+    uint mode;
+} reduce_mode;
+
+layout(std430, set = 0, binding = 0) readonly buffer InputValues {
+    uint words[];
+} input_data;
+layout(std430, set = 0, binding = 1) buffer PartialSums {
+    uint words[];
+} output_data;
+layout(std430, set = 0, binding = 2) buffer Status {
+    uint value;
+} status_data;
+
+shared double lane_val[256];
+
+double load_input(uint index) {
+    uint base = 1u + index * 2u;
+    return packDouble2x32(uvec2(input_data.words[base], input_data.words[base + 1u]));
+}
+
+double identity_value(void) {
+    if (reduce_mode.mode == 0u)
+        return 0.0;
+    if (reduce_mode.mode == 1u)
+        return packDouble2x32(uvec2(0u, 0x7ff00000u));
+    return packDouble2x32(uvec2(0u, 0xfff00000u));
+}
+
+double combine(double a, double b) {
+    if (reduce_mode.mode == 0u) {
+        double next_sum = a + b;
+        if (isnan(next_sum) || isinf(next_sum))
+            atomicOr(status_data.value, 1u);
+        return next_sum;
+    }
+    if (reduce_mode.mode == 1u)
+        return min(a, b);
+    return max(a, b);
+}
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint index = gl_WorkGroupID.x * 256u + lane;
+    uint count = input_data.words[0];
+    double value = identity_value();
+
+    if (index < count) {
+        value = load_input(index);
+        if (isnan(value) || isinf(value)) {
+            atomicOr(status_data.value, 1u);
+            value = identity_value();
+        }
+    }
+    lane_val[lane] = value;
+    barrier();
+
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (lane < stride)
+            lane_val[lane] = combine(lane_val[lane], lane_val[lane + stride]);
+        barrier();
+    }
+
+    if (lane == 0u) {
+        uvec2 bits = unpackDouble2x32(lane_val[0]);
+        if (gl_WorkGroupID.x == 0u)
+            output_data.words[0] = gl_NumWorkGroups.x;
+        output_data.words[1u + gl_WorkGroupID.x * 2u] = bits.x;
+        output_data.words[2u + gl_WorkGroupID.x * 2u] = bits.y;
+    }
+}

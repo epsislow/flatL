@@ -1,0 +1,9 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  values:f64[] = [1.5:f64, 2.0:f64, 3.25:f64]
+  result = mg.calc('max(values) - min(values)')
+  result == 1.75:f64
+  out.outln('math_gpu-scalar-min-max-f64-ok')
+  OK

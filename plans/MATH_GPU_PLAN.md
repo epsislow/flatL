@@ -355,4 +355,6 @@ Reuse the existing `calc_list()` foundations rather than creating a second indep
 
 The first implementation milestone should be a minimal vertical slice: `sum(list)` and `count(list)` using the existing typed input/dispatch/status infrastructure, followed by scalar broadcast (`sum(list - scalar)`). Do not start with the full nested-reduction grammar or all aggregate operators at once.
 
-**Status (F32 slice):** `sum`/`min`/`max`/`count`, scalar broadcast, multiple independent reductions, composed scalar glue, empty-list rules, and rejection of scalar-only reduction arguments are covered by `test/cases/math_gpu` cases `#214`–`#228`. Arithmetic between reduction results is host-side F32 glue for now; `avg` and F64 aggregates are not yet implemented on `calc()`.
+**Status (F32 slice):** `sum`/`min`/`max`/`avg`/`count`, scalar broadcast, multiple independent reductions, composed scalar glue, empty-list rules, and rejection of scalar-only reduction arguments are covered by `test/cases/math_gpu` cases `#214`–`#235`. `avg` is implemented as GPU `sum` plus host divide-by-length; arithmetic between reduction results is host-side F32 glue.
+
+**Status (F64 slice):** the same aggregate set on `f64[]` uses `flat_math_gpu_reduce_f64` for `sum`/`min`/`max`, F64 RPN for element-wise arguments, host-side F64 glue, and the same `avg` / `count` / empty-list rules. Cases `#236`–`#239` cover happy paths (`mods = "gpu:f64"`) and `gpu_unsupported` without `shaderFloat64` (`mods_absent = "gpu:f64"`).
