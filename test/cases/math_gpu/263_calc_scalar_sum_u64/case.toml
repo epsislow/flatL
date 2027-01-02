@@ -1,0 +1,10 @@
+suite = "math_gpu"
+id = 263
+desc = "math_gpu.calc scalar U64 SUM reduction on the GPU"
+mods = "gpu:u64"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "math_gpu-scalar-sum-u64-ok"

@@ -1,0 +1,10 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  values:s64[] = [10:s64, 20:s64, 30:s64]
+  offset:s64 = 5:s64
+  result = mg.calc('sum(values - offset)')
+  result == 45:s64
+  out.outln('math_gpu-scalar-sum-broadcast-s64-ok')
+  OK

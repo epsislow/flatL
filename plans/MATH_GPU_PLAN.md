@@ -365,4 +365,6 @@ Integer `calc()` aggregates reuse the same grammar (`sum` / `min` / `max` / `avg
 
 **Status (S32 slice, step 2):** `min` / `max` / `avg`, empty-list rules, broadcast, and multi-reduction glue on `s32[]` — cases `#244`–`#253`.
 
-**Status (U32 slice, step 3):** same aggregate set on `u32[]` via `flat_math_gpu_reduce_i32` with unsigned push-constant semantics, shared width-32 validation/eval, and host glue — cases `#254`–`#259`. Next: narrow integer kinds; then (4) S64/U64 aggregates gated on `shaderInt64`, with `mods_absent` regressions analogous to `#239`. `avg` on integers is GPU `sum` plus exact integer division by length on the host unless widened later.
+**Status (U32 slice, step 3):** same aggregate set on `u32[]` via `flat_math_gpu_reduce_i32` with unsigned push-constant semantics, shared width-32 validation/eval, and host glue — cases `#254`–`#259`.
+
+**Status (S64/U64 slice, step 4):** `flat_math_gpu_reduce_i64` (shaderInt64), typed64 RPN for element-wise arguments (`calc_try_gpu_rpn64` with aggregate `root_override`), width-64 validation/eval, host glue — cases `#260`–`#265` (`mods = "gpu:s64"` / `gpu:u64`); `#266` documents `gpu_unsupported` without `shaderInt64` (`mods_absent = "gpu:s64"`). Next: narrow integer kinds. `avg` on integers is GPU `sum` plus exact integer division by length on the host unless widened later.

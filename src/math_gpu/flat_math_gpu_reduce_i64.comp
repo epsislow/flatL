@@ -1,0 +1,114 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+/* Hierarchical 64-bit integer reduction. Layout matches F64 reduce: uint count,
+ * then count uint64 values as uvec2 bit patterns. Push: mode (SUM/MIN/MAX), is_unsigned. */
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(push_constant) uniform ReduceMode {
+    uint mode;
+    uint is_unsigned;
+} reduce_mode;
+
+layout(std430, set = 0, binding = 0) readonly buffer InputValues {
+    uint words[];
+} input_data;
+layout(std430, set = 0, binding = 1) buffer PartialSums {
+    uint words[];
+} output_data;
+layout(std430, set = 0, binding = 2) buffer Status {
+    uint value;
+} status_data;
+
+shared uint64_t lane_u[256];
+shared int64_t lane_s[256];
+
+uint64_t load_u(uint index) {
+    uint base = 1u + index * 2u;
+    return packUint2x32(uvec2(input_data.words[base], input_data.words[base + 1u]));
+}
+
+uint64_t identity_u(void) {
+    if (reduce_mode.mode == 0u)
+        return uint64_t(0);
+    if (reduce_mode.mode == 1u)
+        return uint64_t(0xfffffffffffffffful);
+    return uint64_t(0);
+}
+
+int64_t identity_s(void) {
+    if (reduce_mode.mode == 0u)
+        return int64_t(0);
+    if (reduce_mode.mode == 1u)
+        return int64_t(9223372036854775807l);
+    return int64_t(-9223372036854775807l - 1l);
+}
+
+uint64_t combine_u(uint64_t a, uint64_t b) {
+    if (reduce_mode.mode == 0u) {
+        uint64_t r = a + b;
+        if (r < a)
+            atomicOr(status_data.value, 1u);
+        return r;
+    }
+    if (reduce_mode.mode == 1u)
+        return min(a, b);
+    return max(a, b);
+}
+
+int64_t combine_s(int64_t a, int64_t b) {
+    const int64_t minv = int64_t(-9223372036854775807l - 1l);
+    const int64_t maxv = int64_t(9223372036854775807l);
+    if (reduce_mode.mode == 0u) {
+        if ((b > 0 && a > maxv - b) || (b < 0 && a < minv - b))
+            atomicOr(status_data.value, 1u);
+        return a + b;
+    }
+    if (reduce_mode.mode == 1u)
+        return min(a, b);
+    return max(a, b);
+}
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint index = gl_WorkGroupID.x * 256u + lane;
+    uint count = input_data.words[0];
+
+    if (reduce_mode.is_unsigned != 0u) {
+        uint64_t value = identity_u();
+        if (index < count)
+            value = load_u(index);
+        lane_u[lane] = value;
+        barrier();
+        for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+            if (lane < stride)
+                lane_u[lane] = combine_u(lane_u[lane], lane_u[lane + stride]);
+            barrier();
+        }
+        if (lane == 0u) {
+            uvec2 bits = unpackUint2x32(lane_u[0]);
+            if (gl_WorkGroupID.x == 0u)
+                output_data.words[0] = gl_NumWorkGroups.x;
+            output_data.words[1u + gl_WorkGroupID.x * 2u] = bits.x;
+            output_data.words[2u + gl_WorkGroupID.x * 2u] = bits.y;
+        }
+    } else {
+        int64_t value = identity_s();
+        if (index < count)
+            value = int64_t(load_u(index));
+        lane_s[lane] = value;
+        barrier();
+        for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+            if (lane < stride)
+                lane_s[lane] = combine_s(lane_s[lane], lane_s[lane + stride]);
+            barrier();
+        }
+        if (lane == 0u) {
+            uvec2 bits = unpackUint2x32(uint64_t(lane_s[0]));
+            if (gl_WorkGroupID.x == 0u)
+                output_data.words[0] = gl_NumWorkGroups.x;
+            output_data.words[1u + gl_WorkGroupID.x * 2u] = bits.x;
+            output_data.words[2u + gl_WorkGroupID.x * 2u] = bits.y;
+        }
+    }
+}

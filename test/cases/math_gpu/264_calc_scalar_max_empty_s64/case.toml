@@ -1,0 +1,10 @@
+suite = "math_gpu"
+id = 264
+desc = "math_gpu.calc S64 max over an empty list reports range error"
+mods = "gpu:s64"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 1
+stderr_contains = "math_gpu.calc.range"

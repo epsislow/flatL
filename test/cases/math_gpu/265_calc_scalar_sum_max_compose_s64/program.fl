@@ -1,0 +1,11 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  a:s64[] = [1:s64, 2:s64]
+  b:s64[] = [10:s64, 4:s64]
+  c:s64[] = [7:s64, 9:s64, 2:s64]
+  result = mg.calc('sum(a) + max(b) - min(c)')
+  result == 11:s64
+  out.outln('math_gpu-scalar-sum-max-compose-s64-ok')
+  OK

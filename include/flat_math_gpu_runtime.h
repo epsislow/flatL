@@ -136,6 +136,12 @@ FlatMathGpuStatus flat_math_gpu_reduce_i32_dispatch(
     FlatMathGpuReduceI32Op reduce_op, int is_unsigned, int32_t *result,
     uint32_t *gpu_status, char *error_text, uint32_t error_text_size);
 
+FlatMathGpuStatus flat_math_gpu_reduce_i64_dispatch(
+    FlatMathGpuPipeline *pipeline, FlatMathGpuBuffer *input_buffer,
+    FlatMathGpuBuffer *status_buffer, uint32_t element_count,
+    FlatMathGpuReduceI32Op reduce_op, int is_unsigned, int64_t *result,
+    uint32_t *gpu_status, char *error_text, uint32_t error_text_size);
+
 /* Waits for outstanding queue work, then destroys all owned Vulkan objects. */
 void flat_math_gpu_runtime_destroy(FlatMathGpuRuntime *runtime);
 

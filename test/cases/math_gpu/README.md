@@ -84,8 +84,11 @@ Each `case.toml` may declare capability gates read from `bin/flvm --gpuflags`:
 
 - `mods = "gpu:f64"` — skip the case when `shaderFloat64` is not available
   (typical on some Android/Termux devices).
+- `mods = "gpu:s64"` / `mods = "gpu:u64"` — skip when `shaderInt64` is not available.
 - `mods_absent = "gpu:f64"` — skip when `shaderFloat64` **is** available, for
   cases that document the no-F64 GPU gap (for example lossy integer-to-F64 RPN).
+- `mods_absent = "gpu:s64"` — skip when `shaderInt64` **is** available, for cases
+  such as `#266` that document the no-int64 aggregate gap.
 
 Strict `calc_list` (without the `lossy` tag) rejects some F64 promotions with
 `math_gpu.calc.type` on every device; companion cases `#216`/`#217` cover the
@@ -104,7 +107,10 @@ reductions run on the GPU. Current milestone coverage:
 - S32 aggregates: step 1 `#240`–`#243` (`sum` / `count`, broadcast, glue); step 2
   `#244`–`#253` (`min` / `max` / `avg`, empty-list rules, multi-reduction compose).
 - U32 aggregates (step 3): `#254`–`#259` — same operators on `u32[]` using the i32 reduce
-  shader with unsigned mode; next: narrow kinds — plan §15.7.
+  shader with unsigned mode.
+- S64/U64 aggregates (step 4): `#260`–`#265` with `mods = "gpu:s64"` or `gpu:u64`; `#266`
+  expects `gpu_unsupported` without `shaderInt64` (`mods_absent = "gpu:s64"`); next: narrow
+  kinds — plan §15.7.
 - `avg` uses the GPU `sum` reduction, then divides by the list length on the host
   (parallel sum order may differ slightly from sequential mean within normal `f32` tolerance).
 - Empty list: `sum` and `count` → `0`; `min`, `max`, and `avg` → range error (`#228`, `#235`).
