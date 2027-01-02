@@ -1324,12 +1324,20 @@ static int calc_try_gpu_rpn64(
                         nk != FLAT_SLOT_TYPE_S64) return 0;
                 } else if (lk != nk ||
                            (nk != FLAT_SLOT_TYPE_S64 && nk != FLAT_SLOT_TYPE_U64)) return 0;
-            } else if (calc_ir_rpn64_kind(left->type_kind) !=
-                           calc_ir_rpn64_kind(right->type_kind) ||
-                       calc_ir_rpn64_kind(left->type_kind) !=
-                           calc_ir_rpn64_kind(node->type_kind) ||
-                       (calc_ir_rpn64_kind(node->type_kind) != FLAT_SLOT_TYPE_S64 &&
-                        calc_ir_rpn64_kind(node->type_kind) != FLAT_SLOT_TYPE_U64)) return 0;
+            } else {
+                FlatSlotTypeKind lk = calc_ir_rpn64_kind(left->type_kind);
+                FlatSlotTypeKind rk = calc_ir_rpn64_kind(right->type_kind);
+                FlatSlotTypeKind nk = calc_ir_rpn64_kind(node->type_kind);
+                if (lk != rk) {
+                    if (!((lk == FLAT_SLOT_TYPE_S64 && rk == FLAT_SLOT_TYPE_U64) ||
+                          (lk == FLAT_SLOT_TYPE_U64 && rk == FLAT_SLOT_TYPE_S64)) ||
+                        nk != FLAT_SLOT_TYPE_S64 ||
+                        (node->op != FLAT_MATH_GPU_IR_ADD &&
+                         node->op != FLAT_MATH_GPU_IR_SUB &&
+                         node->op != FLAT_MATH_GPU_IR_MUL)) return 0;
+                } else if (lk != nk ||
+                           (nk != FLAT_SLOT_TYPE_S64 && nk != FLAT_SLOT_TYPE_U64)) return 0;
+            }
         }
     }
     if (length <= 0 || (uint64_t)length > UINT32_MAX ||

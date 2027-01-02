@@ -120,6 +120,58 @@ void main() {
             continue;
         }
 
+        /* Mixed S64/U64 arithmetic is evaluated with unsigned magnitudes.
+         * The promoted FlatL result is S64, so validate its exact signed
+         * range before encoding the two's-complement result. */
+        if ((op == 6u || op == 7u || op == 8u) && a.kind != b.kind &&
+            ((a.kind == KIND_S64 && b.kind == KIND_U64) ||
+             (a.kind == KIND_U64 && b.kind == KIND_S64)) &&
+            aux == KIND_S64) {
+            bool a_negative = false, b_negative = false, negative;
+            uint64_t x, y, magnitude = uint64_t(0), limit;
+            if (a.kind == KIND_S64) {
+                a_negative = int64_t(a.bits) < int64_t(0);
+                x = a_negative ? uint64_t(0) - a.bits : a.bits;
+            } else x = a.bits;
+            if (b.kind == KIND_S64) {
+                b_negative = int64_t(b.bits) < int64_t(0);
+                y = b_negative ? uint64_t(0) - b.bits : b.bits;
+            } else y = b.bits;
+
+            if (op == 6u || op == 7u) {
+                if (op == 7u && y != uint64_t(0)) b_negative = !b_negative;
+                negative = a_negative;
+                if (a_negative == b_negative) {
+                    if (x > uint64_t(0xfffffffffffffffful) - y) {
+                        report_error(1u); failed = true; break;
+                    }
+                    magnitude = x + y;
+                } else if (x >= y) {
+                    magnitude = x - y;
+                    negative = a_negative;
+                } else {
+                    magnitude = y - x;
+                    negative = b_negative;
+                }
+            } else {
+                negative = (a_negative != b_negative);
+                if (y != uint64_t(0) && x > uint64_t(0x8000000000000000ul) / y) {
+                    report_error(1u); failed = true; break;
+                }
+                magnitude = x * y;
+            }
+            limit = negative ? uint64_t(0x8000000000000000ul)
+                             : uint64_t(0x7ffffffffffffffful);
+            if (magnitude > limit) {
+                report_error(1u); failed = true; break;
+            }
+            r.kind = KIND_S64;
+            r.bits = negative && magnitude != uint64_t(0)
+                ? uint64_t(0) - magnitude : magnitude;
+            stack[sp++] = r;
+            continue;
+        }
+
         /* Mixed S64/U64 modulo is evaluated with unsigned magnitudes so
          * INT64_MIN is safe and no operand is converted through float64.
          * The result contract is S64; floor-mod results outside that range
