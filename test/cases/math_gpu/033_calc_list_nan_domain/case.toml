@@ -1,8 +1,7 @@
 suite = "math_gpu"
 id = 33
-desc = "math_gpu.calc_list reports unsupported for f64 power without shaderFloat64"
+desc = "math_gpu.calc_list reports unsupported for f64 power on GPU"
 kind = "pipeline"
-mods = "gpu:f64"
 source = "program.fl"
 compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
 run = "printf '' | {root}/bin/flvm {tmp}/out.fb"

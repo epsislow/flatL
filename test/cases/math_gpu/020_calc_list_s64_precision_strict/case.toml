@@ -1,11 +1,10 @@
 suite = "math_gpu"
 id = 20
-desc = "math_gpu.calc_list reports unsupported for s64 to f64 promotion without shaderFloat64"
+desc = "math_gpu.calc_list rejects strict s64 to f64 promotion in calc_list"
 kind = "pipeline"
-mods = "gpu:f64"
 source = "program.fl"
 compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
 run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
 expect_exit = 1
-stderr_contains = "math_gpu.calc.gpu_unsupported"
+stderr_contains = "math_gpu.calc.type"
 stdout_contains = "unhandled PANIC"

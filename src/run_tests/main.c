@@ -115,8 +115,9 @@ static void print_help(const char *prog) {
     printf("  --list --listcat           categories, then indented suite lines per category\n");
     printf("  --listcases                under each suite, list #id and desc (needs --list)\n");
     printf("\nCases with mods= in case.toml are skipped when a required module or\n");
-    printf("  gpu:<flag> is unavailable. GPU flags come from `bin/flvm --gpuflags`.\n");
-    printf("  Examples: mods = \"http\" or mods = \"gpu:f64 gpu:s8\"\n");
+    printf("  gpu:<flag> is unavailable. mods_absent= skips when a module/flag is present.\n");
+    printf("  GPU flags come from `bin/flvm --gpuflags`.\n");
+    printf("  Examples: mods = \"gpu:f64\" or mods_absent = \"gpu:f64\"\n");
     printf("\nSession footer Total tests time: is always printed on stdout after the summary.\n");
 }
 
@@ -154,6 +155,25 @@ static int case_missing_mod(const FlatCase *c, const BuiltMods *bm, char *missin
         if (!built_mods_has(bm, c->mods[i])) {
             if (missing && missing_sz > 0) {
                 snprintf(missing, missing_sz, "%s", c->mods[i]);
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int case_unwanted_mod(const FlatCase *c, const BuiltMods *bm, char *present, size_t present_sz) {
+    int i;
+    if (!c || c->mods_absent_count <= 0) {
+        return 0;
+    }
+    if (!bm || !bm->loaded) {
+        return 0;
+    }
+    for (i = 0; i < c->mods_absent_count; i++) {
+        if (built_mods_has(bm, c->mods_absent[i])) {
+            if (present && present_sz > 0) {
+                snprintf(present, present_sz, "%s", c->mods_absent[i]);
             }
             return 1;
         }
@@ -922,6 +942,23 @@ int main(int argc, char **argv) {
                     progress.run++;
                     if (each) {
                         printf("  #%d (%d/%d) %s\n  %ss%s  skip (missing requirement %s)\n", c->id,
+                               progress.run, progress.total, c->desc, ANSI_YELLOW, ANSI_RESET,
+                               missing);
+                    } else {
+                        printf("%ss%s", ANSI_YELLOW, ANSI_RESET);
+                        progress.chars_on_line++;
+                        if (progress.chars_on_line >= progress.width) {
+                            progress_finish_line(&progress);
+                        }
+                    }
+                    fflush(stdout);
+                    continue;
+                }
+                if (case_unwanted_mod(c, &built_mods, missing, sizeof missing)) {
+                    skipped++;
+                    progress.run++;
+                    if (each) {
+                        printf("  #%d (%d/%d) %s\n  %ss%s  skip (unwanted capability %s)\n", c->id,
                                progress.run, progress.total, c->desc, ANSI_YELLOW, ANSI_RESET,
                                missing);
                     } else {

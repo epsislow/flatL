@@ -1,7 +1,6 @@
 suite = "math_gpu"
 id = 15
 desc = "math_gpu.calc_list evaluates multiple lists and scalar operands"
-mods = "gpu:f64"
 kind = "pipeline"
 source = "program.fl"
 compile = "{root}/bin/flc -o {tmp}/out.fb {src}"

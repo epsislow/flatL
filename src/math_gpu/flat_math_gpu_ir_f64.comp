@@ -1,0 +1,113 @@
+#version 450
+#extension GL_ARB_gpu_shader_fp64 : require
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer InputValues { uint values[]; } input_data;
+layout(std430, set = 0, binding = 1) readonly buffer ReservedInput { uint values[]; } reserved_input;
+layout(std430, set = 0, binding = 2) buffer OutputValues { uint values[]; } output_data;
+layout(std430, set = 0, binding = 3) readonly buffer Program {
+    uint count;
+    uint instruction_count;
+    uint input_count;
+    uint result_kind;
+    uint reserved1;
+    uint code[];
+} program_data;
+layout(std430, set = 0, binding = 4) buffer Status { uint value; } status_data;
+
+const uint KIND_S32 = 7u;
+const uint KIND_F32 = 9u;
+const uint KIND_F64 = 10u;
+
+double load_f64(uint lo, uint hi) {
+    return packDouble2x32(uvec2(lo, hi));
+}
+
+void store_f64(uint index, double v) {
+    uvec2 bits = unpackDouble2x32(v);
+    output_data.values[index * 2u] = bits.x;
+    output_data.values[index * 2u + 1u] = bits.y;
+}
+
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= program_data.count) return;
+
+    double stack[128];
+    uint sp = 0u;
+    bool failed = false;
+
+    for (uint pc = 0u; pc < program_data.instruction_count && !failed; ++pc) {
+        uint base = pc * 4u;
+        uint op = program_data.code[base];
+        uint arg_lo = program_data.code[base + 1u];
+        uint arg_hi = program_data.code[base + 2u];
+        uint aux = program_data.code[base + 3u];
+        double a, b, r;
+
+        if (op == 1u || op == 2u) {
+            if (sp >= 128u) { failed = true; break; }
+            stack[sp++] = load_f64(arg_lo, arg_hi);
+            continue;
+        }
+        if (op == 3u || op == 4u) {
+            if (sp >= 128u || arg_lo + index >= program_data.input_count) {
+                failed = true;
+                break;
+            }
+            uint off = (arg_lo + index) * 2u;
+            stack[sp++] = load_f64(input_data.values[off], input_data.values[off + 1u]);
+            continue;
+        }
+        if (op == 5u) {
+            if (sp < 1u) { failed = true; break; }
+            stack[sp - 1u] = -stack[sp - 1u];
+            continue;
+        }
+        if (sp < 2u) { failed = true; break; }
+        b = stack[--sp];
+        a = stack[--sp];
+
+        if (op >= 10u && op <= 15u) {
+            bool result = false;
+            if (isnan(a) || isnan(b)) result = op == 15u;
+            else if (op == 10u) result = a < b;
+            else if (op == 11u) result = a <= b;
+            else if (op == 12u) result = a > b;
+            else if (op == 13u) result = a >= b;
+            else if (op == 14u) result = a == b;
+            else result = a != b;
+            stack[sp++] = result ? 1.0 : 0.0;
+            continue;
+        }
+
+        if (op == 17u) {
+            if (b == 0.0) { atomicOr(status_data.value, 2u); failed = true; }
+            else r = a / b;
+        } else if (op == 6u) r = a + b;
+        else if (op == 7u) r = a - b;
+        else if (op == 8u) r = a * b;
+        else { failed = true; break; }
+
+        if (isnan(r) || isinf(r)) failed = true;
+        else stack[sp++] = r;
+    }
+
+    if (!failed && sp == 1u) {
+        double value = stack[0];
+        if (program_data.result_kind == KIND_S32) {
+            if (value != trunc(value) || value < -2147483648.0 || value > 2147483647.0)
+                failed = true;
+            else output_data.values[index] = uint(int(value));
+        } else if (program_data.result_kind == KIND_F32) {
+            float f = float(value);
+            if (isnan(f) || isinf(f)) failed = true;
+            else output_data.values[index] = floatBitsToUint(f);
+        } else if (program_data.result_kind == KIND_F64) {
+            store_f64(index, value);
+        } else failed = true;
+    } else failed = true;
+
+    if (failed) atomicOr(status_data.value, 1u);
+}

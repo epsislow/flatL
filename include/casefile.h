@@ -47,6 +47,9 @@ typedef struct {
     /* Required modules and gpu:<flag> capabilities (from mods=); empty = no requirement. */
     char mods[FLAT_CASE_MAX_MODS][FLAT_CASE_MOD_LEN];
     int mods_count;
+    /* Skip when any listed mod/gpu flag is present (mods_absent=, e.g. without shaderFloat64). */
+    char mods_absent[FLAT_CASE_MAX_MODS][FLAT_CASE_MOD_LEN];
+    int mods_absent_count;
     /* [env] KEY = "VAL" — injected into child process environment for this case. */
     char env_keys[FLAT_CASE_MAX_ENV][FLAT_CASE_ENV_KEY_LEN];
     char env_vals[FLAT_CASE_MAX_ENV][FLAT_CASE_ENV_VAL_LEN];

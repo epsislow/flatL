@@ -68,6 +68,29 @@ fixed queue-family index, or memory-heap layout.
   and invalidate operations; no memory-type index or vendor-specific heap is
   assumed.
 
+## FlatL regression suite (`run_tests -e math_gpu`)
+
+Build the optional GPU stack and refresh the test harness after toggling `math_gpu`:
+
+```sh
+make math_gpu=1 flvm flc mkfb bin/libflat_math_gpu.so run_tests -j4
+bin/run_tests -e math_gpu -y4
+```
+
+Desktop/WSL prerequisites for the full suite: `libvulkan-dev`, a usable Vulkan
+compute device, and `glslang-tools` (for SPIR-V generation when shaders change).
+
+Each `case.toml` may declare capability gates read from `bin/flvm --gpuflags`:
+
+- `mods = "gpu:f64"` — skip the case when `shaderFloat64` is not available
+  (typical on some Android/Termux devices).
+- `mods_absent = "gpu:f64"` — skip when `shaderFloat64` **is** available, for
+  cases that document the no-F64 GPU gap (for example lossy integer-to-F64 RPN).
+
+Strict `calc_list` (without the `lossy` tag) rejects some F64 promotions with
+`math_gpu.calc.type` on every device; companion cases `#216`/`#217` cover the
+lossy path when only the GPU F64 shader is missing.
+
 ### 126 — concurrent runtime-worker dispatch
 
 Starts four FlatL child tasks before waiting for any of them, then runs the

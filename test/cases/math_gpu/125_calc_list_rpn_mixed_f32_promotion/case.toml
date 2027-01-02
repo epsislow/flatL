@@ -7,4 +7,5 @@ source = "program.fl"
 compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
 run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
 expect_exit = 0
-stdout_contains = "math_gpu.calc.gpu_unsupported"
+stdout_contains = "16777217.5"
+stdout_contains_2 = "math_gpu-rpn-mixed-f32-promotion-ok"

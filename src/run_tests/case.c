@@ -137,6 +137,36 @@ static void apply_kv_flatl(FlatCase *c, const char *key, char *val) {
     }
 }
 
+static void parse_mod_list(char *val, char mods[][FLAT_CASE_MOD_LEN], int *mods_count, int max) {
+    char *p = val;
+    while (*p && *mods_count < max) {
+        char *start;
+        char *end;
+        size_t n;
+        while (*p && (isspace((unsigned char)*p) || *p == ',')) {
+            p++;
+        }
+        if (!*p) {
+            break;
+        }
+        start = p;
+        while (*p && *p != ',' && !isspace((unsigned char)*p)) {
+            p++;
+        }
+        end = p;
+        n = (size_t)(end - start);
+        if (n == 0) {
+            continue;
+        }
+        if (n >= FLAT_CASE_MOD_LEN) {
+            n = FLAT_CASE_MOD_LEN - 1;
+        }
+        memcpy(mods[*mods_count], start, n);
+        mods[*mods_count][n] = '\0';
+        (*mods_count)++;
+    }
+}
+
 static void apply_kv(FlatCase *c, const char *key, char *val) {
     strip_quotes(val);
     if (strcmp(key, "suite") == 0) {
@@ -183,33 +213,9 @@ static void apply_kv(FlatCase *c, const char *key, char *val) {
     } else if (strcmp(key, "outlive") == 0) {
         c->outlive = strcmp(val, "true") == 0 || strcmp(val, "1") == 0;
     } else if (strcmp(key, "mods") == 0) {
-        char *p = val;
-        while (*p && c->mods_count < FLAT_CASE_MAX_MODS) {
-            char *start;
-            char *end;
-            size_t n;
-            while (*p && (isspace((unsigned char)*p) || *p == ',')) {
-                p++;
-            }
-            if (!*p) {
-                break;
-            }
-            start = p;
-            while (*p && *p != ',' && !isspace((unsigned char)*p)) {
-                p++;
-            }
-            end = p;
-            n = (size_t)(end - start);
-            if (n == 0) {
-                continue;
-            }
-            if (n >= FLAT_CASE_MOD_LEN) {
-                n = FLAT_CASE_MOD_LEN - 1;
-            }
-            memcpy(c->mods[c->mods_count], start, n);
-            c->mods[c->mods_count][n] = '\0';
-            c->mods_count++;
-        }
+        parse_mod_list(val, c->mods, &c->mods_count, FLAT_CASE_MAX_MODS);
+    } else if (strcmp(key, "mods_absent") == 0) {
+        parse_mod_list(val, c->mods_absent, &c->mods_absent_count, FLAT_CASE_MAX_MODS);
     } else if (strcmp(key, "source") == 0) {
         snprintf(c->pipeline_source, sizeof c->pipeline_source, "%s", val);
     } else if (strcmp(key, "compile") == 0) {

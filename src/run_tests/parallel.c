@@ -187,6 +187,25 @@ static int case_missing_mod(const FlatCase *c, const BuiltMods *bm, char *missin
     return 0;
 }
 
+static int case_unwanted_mod(const FlatCase *c, const BuiltMods *bm, char *present, size_t present_sz) {
+    int i;
+    if (!c || c->mods_absent_count <= 0) {
+        return 0;
+    }
+    if (!bm || !bm->loaded) {
+        return 0;
+    }
+    for (i = 0; i < c->mods_absent_count; i++) {
+        if (built_mods_has(bm, c->mods_absent[i])) {
+            if (present && present_sz > 0) {
+                snprintf(present, present_sz, "%s", c->mods_absent[i]);
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int load_built_mods(const char *repo, BuiltMods *out) {
     char cmd[FLAT_CASE_MAX_PATH * 2];
     char buf[4096];
@@ -458,6 +477,11 @@ static int run_one_case_fill(const char *repo, FlatCase *cases, int ncases, cons
             evt_write_line(evt_fd, line);
             return 0;
         }
+        if (case_unwanted_mod(c, built_mods, missing, sizeof missing)) {
+            snprintf(line, sizeof line, "done\t%s\tskip\t%d", suite, id);
+            evt_write_line(evt_fd, line);
+            return 0;
+        }
     }
 
     captured_output[0] = '\0';
@@ -570,6 +594,11 @@ static int run_one_suite_worker(const char *repo, FlatCase *cases, int ncases,
         {
             char missing[BUILT_MOD_LEN];
             if (case_missing_mod(c, built_mods, missing, sizeof missing)) {
+                snprintf(line, sizeof line, "done\t%s\tskip\t%d", c->suite, c->id);
+                evt_write_line(evt_fd, line);
+                continue;
+            }
+            if (case_unwanted_mod(c, built_mods, missing, sizeof missing)) {
                 snprintf(line, sizeof line, "done\t%s\tskip\t%d", c->suite, c->id);
                 evt_write_line(evt_fd, line);
                 continue;

@@ -1,11 +1,11 @@
 suite = "math_gpu"
 id = 32
-desc = "math_gpu.calc_list reports unsupported for f64 arithmetic without shaderFloat64"
+desc = "math_gpu.calc_list rejects non-finite f64 overflow on the GPU"
 kind = "pipeline"
 mods = "gpu:f64"
 source = "program.fl"
 compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
 run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
 expect_exit = 1
-stderr_contains = "math_gpu.calc.gpu_unsupported"
+stderr_contains = "math_gpu.calc.range"
 stdout_contains = "unhandled PANIC"
