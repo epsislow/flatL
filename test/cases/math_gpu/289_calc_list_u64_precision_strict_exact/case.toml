@@ -1,0 +1,10 @@
+suite = "math_gpu"
+id = 289
+desc = "math_gpu.calc_list accepts exactly representable u64 to f64 promotion in strict mode"
+mods = "gpu:f64"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "math_gpu-u64-strict-exact-ok"

@@ -213,27 +213,87 @@ static int calc_ir_value_f64_pair(const FlatValue *value, uint32_t pair[2]) {
     return 0;
 }
 
-static int calc_ir_subtree_has_typed_s64_u64(
+/* IEEE-754 binary64 has 53 significant binary digits. An integer is
+ * exactly representable when all bits below its leading 53 bits are zero. */
+static int calc_ir_u64_exact_f64(uint64_t value) {
+    unsigned bits = 0;
+    uint64_t probe = value;
+    unsigned shift;
+    if (value == 0) return 1;
+    while (probe) { ++bits; probe >>= 1; }
+    if (bits <= 53u) return 1;
+    shift = bits - 53u;
+    return (value & ((((uint64_t)1) << shift) - 1u)) == 0;
+}
+
+static int calc_ir_integer_exact_f64(const FlatValue *value) {
+    FlatNumStor storage;
+    uint64_t magnitude;
+    int64_t signed_value;
+    if (!value || value->tag != VAL_NUMBER) return 0;
+    storage = flat_number_stor(value);
+    switch (storage) {
+    case FLAT_NUM_STOR_U8: case FLAT_NUM_STOR_U16:
+    case FLAT_NUM_STOR_U32:
+        return 1;
+    case FLAT_NUM_STOR_U64:
+        return calc_ir_u64_exact_f64(value->u.number.payload.u64);
+    case FLAT_NUM_STOR_S8: case FLAT_NUM_STOR_S16:
+    case FLAT_NUM_STOR_S32:
+        return 1;
+    case FLAT_NUM_STOR_S64:
+        signed_value = value->u.number.payload.i64;
+        magnitude = signed_value < 0 ? (uint64_t)(-(signed_value + 1)) + 1u :
+                                      (uint64_t)signed_value;
+        return calc_ir_u64_exact_f64(magnitude);
+    default:
+        return 1;
+    }
+}
+
+/* Returns 1 if any typed S64/U64 leaf would lose integer precision when
+ * promoted to F64, 0 when all such leaves are exact. */
+static int calc_ir_subtree_has_inexact_typed_s64_u64(
         const FlatMathGpuIr *ir, int index, const FlatValue *vars, int var_count,
-        const char (*var_names)[64], const FlatSlotType *var_slot_types,
-        const uint8_t *var_has_slot_type) {
+        const char (*var_names)[64], FlatCollectionPool *coll,
+        const FlatSlotType *var_slot_types, const uint8_t *var_has_slot_type) {
     const FlatMathGpuIrNode *node;
+    int inexact = 0;
     if (!ir || index < 0) return 0;
     node = flat_math_gpu_ir_node(ir, (size_t)index);
     if (!node) return 0;
-    if (node->op == FLAT_MATH_GPU_IR_VARIABLE) {
+    if (node->op == FLAT_MATH_GPU_IR_NUMBER &&
+        (node->type_kind == FLAT_SLOT_TYPE_S64 || node->type_kind == FLAT_SLOT_TYPE_U64))
+        inexact = !calc_ir_integer_exact_f64(&node->number_value);
+    else if (node->op == FLAT_MATH_GPU_IR_VARIABLE) {
         int vi = flat_native_find_var(node->text, var_count, var_names);
         if (vi >= 0 && var_has_slot_type && var_slot_types && var_has_slot_type[vi] &&
             (var_slot_types[vi].kind == FLAT_SLOT_TYPE_S64 ||
-             var_slot_types[vi].kind == FLAT_SLOT_TYPE_U64))
-            return 1;
+             var_slot_types[vi].kind == FLAT_SLOT_TYPE_U64)) {
+            const FlatValue *value = &vars[vi];
+            if (value->tag == VAL_LIST) {
+                int i, length = 0;
+                if (flat_list_len(coll, value->u.coll_id, &length) != 0) return 1;
+                for (i = 0; i < length; ++i) {
+                    FlatValue item;
+                    if (flat_list_get(coll, value->u.coll_id, i, &item) != 0 ||
+                        !calc_ir_integer_exact_f64(&item)) {
+                        inexact = 1;
+                        break;
+                    }
+                }
+            } else {
+                inexact = !calc_ir_integer_exact_f64(value);
+            }
+        }
     }
-    if (node->left >= 0 && calc_ir_subtree_has_typed_s64_u64(
-            ir, node->left, vars, var_count, var_names, var_slot_types, var_has_slot_type))
-        return 1;
-    if (node->right >= 0 && calc_ir_subtree_has_typed_s64_u64(
-            ir, node->right, vars, var_count, var_names, var_slot_types, var_has_slot_type))
-        return 1;
+    if (inexact) return 1;
+    if (node->left >= 0 && calc_ir_subtree_has_inexact_typed_s64_u64(
+            ir, node->left, vars, var_count, var_names, coll,
+            var_slot_types, var_has_slot_type)) return 1;
+    if (node->right >= 0 && calc_ir_subtree_has_inexact_typed_s64_u64(
+            ir, node->right, vars, var_count, var_names, coll,
+            var_slot_types, var_has_slot_type)) return 1;
     return 0;
 }
 
@@ -693,9 +753,9 @@ static FlatMathGpuCalcErr calc_ir_resolve_types(
         const FlatMathGpuIrNode *root = root_index >= 0 ?
             flat_math_gpu_ir_node(ir, (size_t)root_index) : NULL;
         if (!lossy && root && root->type_kind == FLAT_SLOT_TYPE_F64 &&
-            calc_ir_subtree_has_typed_s64_u64(
-                ir, root_index, vars, var_count, var_names, var_slot_types,
-                var_has_slot_type))
+            calc_ir_subtree_has_inexact_typed_s64_u64(
+                ir, root_index, vars, var_count, var_names, coll,
+                var_slot_types, var_has_slot_type))
             return FLAT_MATH_GPU_CALC_TYPE;
     }
     return FLAT_MATH_GPU_CALC_OK;

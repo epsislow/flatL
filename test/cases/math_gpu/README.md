@@ -93,9 +93,13 @@ Each `case.toml` may declare capability gates read from `bin/flvm --gpuflags`:
 - `mods_absent = "gpu:s16"` — skip when `shaderInt16` **is** available, for cases
   such as `#277` (S16 broadcast aggregates without int16 RPN).
 
-Strict `calc_list` (without the `lossy` tag) rejects some F64 promotions with
-`math_gpu.calc.type` on every device; companion cases `#216`/`#217` cover the
-lossy path when only the GPU F64 shader is missing.
+Strict `calc_list` (without the `lossy` tag) permits S64/U64 values that are
+exactly representable as binary64 and rejects values that would lose integer
+precision with `math_gpu.calc.type` (`#20`, `#22`, `#288`, `#289`). The `lossy`
+tag permits precision-losing S64/U64-to-F64 promotion (`#21`, `#23`), but it
+does not bypass GPU capability checks: without `shaderFloat64`, the expression
+still fails with `math_gpu.calc.gpu_unsupported` (`#216`, `#217`). Integer
+arithmetic overflow remains an error in either mode.
 
 ### Scalar `math_gpu.calc()` aggregates (F32 slice)
 
