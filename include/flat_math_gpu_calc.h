@@ -20,15 +20,6 @@ typedef enum {
 /* Writes a stable math_gpu.calc.* panic sub-reason into buf when sized. */
 const char *flat_math_gpu_calc_reason(FlatMathGpuCalcErr err, char *buf, size_t buf_sz);
 
-/*
- * Evaluate an arithmetic expression using the independent math_gpu parser.
- * This initial evaluator intentionally mirrors math.calc() semantics while
- * keeping its implementation and future GPU-specific evolution independent.
- */
-FlatMathGpuCalcErr flat_math_gpu_calc_eval(
-    const char *expr, const FlatValue *vars, int var_count, const char (*var_names)[64],
-    FlatStringPool *pool, FlatCollectionPool *coll, double *out);
-
 /* Evaluate a list expression with one parsed IR and equal-length numeric list inputs.
  * Scalar variables are constants; at least one referenced list variable is required. */
 FlatMathGpuCalcErr flat_math_gpu_calc_eval_list(
@@ -48,10 +39,5 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_list_lossy(
     const uint8_t *var_has_slot_type, int lossy, FlatValue *out,
     char *type_panic, size_t type_panic_sz);
 
-/* Strict variant: enforces the same homogeneous numeric slot contracts as math.calc(). */
-FlatMathGpuCalcErr flat_math_gpu_calc_eval_strict(
-    const char *expr, const FlatValue *vars, int var_count, const char (*var_names)[64],
-    FlatStringPool *pool, FlatCollectionPool *coll, const FlatSlotType *var_slot_types,
-    const uint8_t *var_has_slot_type, double *out, char *type_panic, size_t type_panic_sz);
 
 #endif
