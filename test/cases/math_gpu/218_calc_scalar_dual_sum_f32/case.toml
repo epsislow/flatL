@@ -1,0 +1,9 @@
+suite = "math_gpu"
+id = 218
+desc = "math_gpu.calc composes independent F32 sum reductions with scalar glue"
+kind = "pipeline"
+source = "program.fl"
+compile = "{root}/bin/flc -o {tmp}/out.fb {src}"
+run = "printf '' | {root}/bin/flvm {tmp}/out.fb"
+expect_exit = 0
+stdout_contains = "math_gpu-scalar-dual-sum-f32-ok"

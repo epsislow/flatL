@@ -1,0 +1,13 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  products:f32[] = [2.0:f32, 3.0:f32]
+  cost_value:f32 = 10.0:f32
+  storage_cost:f32 = 1.0:f32
+  storages:f32[] = [100.0:f32, 200.0:f32]
+  other_costs:f32 = 5.0:f32
+  result = mg.calc('sum(products * cost_value) + sum(storage_cost * storages) + other_costs')
+  result == 355.0:f32
+  out.outln('math_gpu-scalar-dual-sum-f32-ok')
+  OK

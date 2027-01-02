@@ -1,0 +1,11 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  empty:f32[] = []
+  sum_result = mg.calc('sum(empty)')
+  count_result = mg.calc('count(empty)')
+  sum_result == 0.0:f32
+  count_result == 0
+  out.outln('math_gpu-scalar-empty-sum-count-ok')
+  OK
