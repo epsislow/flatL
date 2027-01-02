@@ -154,6 +154,54 @@ static FlatSlotTypeKind calc_ir_binary_result_kind(
     return FLAT_SLOT_TYPE_F64;
 }
 
+/* Aggregate arguments must contain at least one list-valued variable/path.
+ * Scalar operands are allowed and are broadcast by the future reduction plan. */
+static int calc_ir_subtree_has_list(const FlatMathGpuIr *ir, int index,
+        const FlatValue *vars, int var_count, const char (*var_names)[64],
+        FlatStringPool *pool, FlatCollectionPool *coll) {
+    const FlatMathGpuIrNode *node;
+    if (!ir || index < 0) return 0;
+    node = flat_math_gpu_ir_node(ir, (size_t)index);
+    if (!node) return 0;
+    if (node->op == FLAT_MATH_GPU_IR_VARIABLE || node->op == FLAT_MATH_GPU_IR_PATH) {
+        char root[64];
+        const char *tail = "";
+        int vi;
+        FlatValue value;
+        if (node->op == FLAT_MATH_GPU_IR_PATH) {
+            const char *cursor;
+            FlatPathErr pe = FLAT_PATH_OK;
+            if (find_root(node->text, root, &tail) != 0) return 0;
+            vi = flat_native_find_var(root, var_count, var_names);
+            if (vi < 0) return 0;
+            value = vars[vi];
+            cursor = tail;
+            if (flat_path_read_suffixes(&cursor, &value, pool, coll,
+                    (FlatValue *)vars, var_count, var_names, &pe) != 0) return 0;
+        } else {
+            vi = flat_native_find_var(node->text, var_count, var_names);
+            if (vi < 0) return 0;
+            value = vars[vi];
+        }
+        if (value.tag == VAL_LIST) return 1;
+    }
+    if (node->left >= 0 && calc_ir_subtree_has_list(ir, node->left,
+            vars, var_count, var_names, pool, coll)) return 1;
+    if (node->right >= 0 && calc_ir_subtree_has_list(ir, node->right,
+            vars, var_count, var_names, pool, coll)) return 1;
+    return 0;
+}
+
+static int calc_ir_has_aggregate(const FlatMathGpuIr *ir) {
+    size_t i;
+    for (i = 0; i < flat_math_gpu_ir_node_count(ir); ++i) {
+        const FlatMathGpuIrNode *node = flat_math_gpu_ir_node(ir, i);
+        if (node && (node->op == FLAT_MATH_GPU_IR_CALL_SUM ||
+                     node->op == FLAT_MATH_GPU_IR_CALL_COUNT)) return 1;
+    }
+    return 0;
+}
+
 /* Resolve every IR node from declarations and scalar values. This is O(nodes),
  * independent of list length; typed-list declarations are authoritative. */
 static FlatMathGpuCalcErr calc_ir_resolve_types(
@@ -210,6 +258,25 @@ static FlatMathGpuCalcErr calc_ir_resolve_types(
                 kind = var_slot_types[vi].kind;
             } else {
                 kind = calc_ir_kind_from_value(&resolved);
+            }
+        } else if (node->op == FLAT_MATH_GPU_IR_CALL_SUM ||
+                   node->op == FLAT_MATH_GPU_IR_CALL_COUNT) {
+            const FlatMathGpuIrNode *argument;
+            if (node->left < 0 || node->right >= 0)
+                return FLAT_MATH_GPU_CALC_SYNTAX;
+            argument = flat_math_gpu_ir_node(ir, (size_t)node->left);
+            if (!argument || !argument->type_known)
+                return FLAT_MATH_GPU_CALC_TYPE;
+            if (!calc_ir_subtree_has_list(ir, node->left, vars, var_count,
+                    var_names, pool, coll))
+                return FLAT_MATH_GPU_CALC_TYPE;
+            if (node->op == FLAT_MATH_GPU_IR_CALL_COUNT)
+                kind = FLAT_SLOT_TYPE_S64;
+            else {
+                kind = argument->type_kind;
+                if (kind == FLAT_SLOT_TYPE_B ||
+                    (!calc_ir_kind_is_float(kind) && !calc_ir_kind_bits(kind)))
+                    return FLAT_MATH_GPU_CALC_TYPE;
             }
         } else if (node->op == FLAT_MATH_GPU_IR_POS ||
                    node->op == FLAT_MATH_GPU_IR_NEG) {
@@ -1267,6 +1334,13 @@ FlatMathGpuCalcErr flat_math_gpu_calc_eval_list_lossy(
     if (err != FLAT_MATH_GPU_CALC_OK) {
         flat_math_gpu_ir_destroy(ir);
         return err;
+    }
+    /* Aggregate calls produce a scalar, not a list. Keep them out of the
+     * calc_list execution path; the scalar calc() entry point will consume
+     * this typed IR and build per-reduction list-length plans. */
+    if (calc_ir_has_aggregate(ir)) {
+        flat_math_gpu_ir_destroy(ir);
+        return FLAT_MATH_GPU_CALC_UNSUPPORTED;
     }
     err = calc_list_length(ir, vars, var_count, var_names, pool, coll,
         var_slot_types, var_has_slot_type, &length, type_panic, type_panic_sz);
