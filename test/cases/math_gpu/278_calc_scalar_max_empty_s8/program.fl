@@ -1,0 +1,6 @@
+use native math_gpu with mg
+
+#main
+  empty:s8[] = []
+  mg.calc('max(empty)')
+  OK

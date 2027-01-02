@@ -90,6 +90,8 @@ Each `case.toml` may declare capability gates read from `bin/flvm --gpuflags`:
   cases that document the no-F64 GPU gap (for example lossy integer-to-F64 RPN).
 - `mods_absent = "gpu:s64"` — skip when `shaderInt64` **is** available, for cases
   such as `#266` that document the no-int64 aggregate gap.
+- `mods_absent = "gpu:s16"` — skip when `shaderInt16` **is** available, for cases
+  such as `#277` (S16 broadcast aggregates without int16 RPN).
 
 Strict `calc_list` (without the `lossy` tag) rejects some F64 promotions with
 `math_gpu.calc.type` on every device; companion cases `#216`/`#217` cover the
@@ -111,9 +113,10 @@ reductions run on the GPU. Current milestone coverage:
   shader with unsigned mode.
 - S64/U64 aggregates (step 4): `#260`–`#265` with `mods = "gpu:s64"` or `gpu:u64`; `#266`
   expects `gpu_unsupported` without `shaderInt64` (`mods_absent = "gpu:s64"`).
-- Narrow integer aggregates (step 5): `#267`–`#272` on `s8`/`u8`/`s16`/`u16[]` via the i32
-  reducer; `#268`/`#270` gate on `mods = "gpu:s16"` when broadcast lowering needs
-  `shaderInt16` — plan §15.7.
+- Narrow integer aggregates (step 5): `#267`–`#278` on `s8`/`u8`/`s16`/`u16[]` via the i32
+  reducer; `#268`/`#270`/`#273`/`#275` gate on `mods = "gpu:s16"` when broadcast or
+  compose needs int16 RPN; `#276` uses `mods = "gpu:u16"`; `#277` expects
+  `gpu_unsupported` without `shaderInt16` (`mods_absent = "gpu:s16"`).
 - `avg` uses the GPU `sum` reduction, then divides by the list length on the host
   (parallel sum order may differ slightly from sequential mean within normal `f32` tolerance).
 - Empty list: `sum` and `count` → `0`; `min`, `max`, and `avg` → range error (`#228`, `#235`).
@@ -127,6 +130,20 @@ reductions run on the GPU. Current milestone coverage:
 - Empty lists: `sum` → `0`, `count` → `0` (`#220`).
 - Floating-point `sum` uses parallel GPU reduction; association order may differ
   from sequential CPU summation within normal `f32` tolerance.
+
+#### `calc()` aggregate coverage matrix (regression anchors)
+
+| Kind | Sum / count / glue | min / max / avg / empty / compose | Capability gap test |
+|------|-------------------|-----------------------------------|---------------------|
+| `f32[]` | `#214`–`#221` | `#222`–`#235` | — |
+| `f64[]` | — | `#236`–`#238` | `#239` (`mods_absent = "gpu:f64"`) |
+| `s32[]` | `#240`–`#243` | `#244`–`#253` | — |
+| `u32[]` | `#254` | `#255`–`#259` | — |
+| `s64[]` / `u64[]` | `#260`–`#262` / `#263` | `#264`–`#265` | `#266` (`mods_absent = "gpu:s64"`) |
+| `s8[]` / `u8[]` | `#267`, `#272` / `#269` | `#271`, `#274`, `#278` | — |
+| `s16[]` / `u16[]` | `#268` / `#276` | `#270`, `#273`, `#275` | `#277` (`mods_absent = "gpu:s16"`) |
+
+Implementation status and performance notes for aggregates: plan §15.8.
 
 ### 126 — concurrent runtime-worker dispatch
 

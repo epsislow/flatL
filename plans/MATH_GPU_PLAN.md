@@ -1,6 +1,6 @@
 # `math_gpu` — design and implementation plan
 
-**Status:** proposal / design phase
+**Status:** implemented in-tree (Vulkan compute backend; `calc_list` + scalar aggregates in `calc()` per §15)
 **Scope:** optional GPU-accelerated numeric expression evaluation
 **Public module name:** `math_gpu`
 
@@ -369,4 +369,14 @@ Integer `calc()` aggregates reuse the same grammar (`sum` / `min` / `max` / `avg
 
 **Status (S64/U64 slice, step 4):** `flat_math_gpu_reduce_i64` (shaderInt64), typed64 RPN for element-wise arguments (`calc_try_gpu_rpn64` with aggregate `root_override`), width-64 validation/eval, host glue — cases `#260`–`#265` (`mods = "gpu:s64"` / `gpu:u64`); `#266` documents `gpu_unsupported` without `shaderInt64` (`mods_absent = "gpu:s64"`).
 
-**Status (narrow slice, step 5):** `s8` / `u8` / `s16` / `u16[]` reuse `flat_math_gpu_reduce_i32` and typed32 RPN (`calc_try_gpu_rpn` with `root_override`), shared width-32 validation/eval with narrow range on host glue — cases `#267`–`#272` (`mods = "gpu:s16"` where element-wise `s16`/`u16` broadcast needs `shaderInt16`). `avg` on integers is GPU `sum` plus exact integer division by length on the host unless widened later.
+**Status (narrow slice, step 5):** `s8` / `u8` / `s16` / `u16[]` reuse `flat_math_gpu_reduce_i32` and typed32 RPN (`calc_try_gpu_rpn` with `root_override`), shared width-32 validation/eval with narrow range on host glue — cases `#267`–`#278` (parity: `avg`/`empty`/`compose` on u16/u8/s8; `#277` documents broadcast `gpu_unsupported` without `shaderInt16`, `mods_absent = "gpu:s16"`). `avg` on integers is GPU `sum` plus exact integer division by length on the host unless widened later.
+
+### 15.8 Aggregate implementation notes (performance and gaps)
+
+**What runs on the GPU for large lists:** element-wise evaluation inside each reduction argument (typed32/typed64/F64 RPN as appropriate) and hierarchical `sum` / `min` / `max` via the reduce shaders. Numeric validation for those paths uses the existing GPU status buffer; there is no silent CPU fallback.
+
+**What runs on the host (by design in v1):** expression parse and IR type resolution; packing FlatL lists into upload buffers (O(n) per reduction argument); arithmetic between independent reduction results (“scalar glue”), including `count()` combined with typed reductions; integer `avg` divide-by-length after GPU `sum`. Glue is O(1) in list length and is not the bottleneck for million-element lists.
+
+**Known performance characteristics (not semantic gaps):** each `math_gpu.calc()` call currently creates and destroys a Vulkan runtime and pipelines for the aggregate path; broadcast arguments may additionally create a separate runtime for RPN inside `calc_try_gpu_rpn`. Multiple reductions over the same list repeat upload/lowering work. Kernel/IR caching, buffer pooling, shared runtime across calls, and fusion of identical reduction arguments are future optimizations (plan §9 / Phase 5) and are not required for correctness.
+
+**Out of scope (unchanged):** conditional aggregates, `filter`, grouping, `b[]` aggregates, GPU-resident lists without a separate residency design.

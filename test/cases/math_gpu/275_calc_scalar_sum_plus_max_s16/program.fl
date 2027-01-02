@@ -1,0 +1,9 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  values:s16[] = [1:s16, 2:s16, 3:s16]
+  result = mg.calc('sum(values) + max(values)')
+  result == 9:s16
+  out.outln('math_gpu-scalar-sum-plus-max-s16-ok')
+  OK

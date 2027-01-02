@@ -1,0 +1,9 @@
+use native math_gpu with mg
+use native io with out
+
+#main
+  values:u16[] = [100:u16, 200:u16, 300:u16]
+  result = mg.calc('sum(values)')
+  result == 600:u16
+  out.outln('math_gpu-scalar-sum-u16-ok')
+  OK
